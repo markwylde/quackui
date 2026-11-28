@@ -898,7 +898,9 @@ describe.skipIf(!hasDb)("SSO migration", () => {
       const [u] = await db.sql`INSERT INTO users (email, display_name, role, password_hash)
                                VALUES ('old@example.com', 'Old', 'editor', 'hash') RETURNING id`;
       await db.sql`INSERT INTO sessions (id, user_id, auth_epoch) VALUES ('s1', ${u.id}, 0)`;
-      expect(await migrate(db.sql, all)).toEqual(["0011_oidc_sso.sql"]);
+      expect(await migrate(db.sql, all)).toEqual(
+        all.filter((m) => m.name >= "0011").map((m) => m.name),
+      );
       const [s] = await db.sql`SELECT auth_method, oidc_issuer FROM sessions WHERE id = 's1'`;
       expect(s).toEqual({ auth_method: "password", oidc_issuer: null });
       await db.sql`INSERT INTO users (email, display_name, role) VALUES ('new@example.com', 'N', 'viewer')`;

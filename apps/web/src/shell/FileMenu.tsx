@@ -8,6 +8,7 @@ import {
   House,
   LogOut,
   type LucideIcon,
+  Send,
   UserRound,
   Users,
   UsersRound,
@@ -22,7 +23,7 @@ import { useWorkspaceState } from "./workspace";
 
 type Item = { page: FilePage; label: string; icon: LucideIcon };
 
-/** File menu items in groups, by role: New for editors and admins, Users and Groups for admins only. */
+/** File menu items in groups, by role: New for editors and admins; Users, Groups and Destinations for admins only. */
 export function fileItems(role: "admin" | "editor" | "viewer"): Item[][] {
   const user = { role } as Parameters<typeof hasRole>[0];
   return [
@@ -41,6 +42,7 @@ export function fileItems(role: "admin" | "editor" | "viewer"): Item[][] {
         ? [
             { page: "users" as const, label: "Users", icon: Users },
             { page: "groups" as const, label: "Groups", icon: UsersRound },
+            { page: "destinations" as const, label: "Destinations", icon: Send },
           ]
         : []),
       { page: "account", label: "Account", icon: UserRound },

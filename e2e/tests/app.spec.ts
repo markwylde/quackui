@@ -45,6 +45,7 @@ test("an admin lands on File › Home with every File page and the password mess
     "Runs",
     "Users",
     "Groups",
+    "Destinations",
     "Account",
   ]);
   // Small-scale samples finish within seconds; the indicator goes once they are ready.

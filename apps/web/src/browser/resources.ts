@@ -1,6 +1,9 @@
 import {
   CreateFolderRequestSchema,
   CreateReportRequestSchema,
+  DeliverySchema,
+  DestinationRequestSchema,
+  DestinationSchema,
   DraftRequestSchema,
   FolderGrantsResponseSchema,
   FolderSchema,
@@ -18,12 +21,16 @@ import {
   RunStatusSchema,
   SchedulePreviewRequestSchema,
   ScheduleRequestSchema,
+  SendRunRequestSchema,
+  TestDestinationRequestSchema,
+  TestDestinationResponseSchema,
 } from "@quackui/shared";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { localId } from "@/lib/id";
 import {
+  DESTINATIONS_KEY,
   FOLDERS_KEY,
   folderGrantsKey,
   GROUPS_KEY,
@@ -425,7 +432,7 @@ define(
   "Schedules and next run times",
   "Reads schedules",
   { reportId: exampleId },
-  (_, { reportId }) => api.listSchedules(reportId),
+  async (_, { reportId }) => (await api.listSchedules(reportId)).schedules,
 );
 define(
   "schedules.preview",
@@ -464,7 +471,9 @@ define(
 );
 
 async function findSchedule(reportId: string, scheduleId: string) {
-  const schedule = (await api.listSchedules(reportId)).find((value) => value.id === scheduleId);
+  const schedule = (await api.listSchedules(reportId)).schedules.find(
+    (value) => value.id === scheduleId,
+  );
   if (!schedule) throw new CommandError("not_found", "Schedule does not belong to this report.");
   return schedule;
 }
@@ -821,4 +830,163 @@ define(
     return detail;
   },
   admin,
+);
+
+const destination = z.strictObject({ destinationId: id });
+const destinationResult = {
+  description: "Destinations, which secrets are set (never their values) and missing settings",
+  relatedCommands: ["destinations.create", "schedules.update", "runs.send"],
+};
+/** A refusal could repeat what was sent: its details go, and so does a message holding a secret. */
+async function keepingSecrets<T>(
+  body: z.output<typeof DestinationRequestSchema>,
+  action: () => Promise<T>,
+) {
+  try {
+    return await action();
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    const secrets =
+      body.type === "email"
+        ? [body.password]
+        : body.type === "slack"
+          ? [body.token]
+          : [body.address, body.signingSecret];
+    throw new CommandError(
+      error.code,
+      secrets.some((v) => v && error.message.includes(v))
+        ? "The destination could not be saved."
+        : error.message,
+    );
+  }
+}
+define(
+  "destinations.list",
+  noInput,
+  "List delivery destinations",
+  {
+    ...destinationResult,
+    schema: z.object({
+      destinations: z.array(DestinationSchema),
+      missingSettings: z.array(z.string()),
+    }),
+    notes: ["Editors get names, types and whether enabled; admins also get settings."],
+  },
+  "Reads destinations",
+  {},
+  () => api.listDestinations(),
+  editor,
+);
+define(
+  "destinations.create",
+  DestinationRequestSchema,
+  "Add a delivery destination",
+  { ...destinationResult, schema: DestinationSchema },
+  "Saves the destination with its secrets encrypted",
+  {
+    type: "webhook",
+    name: "Ops",
+    address: "https://example.com/hook",
+    signingSecret: "example-signing-secret",
+  },
+  ({ qc }, input) =>
+    keepingSecrets(input, () => changed(qc, DESTINATIONS_KEY, api.createDestination(input))),
+  admin,
+);
+define(
+  "destinations.update",
+  destination.extend({ destination: DestinationRequestSchema }),
+  "Change a delivery destination",
+  {
+    ...destinationResult,
+    schema: DestinationSchema,
+    notes: [
+      "Secrets left out are kept. A changed server, port, username or address, or weaker TLS, needs them again (secrets_required).",
+      "Any change cancels what is still unsent through it.",
+    ],
+  },
+  "Saves the destination; set enabled to false to stop sending",
+  {
+    destinationId: exampleId,
+    destination: { type: "slack", name: "Team", enabled: false },
+  },
+  ({ qc }, { destinationId, destination: body }) =>
+    keepingSecrets(body, () =>
+      changed(qc, DESTINATIONS_KEY, api.updateDestination(destinationId, body)),
+    ),
+  admin,
+);
+define(
+  "destinations.test",
+  destination.extend(TestDestinationRequestSchema.shape),
+  "Send a test message",
+  {
+    description: "Whether it was sent, or a failure category",
+    schema: TestDestinationResponseSchema,
+    notes: ["Email needs a recipient and Slack a channel; a webhook needs neither."],
+  },
+  "Sends a message with no report data",
+  { destinationId: exampleId, recipient: "user@example.com" },
+  (_, { destinationId, ...body }) => api.testDestination(destinationId, body),
+  admin,
+);
+define(
+  "destinations.delete",
+  destination,
+  "Delete a delivery destination",
+  "Pending decision",
+  "Deletes the destination after confirmation; destination_in_use if schedules use it",
+  { destinationId: exampleId },
+  ({ qc }, { destinationId }) =>
+    confirmDeletion(
+      `destination:${destinationId}`,
+      "Delete destination?",
+      "Its secrets are removed. A destination that schedules use can only be disabled.",
+      () => changed(qc, DESTINATIONS_KEY, api.deleteDestination(destinationId)),
+    ),
+  admin,
+);
+
+const deliveriesResult = {
+  description: "The run's deliveries: target, status, reason and attempts",
+  schema: z.array(DeliverySchema),
+  relatedCommands: ["runs.send", "runs.deliveries", "runs.retryDelivery"],
+};
+const deliveriesKey = (runId: string) => [...RUNS_KEY, "detail", runId, "deliveries"] as const;
+define(
+  "runs.send",
+  run.extend({ delivery: SendRunRequestSchema }),
+  "Send a run",
+  {
+    ...deliveriesResult,
+    notes: ["Files use your access. Recipients who may not read the run get a link only."],
+  },
+  "Queues the run's message to each target",
+  { runId: exampleId, delivery: { destinationId: exampleId, recipients: ["user@example.com"] } },
+  ({ qc }, { runId, delivery }) => changed(qc, deliveriesKey(runId), api.sendRun(runId, delivery)),
+  editor,
+);
+define(
+  "runs.deliveries",
+  run,
+  "Read a run's delivery history",
+  deliveriesResult,
+  "Reads delivery history",
+  { runId: exampleId },
+  (_, { runId }) => api.listDeliveries(runId),
+  editor,
+);
+define(
+  "runs.retryDelivery",
+  run.extend({ deliveryId: id }),
+  "Retry a failed delivery",
+  deliveriesResult,
+  "Queues the delivery again; every check runs again",
+  { runId: exampleId, deliveryId: exampleId },
+  async ({ qc }, { runId, deliveryId }) => {
+    if (!(await api.listDeliveries(runId)).some((d) => d.id === deliveryId))
+      throw new CommandError("not_found", "The delivery isn't one of this run's.");
+    return changed(qc, deliveriesKey(runId), api.retryDelivery(deliveryId));
+  },
+  editor,
 );

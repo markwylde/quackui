@@ -5,6 +5,8 @@ import { createRoutes, notFound } from "../src/app.ts";
 import { cleanupSessions } from "../src/auth/session.ts";
 import { loadConfig } from "../src/config.ts";
 import { holdAdvisoryLock, LOCKS } from "../src/db.ts";
+import { DestinationService } from "../src/delivery/destinations.ts";
+import { DeliveryService } from "../src/delivery/service.ts";
 import { ExportService } from "../src/export/service.ts";
 import { CLEANUP_QUEUE, SCAN_QUEUE, startJobs } from "../src/jobs.ts";
 import { QueryService } from "../src/query/service.ts";
@@ -44,7 +46,10 @@ function depsFor(sql: SQL) {
   const queries = new QueryService(sql, config.query, sources);
   const runs = new RunService(sql, config.runs, queries);
   const exports = new ExportService(sql, config.exports, queries);
-  return { sources, queries, runs, schedules: new ScheduleService(sql, runs), exports };
+  const destinations = new DestinationService(sql, config);
+  const deliveries = new DeliveryService(sql, config, destinations, exports);
+  const schedules = new ScheduleService(sql, runs);
+  return { sources, queries, runs, schedules, exports, destinations, deliveries };
 }
 
 test("health is 503 when the database is unreachable", async () => {
@@ -177,7 +182,14 @@ describe.skipIf(!hasDb)("jobs", () => {
 
   test("pg-boss runs the scheduled cleanup job via the queue", async () => {
     await app.sql`UPDATE sessions SET last_seen_at = now() - interval '20 days'`;
-    const boss = await startJobs(app.sql, app.sources, app.queries, app.runs, app.schedules);
+    const boss = await startJobs(
+      app.sql,
+      app.sources,
+      app.queries,
+      app.runs,
+      app.schedules,
+      app.deliveries,
+    );
     try {
       const schedules = await boss.getSchedules();
       expect(schedules.map((s) => s.name)).toContain(CLEANUP_QUEUE);

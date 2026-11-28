@@ -71,7 +71,7 @@ describe("navigation", () => {
       (a) => a.textContent,
     );
 
-  test("admins see New, Users and Groups in the File menu", async () => {
+  test("admins see New, Users, Groups and Destinations in the File menu", async () => {
     mockApi({ "GET /api/auth/me": { body: { user: admin } }, "GET /api/health": healthReady });
     renderApp("/reports");
     await screen.findByRole("heading", { name: "Reports", level: 1 });
@@ -84,6 +84,7 @@ describe("navigation", () => {
       "Runs",
       "Users",
       "Groups",
+      "Destinations",
       "Account",
     ]);
   });
@@ -103,6 +104,7 @@ describe("navigation", () => {
     renderApp("/admin/groups");
     expect(await screen.findByText("You're not authorised to view this page")).toBeTruthy();
     expect(fileLinks()).not.toContain("Groups");
+    expect(fileLinks()).not.toContain("Destinations");
     expect(fileLinks()).toContain("New");
   });
 

@@ -381,6 +381,7 @@ function ReportPreview({ report, where }: { report: ReportSummary; where: string
   const schedules = useQuery({
     queryKey: schedulesKey(report.id),
     queryFn: () => api.listSchedules(report.id),
+    select: (d) => d.schedules,
   });
   const runs = useQuery({
     queryKey: [...RUNS_KEY, { reportId: report.id, limit: 3 }],

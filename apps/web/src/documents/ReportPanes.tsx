@@ -8,10 +8,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { askToDelete, useDecisions } from "@/browser/decisions";
+import { ScheduleAlert } from "@/components/delivery/AlertState";
 import { describeCron } from "@/components/runs/cron";
 import { dateTime, formatDuration, RunStatusBadge, triggerText } from "@/components/runs/RunBits";
 import { ownershipNote, ScheduleDialog } from "@/components/runs/ScheduleDialog";
-import { when } from "@/components/status";
+import { plural, when } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -78,7 +79,7 @@ export function ReportBottomPane({
         {
           id: "schedules",
           label: "Schedules",
-          count: schedules.data?.length,
+          count: schedules.data?.schedules.length,
           content: (
             <ScheduleList
               reportId={reportId}
@@ -87,7 +88,8 @@ export function ReportBottomPane({
               def={def}
               model={model}
               canEdit={canEdit}
-              list={schedules.data}
+              list={schedules.data?.schedules}
+              restricted={schedules.data?.restricted ?? false}
               loading={schedules.isPending}
             />
           ),
@@ -162,6 +164,7 @@ function ScheduleList({
   model,
   canEdit,
   list,
+  restricted,
   loading,
 }: {
   reportId: string;
@@ -171,6 +174,7 @@ function ScheduleList({
   model: ModelDefinition;
   canEdit: boolean;
   list: Schedule[] | undefined;
+  restricted: boolean;
   loading: boolean;
 }) {
   const shell = useShell();
@@ -270,7 +274,10 @@ function ScheduleList({
                   Runs as{" "}
                   {s.owner?.id === shell.user.id ? "you" : (s.owner?.displayName ?? "nobody")}
                   {!s.ownerCanRun && ` · ${OWNER_CANT_RUN}`}
+                  {!!s.deliveries?.length &&
+                    ` · ${plural(s.deliveries.length, "delivery", "deliveries")}`}
                 </span>
+                {s.alert && <ScheduleAlert schedule={s} />}
               </span>
               <span className="truncate text-fg-2" title={s.timezone.replaceAll("_", " ")}>
                 {describeCron(s.cron)}
@@ -342,6 +349,7 @@ function ScheduleList({
           def={def}
           model={model}
           editing={editing}
+          restricted={restricted}
           onClose={() => setEditing(null)}
         />
       )}

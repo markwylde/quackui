@@ -1,6 +1,8 @@
 import type { SQL } from "bun";
 import { fromBunSql, PgBoss } from "pg-boss";
 import { cleanupSessions } from "./auth/session.ts";
+import { DELIVER_QUEUE, DELIVERIES_RECONCILE_QUEUE } from "./delivery/outbox.ts";
+import type { DeliveryService } from "./delivery/service.ts";
 import { log } from "./log.ts";
 import type { QueryService } from "./query/service.ts";
 import type { ScheduleService } from "./runs/schedules.ts";
@@ -24,6 +26,7 @@ export async function startJobs(
   queries: QueryService,
   runs: RunService,
   schedules: ScheduleService,
+  deliveries: DeliveryService,
 ): Promise<PgBoss> {
   const boss = new PgBoss({ db: fromBunSql(sql), schema: "pgboss" });
   boss.on("error", (err) => log.error("pg-boss error", { err: String(err) }));
@@ -53,6 +56,10 @@ export async function startJobs(
 
   // Report runs. Anything left running by the last process can't finish: fail it before work starts.
   runs.boss = boss;
+  deliveries.boss = boss;
+  // Runs that end, interrupted ones included, queue deliveries: their queue must exist first.
+  await boss.createQueue(DELIVER_QUEUE, { retryLimit: 0 });
+  await boss.createQueue(DELIVERIES_RECONCILE_QUEUE, { policy: "stately" });
   const interrupted = await runs.reconcile(true);
   if (interrupted) log.warn("marked interrupted runs as failed", { interrupted });
   await boss.createQueue(RUN_QUEUE, { retryLimit: 0 });
@@ -89,5 +96,20 @@ export async function startJobs(
     if (n) log.info("old runs purged", { n });
   });
   await boss.schedule(RUNS_PURGE_QUEUE, "17 * * * *");
+
+  const unsent = await deliveries.reconcile(true);
+  if (unsent) log.info("queued unsent deliveries again", { unsent });
+  await boss.work<{ deliveryId: string }>(
+    DELIVER_QUEUE,
+    { localConcurrency: deliveries.config.deliveries.concurrency },
+    async ([job]) => {
+      if (job) await deliveries.process(job.data.deliveryId, job.id);
+    },
+  );
+  await boss.work(DELIVERIES_RECONCILE_QUEUE, async () => {
+    const n = await deliveries.reconcile();
+    if (n) log.warn("queued deliveries whose job was lost", { n });
+  });
+  await boss.schedule(DELIVERIES_RECONCILE_QUEUE, "* * * * *");
   return boss;
 }

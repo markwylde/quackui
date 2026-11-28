@@ -7,7 +7,8 @@ then drag fields onto a page to make tables, crosstabs and charts.
 
 QuackUI is early but usable: sources, semantic models, the report builder (tables, crosstabs and
 charts with prompts, drill and relative dates), runs and schedules, folders and permissions, row
-security, single sign-on, and export to CSV, Excel and PDF all work today.
+security, single sign-on, export to CSV, Excel and PDF, and scheduled delivery with alerts all
+work today.
 
 ## Run it
 
@@ -198,6 +199,63 @@ query. **Print** prints what is on screen with the browser's print dialog.
   unless `QUACKUI_RENDERER_APPARMOR` names a host profile that allows them.
 
 Limits are set with `QUACKUI_EXPORT_*` in [`.env.example`](.env.example).
+
+## Delivery and alerts
+
+A schedule can send each run's results by email, to Slack or to a webhook, always or only when a
+value meets a condition. Editors can also **Send** a finished run by hand.
+
+1. Set `QUACKUI_PUBLIC_URL` (messages link to it) and `QUACKUI_SECRET_KEY`
+   (`openssl rand -base64 32`), and restart.
+2. An admin adds destinations in **File › Destinations** and tests them.
+3. Editors add deliveries and an alert to a schedule, from the report's Schedules pane.
+
+**Secret key.** Destination passwords, tokens and webhook addresses are encrypted with
+`QUACKUI_SECRET_KEY` and can't be read back. Back the key up apart from the database: a lost or
+changed key makes every destination fail until its secrets are entered again.
+
+**Destinations**
+
+- **Email**: one SMTP server with TLS, required STARTTLS, or neither (then without a username or
+  password). Certificates are always verified. A destination can be limited to recipient domains.
+- **Slack**: a bot token with the `chat:write` and `files:write` scopes. Invite the bot to each
+  channel it posts to.
+- **Webhook**: an HTTPS address on the public internet. Redirects aren't followed. A host on a
+  private network must be listed in `QUACKUI_DELIVERY_ALLOWED_HOSTS`; it still needs HTTPS with a
+  verified certificate. For an internal certificate authority, mount its certificate into the `api`
+  container and set `NODE_EXTRA_CA_CERTS` to its path there (a Compose override file will do).
+
+**Verifying a webhook.** Each request has `X-QuackUI-Delivery` (the same on every retry, so it can
+be used to drop duplicates), `X-QuackUI-Timestamp` (Unix seconds) and `X-QuackUI-Signature`. Check
+the signature against the raw body, and refuse old timestamps:
+
+```js
+const expected =
+  "sha256=" + createHmac("sha256", signingSecret).update(`${timestamp}.${rawBody}`).digest("hex");
+const ok =
+  signature.length === expected.length &&
+  timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+```
+
+**Who owns a schedule.** A scheduled run sees what its owner may see, and the owner is whoever saved
+it last. Editing someone else's schedule makes you the owner of its alert and deliveries too.
+
+**Who gets data.** Access is checked again before every attempt, including retries.
+
+- An address of a QuackUI account gets results only if that account may see the run; otherwise it
+  gets a link that needs sign-in. An account linked to single sign-on must also have that address
+  verified by the provider.
+- Without row security on the model, any other address, Slack channel or webhook gets results.
+- With row security, only eligible accounts do. Everyone else gets a link, and nothing at all from
+  an alert, because its arrival would give the answer away.
+
+**Alerts** watch one number in one block: any row, cell or point can meet the condition. _When it
+becomes met_ sends on the change from not met to met. Saving the report, or the schedule's alert or
+answers, starts afresh, so a condition that is still met sends again. If the block fails or its data
+is incomplete, the alert isn't evaluated, and recipients who asked for failure notices are told.
+
+A failed send is retried for about two and a half hours; the run's **Deliveries** tab shows every
+attempt and has Retry. Limits are set with `QUACKUI_DELIVERY_*` in [`.env.example`](.env.example).
 
 ## Development
 

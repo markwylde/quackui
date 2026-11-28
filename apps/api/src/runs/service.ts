@@ -1,5 +1,14 @@
-import { blockQueries, reportFieldIndex, reportFilters, validateAnswer } from "@quackui/report";
 import {
+  alertProblem,
+  blockQueries,
+  evaluateAlert,
+  type MeasureKinds,
+  reportFieldIndex,
+  reportFilters,
+  validateAnswer,
+} from "@quackui/report";
+import {
+  type AlertResult,
   type Block,
   type FilterValue,
   type ModelDefinition,
@@ -17,9 +26,11 @@ import type { SQL } from "bun";
 import { type BunSqlLike, fromBunSql, type PgBoss } from "pg-boss";
 import { type Actor, canEditSchedules, canViewReport, loadActor } from "../access/index.ts";
 import type { RunConfig } from "../config.ts";
+import { afterRun, type DeliveryPlan, lockScheduleOf } from "../delivery/outbox.ts";
 import { errors, HttpError } from "../http.ts";
 import { log } from "../log.ts";
 import type { Loaded } from "../query/service.ts";
+import { measureKinds, measureKindsOf } from "../reports/routes.ts";
 import { parseJson } from "../sources/repo.ts";
 
 export const RUN_QUEUE = "reports.run";
@@ -69,12 +80,25 @@ export type Trigger =
       ownerId: string | null;
       /** The schedule's zone, which also decides period dates (design D4). */
       timeZone: string;
+      /** The schedule's deliveries and alert at this turn. */
+      plan?: DeliveryPlan;
     };
 
 const pgCode = (err: unknown) => {
   const e = err as { errno?: string; code?: string };
   return e?.errno ?? e?.code;
 };
+
+/** The current version and the kinds of its measure columns, as alerts are checked against. */
+export async function currentModelKinds(
+  sql: SQL,
+  modelId: string,
+): Promise<{ model: ModelDefinition; kinds: MeasureKinds }> {
+  const model = await currentModel(sql, modelId);
+  const [m]: { current_version: number }[] = await sql`
+    SELECT current_version FROM models WHERE id = ${modelId}`;
+  return { model, kinds: await measureKinds(sql, modelId, m?.current_version ?? 0, model) };
+}
 
 /** The model's current version definition, as a report's prompts are checked against it. */
 export async function currentModel(sql: SQL, modelId: string): Promise<ModelDefinition> {
@@ -199,13 +223,13 @@ export class RunService {
       const [run]: { id: string }[] = await t`
         INSERT INTO report_runs (report_id, report_name, trigger, schedule_id, schedule_name,
           scheduled_for, trigger_job_id, requested_by, run_as, status, answers, definition,
-          report_revision, model_id, period_zone)
+          report_revision, model_id, period_zone, delivery_plan)
         VALUES (${r.id}, ${r.name}, ${trigger.kind}, ${s?.scheduleId ?? null}, ${s?.scheduleName ?? null},
           ${s?.scheduledFor ?? null}, ${s?.jobId ?? null},
           ${trigger.kind === "manual" ? trigger.userId : null},
           ${trigger.kind === "manual" ? trigger.userId : trigger.ownerId}, 'queued',
           ${JSON.stringify(answers)}::jsonb, ${JSON.stringify(def)}::jsonb, ${r.revision}, ${r.model_id},
-          ${s ? s.timeZone : (def.timeZone ?? "UTC")})
+          ${s ? s.timeZone : (def.timeZone ?? "UTC")}, ${s?.plan ? JSON.stringify(s.plan) : null}::jsonb)
         RETURNING id`;
       const id = (run as { id: string }).id;
       const jobId = await boss.send(
@@ -241,10 +265,11 @@ export class RunService {
       run_as: string | null;
       period_zone: string | null;
       as_of: Date;
+      delivery_plan: unknown;
     }[] = await this.sql`
       UPDATE report_runs SET status = 'running', started_at = now(), as_of = now()
       WHERE id = ${runId} AND status = 'queued'
-      RETURNING report_id, model_id, definition, answers, started_at, trigger, run_as, period_zone, as_of`;
+      RETURNING report_id, model_id, definition, answers, started_at, trigger, run_as, period_zone, as_of, delivery_plan`;
     if (!run) return; // cancelled, or already handled
 
     const ctrl = new AbortController();
@@ -309,6 +334,7 @@ export class RunService {
       answers: unknown;
       period_zone: string | null;
       as_of: Date;
+      delivery_plan: unknown;
     },
     signal: AbortSignal,
   ): Promise<Outcome> {
@@ -349,6 +375,25 @@ export class RunService {
       WHERE id = ${runId}`;
     await this.log(runId, "info", `Using model version ${loaded.version}`);
 
+    // The alert is judged on results in memory, so it doesn't matter whether rows are kept.
+    const alert = parseJson<DeliveryPlan>(run.delivery_plan)?.alert ?? null;
+    const fieldLabels = runLabels(def, loaded.definition).fields;
+    const judge = (input: Parameters<typeof evaluateAlert>[4]) =>
+      alert &&
+      evaluateAlert(
+        alert,
+        def,
+        (id) => fieldLabels[id] ?? id,
+        alertProblem(
+          alert,
+          def,
+          loaded.definition,
+          measureKindsOf(loaded.definition, (alias) => loaded.catalogs?.[alias]?.catalog),
+        ),
+        input,
+      );
+    let alertResult = judge({ status: "not_run" });
+
     let seq = 0;
     let ok = 0;
     let failed = 0;
@@ -372,11 +417,13 @@ export class RunService {
         };
       if (q.kind === "invalid") {
         failed++;
+        if (block.id === alert?.blockId) alertResult = judge({ status: "failed" });
         await this.log(runId, "error", `"${name}": ${q.message}`, block.id);
         continue;
       }
       let blockFailed = false;
       let cancelled = false;
+      let main: QueryResult | undefined;
       for (const part of RUN_PARTS) {
         const spec = q.specs[part];
         if (!spec) continue;
@@ -398,6 +445,7 @@ export class RunService {
           record,
         );
         stored += r.bytes;
+        if (part === "main" && block.id === alert?.blockId) main = r.result;
         if (r.omitted)
           await this.log(
             runId,
@@ -415,6 +463,8 @@ export class RunService {
         }
       }
       if (cancelled) break;
+      if (block.id === alert?.blockId)
+        alertResult = judge(blockFailed || !main ? { status: "failed" } : { status: "ok", main });
       if (blockFailed) failed++;
       else {
         ok++;
@@ -425,7 +475,7 @@ export class RunService {
     if (!ok && !failed)
       return { status: "failed", code: "nothing_to_run", error: "No block is set up" };
     if (!ok) return { status: "failed", code: "blocks_failed", error: "Every block failed" };
-    return { status: failed ? "partial" : "succeeded" };
+    return { status: failed ? "partial" : "succeeded", alert: alertResult };
   }
 
   private async runQuery(
@@ -444,6 +494,7 @@ export class RunService {
     bytes: number;
     omitted: boolean;
     error?: string;
+    result?: QueryResult;
   }> {
     let prepared: ReturnType<QueryRunner["prepare"]>;
     try {
@@ -486,7 +537,7 @@ export class RunService {
       if (keep)
         await this
           .sql`UPDATE report_runs SET stored_bytes = stored_bytes + ${bytes} WHERE id = ${runId}`;
-      return { status: "ok", bytes: keep ? bytes : 0, omitted: !keep };
+      return { status: "ok", bytes: keep ? bytes : 0, omitted: !keep, result };
     } catch (err) {
       const ms = Math.round(performance.now() - t0);
       if (signal.aborted) {
@@ -544,7 +595,10 @@ export class RunService {
         error = "The run was interrupted by a restart";
       } else status = "cancelled";
     }
-    const [done]: { status: string; duration_ms: number }[] = await this.sql`
+    const evaluated = "alert" in outcome ? (outcome.alert ?? null) : null;
+    const done = await this.sql.begin(async (tx) => {
+      await lockScheduleOf(tx, runId);
+      const [row]: { status: string; duration_ms: number }[] = await tx`
       UPDATE report_runs SET
         status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE ${status} END,
         error_code = CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE ${code} END,
@@ -553,6 +607,9 @@ export class RunService {
         duration_ms = round(extract(epoch FROM now() - coalesce(started_at, queued_at)) * 1000)
       WHERE id = ${runId} AND status = 'running'
       RETURNING status, duration_ms`;
+      if (row) await afterRun(tx, this.boss, runId, evaluated);
+      return row;
+    });
     if (done)
       await this.log(
         runId,
@@ -564,7 +621,9 @@ export class RunService {
   /** Requests a cancel: a queued run is cancelled now; a running one stops at its next check. */
   async cancel(runId: string, by: { id: string; name: string }): Promise<void> {
     // One conditional statement, so a run that finishes meanwhile is never marked.
-    const [r]: { status: string }[] = await this.sql`
+    const r = await this.sql.begin(async (tx) => {
+      await lockScheduleOf(tx, runId);
+      const [row]: { status: string }[] = await tx`
       UPDATE report_runs SET
         cancel_requested_at = coalesce(cancel_requested_at, now()),
         status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
@@ -572,6 +631,9 @@ export class RunService {
         duration_ms = CASE WHEN status = 'queued' THEN 0 ELSE duration_ms END
       WHERE id = ${runId} AND status IN ('queued', 'running')
       RETURNING status`;
+      if (row?.status === "cancelled") await afterRun(tx, this.boss, runId);
+      return row;
+    });
     if (!r) {
       const [now]: { status: string }[] = await this.sql`
         SELECT status FROM report_runs WHERE id = ${runId}`;
@@ -599,12 +661,19 @@ export class RunService {
   async reconcile(startup = false): Promise<number> {
     let n = 0;
     if (startup) {
-      const rows = await this.sql`
+      const running: { id: string }[] = await this.sql`
+        SELECT id FROM report_runs WHERE status = 'running'`;
+      for (const { id } of running)
+        n += await this.sql.begin(async (tx) => {
+          await lockScheduleOf(tx, id);
+          const rows = await tx`
         UPDATE report_runs SET status = 'failed', error_code = 'interrupted',
           error = 'The run was interrupted by a restart', finished_at = now(),
           duration_ms = round(extract(epoch FROM now() - coalesce(started_at, queued_at)) * 1000)
-        WHERE status = 'running' RETURNING id`;
-      n += rows.length;
+        WHERE id = ${id} AND status = 'running' RETURNING id`;
+          if (rows.length) await afterRun(tx, this.boss, id);
+          return rows.length;
+        });
       // Queries that were running when the process stopped never finished either.
       await this.sql`
         UPDATE run_queries SET status = 'error', error_code = 'interrupted',
@@ -620,16 +689,23 @@ export class RunService {
       const job = r.job_id ? await boss.getJobById(RUN_QUEUE, r.job_id) : null;
       if (job && (job.state === "created" || job.state === "retry" || job.state === "active"))
         continue;
-      const rows = await this.sql`
+      n += await this.sql.begin(async (tx) => {
+        await lockScheduleOf(tx, r.id);
+        const rows = await tx`
         UPDATE report_runs SET status = 'failed', error_code = 'interrupted',
           error = 'The run''s job was lost', finished_at = now(), duration_ms = 0
         WHERE id = ${r.id} AND status = 'queued' RETURNING id`;
-      n += rows.length;
+        if (rows.length) await afterRun(tx, boss, r.id);
+        return rows.length;
+      });
     }
     return n;
   }
 
-  /** Keeps the newest finished runs of each report, deleting the rest. */
+  /**
+   * Keeps the newest finished runs of each report, deleting the rest once nothing of theirs is
+   * still being delivered.
+   */
   async purge(): Promise<number> {
     const rows = await this.sql`
       DELETE FROM report_runs WHERE id IN (
@@ -637,11 +713,14 @@ export class RunService {
           SELECT id, row_number() OVER (PARTITION BY report_id ORDER BY queued_at DESC, id DESC) AS n
           FROM report_runs WHERE status NOT IN ('queued', 'running')
         ) ranked WHERE n > ${this.config.retention}
+      ) AND NOT EXISTS (
+        SELECT 1 FROM deliveries d WHERE d.run_id = report_runs.id AND d.status = 'pending'
       ) RETURNING id`;
     return rows.length;
   }
 }
 
 type Outcome =
-  | { status: "succeeded" | "partial" | "aborted" }
+  | { status: "succeeded" | "partial"; alert: AlertResult | null }
+  | { status: "aborted" }
   | { status: "failed"; code: string; error: string };

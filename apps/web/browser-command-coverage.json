@@ -174,5 +174,14 @@
     "groups.removeMember",
     "users.list"
   ],
-  "Export and print": ["reports.export", "reports.print", "runs.export", "runs.print"]
+  "Export and print": ["reports.export", "reports.print", "runs.export", "runs.print"],
+  "File / Destinations": [
+    "destinations.list",
+    "destinations.create",
+    "destinations.update",
+    "destinations.test",
+    "destinations.delete",
+    "workspace.openFile"
+  ],
+  "Run delivery": ["runs.send", "runs.deliveries", "runs.retryDelivery"]
 }
