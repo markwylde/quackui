@@ -15,6 +15,7 @@ import type {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { type Actor, requireModel } from "../access/index.ts";
+import { type RowAccess, rowAccessFor } from "../access/rows.ts";
 import type { QueryConfig } from "../config.ts";
 import { HttpError } from "../http.ts";
 import { log } from "../log.ts";
@@ -34,6 +35,8 @@ export type Loaded = {
   definition: ModelDefinition;
   catalogs: SourceCatalogs;
   sources: { alias: string; row: SourceWithCatalogRow; path: string; roots: string[] }[];
+  /** The acting user's row access, resolved once with the version so all parts agree (D8). */
+  rows: RowAccess;
 };
 
 class Busy extends HttpError {
@@ -186,12 +189,23 @@ async function batchSourceState(loaded: Loaded): Promise<string> {
   return JSON.stringify(state);
 }
 
+const BLOCK_ERRORS = new Set([
+  "invalid_query",
+  "query_too_large",
+  "row_security_unreachable",
+  "row_security_invalid",
+]);
+
+/** Errors that fail only their own query of a batch; any other aborts the whole batch. */
 function blockQueryError(error: unknown): QueryBatchOutcome | undefined {
-  if (
-    error instanceof HttpError &&
-    (error.code === "invalid_query" || error.code === "query_too_large")
-  ) {
-    return { error: { code: error.code, message: error.message, details: error.details } };
+  if (error instanceof HttpError && BLOCK_ERRORS.has(error.code)) {
+    return {
+      error: {
+        code: error.code as "invalid_query",
+        message: error.message,
+        details: error.details,
+      },
+    };
   }
 }
 
@@ -219,8 +233,16 @@ export class QueryService {
     this.limiter = new Limiter(config.concurrency, config.queue);
   }
 
-  /** Load the current version and check it can run: 404, then 409s in the documented order. */
-  async load(modelId: string, expectedVersion?: number, signal?: AbortSignal): Promise<Loaded> {
+  /**
+   * Load the current version and check it can run: 404, then 409s in the documented order. The
+   * acting user's row filter is resolved here, against the same version.
+   */
+  async load(
+    as: Actor,
+    modelId: string,
+    expectedVersion?: number,
+    signal?: AbortSignal,
+  ): Promise<Loaded> {
     const [m]: { current_version: number }[] = await this.sql`
       SELECT current_version FROM models WHERE id = ${modelId}`;
     signal?.throwIfAborted();
@@ -284,7 +306,12 @@ export class QueryService {
         "The model needs review: it no longer matches its sources",
         { changes: [], problems },
       );
-    return { modelId, version, definition, catalogs, sources };
+    const access = await rowAccessFor(this.sql, as, modelId, {
+      definition,
+      bindings: bindings.map((b) => ({ alias: b.alias, source_id: b.source_id })),
+    });
+    signal?.throwIfAborted();
+    return { modelId, version, definition, catalogs, sources, rows: access };
   }
 
   /** `asOf` is the instant periods resolve from; internal callers only (runs). */
@@ -296,21 +323,24 @@ export class QueryService {
     const out = compile(loaded.definition, loaded.catalogs, spec, {
       maxRows: this.config.maxRows,
       asOf,
+      rowFilter: loaded.rows.filter,
     });
     if ("problems" in out) throw invalidQuery(out.problems);
+    if ("refusal" in out) throw new HttpError(403, out.refusal.code, out.refusal.message);
     return out;
   }
 
   /** Entry points take the acting user and check model use before loading or reading the cache. */
   async preview(actor: Actor, modelId: string, spec: QuerySpec): Promise<SqlPreview> {
     await requireModel(this.sql, actor, modelId);
-    const loaded = await this.load(modelId);
+    const loaded = await this.load(actor, modelId);
     const { compiled, resolvedPeriods } = this.compile(loaded, spec);
     return {
       sql: compiled.sql,
       params: compiled.params,
       modelVersion: loaded.version,
       ...periodsOf(resolvedPeriods),
+      ...scopeOf(loaded),
     };
   }
 
@@ -330,12 +360,12 @@ export class QueryService {
     opts: { cache?: "use" | "refresh"; signal?: AbortSignal; asOf?: Date } = {},
   ): Promise<QueryResult> {
     await requireModel(this.sql, actor, modelId);
-    const loaded = await this.load(modelId);
+    const loaded = await this.load(actor, modelId);
     const { compiled, spec: normalised, resolvedPeriods } = this.compile(loaded, spec, opts.asOf);
-    // Resolved dates come from this request only, never from a cached entry (design D2).
+    // Resolved dates and the row scope come from this request only, never from a cached entry.
     const withPeriods = (r: QueryResult): QueryResult => {
-      const { resolvedPeriods: _, ...rest } = r;
-      return { ...rest, ...periodsOf(resolvedPeriods) };
+      const { resolvedPeriods: _, rowScope: __, ...rest } = r;
+      return { ...rest, ...periodsOf(resolvedPeriods), ...scopeOf(loaded) };
     };
     const files = await this.fileState(loaded);
     const key = sha256(
@@ -345,6 +375,7 @@ export class QueryService {
         loaded.version,
         normalised,
         normalised.limit,
+        loaded.rows.filter,
         [...files].sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
       ]),
     );
@@ -402,7 +433,7 @@ export class QueryService {
     try {
       checkDeadline();
       const loaded = await untilAborted(
-        this.load(modelId, request.expectedModelVersion, signal),
+        this.load(actor, modelId, request.expectedModelVersion, signal),
         signal,
       );
       checkDeadline();
@@ -548,6 +579,7 @@ export class QueryService {
       run: async (signal) => ({
         ...(await this.execute(loaded, compiled, signal)),
         ...periodsOf(resolvedPeriods),
+        ...scopeOf(loaded),
       }),
     };
   }
@@ -597,6 +629,10 @@ export class QueryService {
     return { expired: expired.length, trimmed: trimmed.length };
   }
 }
+
+/** Results carry the row scope only when row security is on for the model. */
+const scopeOf = (loaded: Loaded) =>
+  loaded.rows.restricted ? { rowScope: loaded.rows.scope } : {};
 
 /** Results only carry `resolvedPeriods` when the query had period filters. */
 const periodsOf = (resolvedPeriods: ResolvedPeriod[]) =>

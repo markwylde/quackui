@@ -1070,6 +1070,15 @@ describe.skipIf(!hasDb)("access control", () => {
       "GET /api/models/:id/versions/:n": { kind: "item", role: "viewer" },
       "GET /api/models/:id/grants": { kind: "item", role: "admin" },
       "PUT /api/models/:id/grants": { kind: "item", role: "admin", body: { groupIds: [] } },
+      "GET /api/models/:id/row-security": { kind: "item", role: "admin" },
+      "PUT /api/models/:id/row-security": { kind: "item", role: "admin", body: { enabled: false } },
+      "GET /api/models/:id/row-security/preview": { kind: "item", role: "admin" },
+      "PUT /api/models/:id/row-rules/:groupId": {
+        kind: "item",
+        role: "admin",
+        body: { unrestricted: true },
+      },
+      "DELETE /api/models/:id/row-rules/:groupId": { kind: "item", role: "admin" },
       "POST /api/models/:id/query": { kind: "item", role: "viewer", body: { spec } },
       "POST /api/models/:id/query/sql": { kind: "item", role: "viewer", body: { spec } },
       "POST /api/models/:id/query/batch": {

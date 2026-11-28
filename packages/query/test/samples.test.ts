@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { QuerySpecSchema } from "@quackui/shared";
+import { UNRESTRICTED } from "@quackui/shared";
 import { compile } from "../src/index.ts";
 import { query, runSql, sampleModel } from "./fixtures.ts";
 
@@ -160,7 +161,7 @@ describe("samples", () => {
       f.def,
       f.catalogs,
       QuerySpecSchema.parse({ dimensions: ["d:web.main.sessions.device"], measures: [salesQty] }),
-      { maxRows: 100 },
+      { maxRows: 100, rowFilter: UNRESTRICTED },
     );
     expect("problems" in out && out.problems.map((p) => [p.code, p.itemId])).toEqual([
       ["incompatible", "d:web.main.sessions.device"],
@@ -213,6 +214,7 @@ describe("samples", () => {
       for (const bad of [`${rows}~avg`, `${D("dim_product", "category")}~sum`, `${net}~median`]) {
         const out = compile(f.def, f.catalogs, QuerySpecSchema.parse({ measures: [bad] }), {
           maxRows: 10,
+          rowFilter: UNRESTRICTED,
         });
         expect("problems" in out && out.problems.map((p) => p.itemId)).toEqual([bad]);
       }
@@ -334,7 +336,7 @@ describe("samples", () => {
           dimensions: [brand],
           measures: [`${D("dim_customer", "email")}~count`],
         }),
-        { maxRows: 100 },
+        { maxRows: 100, rowFilter: UNRESTRICTED },
       );
       expect("problems" in bad).toBe(true);
       if ("problems" in bad) {

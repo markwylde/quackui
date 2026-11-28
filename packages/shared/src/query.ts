@@ -103,6 +103,10 @@ export const ResultColumnSchema = z.object({
 });
 export type ResultColumn = z.infer<typeof ResultColumnSchema>;
 
+/** How much of a model's data the caller sees under row security (add-row-level-security). */
+export const RowScopeSchema = z.enum(["unrestricted", "limited", "none"]);
+export type RowScope = z.infer<typeof RowScopeSchema>;
+
 export const QueryResultSchema = z.object({
   columns: z.array(ResultColumnSchema),
   rows: z.array(z.array(ResultValueSchema)),
@@ -116,6 +120,8 @@ export const QueryResultSchema = z.object({
   ranAt: z.string(),
   /** Each `in_period` filter with the dates it resolved to for this request. Never cached. */
   resolvedPeriods: z.array(ResolvedPeriodSchema).optional(),
+  /** The caller's row scope for this request. Never cached. */
+  rowScope: RowScopeSchema.optional(),
 });
 export type QueryResult = z.infer<typeof QueryResultSchema>;
 
@@ -124,5 +130,6 @@ export const SqlPreviewSchema = z.object({
   params: z.array(FilterValueSchema),
   modelVersion: z.number().int(),
   resolvedPeriods: z.array(ResolvedPeriodSchema).optional(),
+  rowScope: RowScopeSchema.optional(),
 });
 export type SqlPreview = z.infer<typeof SqlPreviewSchema>;

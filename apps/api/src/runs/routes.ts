@@ -24,12 +24,15 @@ import {
   reportLevels,
   requireReport,
 } from "../access/index.ts";
+import { runDataChecker } from "../access/rows.ts";
 import { type Ctx, errors, type Handler, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 
 type RunRow = {
   id: string;
   report_id: string;
+  model_id: string;
+  access_key: string | null;
   report_name: string;
   trigger: "manual" | "schedule";
   requested_by: string | null;
@@ -56,7 +59,8 @@ function idParam(params: Record<string, string>, what: string): string {
   return id.toLowerCase();
 }
 
-function summary(r: RunRow): RunSummary {
+/** Without access to the run's data only its basic facts remain (row-level security D7). */
+function summary(r: RunRow, withheld = false): RunSummary {
   return {
     id: r.id,
     report: { id: r.report_id, name: r.report_name },
@@ -68,17 +72,18 @@ function summary(r: RunRow): RunSummary {
     scheduledFor: iso(r.scheduled_for),
     status: r.status,
     errorCode: r.error_code,
-    error: r.error,
+    error: withheld ? null : r.error,
     cancelRequested: !!r.cancel_requested_at,
     queuedAt: r.queued_at.toISOString(),
     startedAt: iso(r.started_at),
     finishedAt: iso(r.finished_at),
     durationMs: r.duration_ms,
+    ...(withheld ? { dataWithheld: true } : {}),
   };
 }
 
 const SELECT = (sql: SQL) => sql`
-  SELECT r.id, r.report_id, r.report_name, r.trigger, r.requested_by, u.display_name AS requested_by_name,
+  SELECT r.id, r.report_id, r.model_id, r.access_key, r.report_name, r.trigger, r.requested_by, u.display_name AS requested_by_name,
     r.schedule_id, r.schedule_name, r.scheduled_for, r.status, r.error_code, r.error,
     r.cancel_requested_at, r.queued_at, r.started_at, r.finished_at, r.duration_ms,
     to_char(r.queued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || r.id AS cursor
@@ -89,6 +94,7 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
   if (!row) throw errors.notFound("Run not found");
   const lvl = await reportLevel(sql, a, row.report_id);
   if (lvl === NONE) throw errors.notFound("Run not found");
+  const withheld = !(await runDataChecker(sql, a)(row));
   const [extra]: {
     answers: unknown;
     definition: unknown;
@@ -132,7 +138,7 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
   const e = extra as NonNullable<typeof extra>;
   return {
     run: {
-      ...summary(row),
+      ...summary(row, withheld),
       canCancel: row.requested_by === a.id || lvl >= EDIT,
       answers: (parseJson<RunAnswers>(e.answers) ?? {}) as RunAnswers,
       definition: ReportDefinitionReadSchema.parse(parseJson(e.definition)),
@@ -142,8 +148,10 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
       modelVersion: e.model_version,
       periodZone: e.period_zone,
       asOf: e.as_of?.toISOString() ?? null,
-      resolvedPeriods: parseJson<ResolvedPeriodInfo[]>(e.resolved_periods) ?? null,
-      queries: queries.map((q) => ({
+      resolvedPeriods: withheld
+        ? null
+        : (parseJson<ResolvedPeriodInfo[]>(e.resolved_periods) ?? null),
+      queries: (withheld ? [] : queries).map((q) => ({
         seq: q.seq,
         blockId: q.block_id,
         part: q.part,
@@ -158,7 +166,7 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
         errorCode: q.error_code,
         error: q.error,
       })),
-      logs: logs.map((l) => ({
+      logs: (withheld ? [] : logs).map((l) => ({
         seq: Number(l.seq),
         at: l.at.toISOString(),
         level: l.level,
@@ -176,9 +184,20 @@ async function requireRun(
   sql: SQL,
   a: Actor,
   id: string,
-): Promise<{ requested_by: string | null; report_id: string; lvl: Level }> {
-  const [r]: { requested_by: string | null; report_id: string }[] = await sql`
-    SELECT requested_by, report_id FROM report_runs WHERE id = ${id}`;
+): Promise<{
+  requested_by: string | null;
+  report_id: string;
+  model_id: string;
+  access_key: string | null;
+  lvl: Level;
+}> {
+  const [r]: {
+    requested_by: string | null;
+    report_id: string;
+    model_id: string;
+    access_key: string | null;
+  }[] = await sql`
+    SELECT requested_by, report_id, model_id, access_key FROM report_runs WHERE id = ${id}`;
   const lvl = r ? await reportLevel(sql, a, r.report_id) : NONE;
   if (!r || lvl === NONE) throw errors.notFound("Run not found");
   return { ...r, lvl };
@@ -235,8 +254,10 @@ export function runRoutes(handler: Handler) {
           ORDER BY r.queued_at DESC, r.id DESC LIMIT ${limit + 1}`;
         const page = rows.slice(0, limit);
         const last = page[page.length - 1];
+        const canRead = runDataChecker(sql, actor(ctx));
+        const readable = await Promise.all(page.map(canRead));
         return {
-          runs: page.map(summary),
+          runs: page.map((r, i) => summary(r, !readable[i])),
           next: rows.length > limit && last ? last.cursor : null,
         };
       }),
@@ -254,7 +275,9 @@ export function runRoutes(handler: Handler) {
       GET: handler({ access: "viewer" }, async (ctx) => {
         const id = idParam(ctx.params, "Run");
         const { sql } = ctx.deps;
-        await requireRun(sql, actor(ctx), id);
+        const run = await requireRun(sql, actor(ctx), id);
+        if (!(await runDataChecker(sql, actor(ctx))({ id, ...run })))
+          return { results: [], dataWithheld: true };
         const rows: { seq: number; block_id: string; part: RunPart; result: unknown }[] = await sql`
           SELECT seq, block_id, part, result FROM run_queries
           WHERE run_id = ${id} AND status = 'ok' AND result IS NOT NULL ORDER BY seq`;

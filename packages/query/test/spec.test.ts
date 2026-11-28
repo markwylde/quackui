@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { type QuerySpecInput, QuerySpecSchema } from "@quackui/shared";
+import { UNRESTRICTED } from "@quackui/shared";
 import { compile, normalise } from "../src/index.ts";
 import { edgeModel } from "./edge.ts";
 
 const problems = async (input: QuerySpecInput) => {
   const f = await edgeModel();
-  const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), { maxRows: 100 });
+  const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), { maxRows: 100, rowFilter: UNRESTRICTED });
   return "problems" in out ? out.problems.map((p) => `${p.code}@${p.itemId ?? ""}`) : [];
 };
 
@@ -88,9 +89,9 @@ test("labels never reach SQL and values are parameters", async () => {
       measures: ["m:qty"],
       filters: [{ field: "d:pname", op: "eq", values: ["secret-value"] }],
     }),
-    { maxRows: 10 },
+    { maxRows: 10, rowFilter: UNRESTRICTED },
   );
-  if ("problems" in out) throw new Error("unexpected problems");
+  if (!("compiled" in out)) throw new Error("unexpected problems");
   expect(out.compiled.sql).not.toContain("LABEL");
   expect(out.compiled.sql).not.toContain("secret-value");
   expect(out.compiled.params).toEqual(["secret-value"]);
@@ -141,8 +142,9 @@ test("pass keys can't collide through delimiter characters", async () => {
   });
   const out = compile(def, catalogs, QuerySpecSchema.parse({ measures: ["m:qtyx", "m:lvlx"] }), {
     maxRows: 10,
+    rowFilter: UNRESTRICTED,
   });
-  if ("problems" in out) throw new Error(JSON.stringify(out.problems));
+  if (!("compiled" in out)) throw new Error(JSON.stringify(out));
   expect(out.compiled.sql).not.toContain("undefined");
   expect(out.compiled.sql.match(/\bp\d AS \(/g)).toHaveLength(2);
 });

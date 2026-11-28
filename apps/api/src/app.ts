@@ -1,3 +1,4 @@
+import { rowSecurityRoutes } from "./access/rowroutes.ts";
 import { accessRoutes } from "./access/routes.ts";
 import { authRoutes } from "./auth/routes.ts";
 import { sessionResolver } from "./auth/session.ts";
@@ -21,6 +22,7 @@ export function createRoutes(deps: AppDeps) {
     ...queryRoutes(handler),
     ...reportRoutes(handler),
     ...accessRoutes(handler),
+    ...rowSecurityRoutes(handler),
     ...runRoutes(handler),
   };
 }

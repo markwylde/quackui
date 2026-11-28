@@ -109,15 +109,26 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
       .join(" AND ");
     from.push(`LEFT JOIN ${table(j.to.table)} ${alias.get(refKey(j.to.table))} ON ${on}`);
   }
-  const where = plan.resolved.dimFilters.map(({ dim, filter }) =>
+  const dimFilter = (dim: Dimension, filter: NormalisedSpec["filters"][number]) =>
     filterSql(
       dimExpr(dim),
       dim.kind,
       dim.kind === "date" && isTimestamp(columnType(plan.catalogs, dim.table, dim.column)),
       filter,
       p,
-    ),
-  );
+    );
+  const where = plan.resolved.dimFilters.map(({ dim, filter }) => dimFilter(dim, filter));
+  // The row filter: one predicate per pass, before aggregation and latest-date choice (D4).
+  if (plan.row.kind === "none") where.push("FALSE");
+  else if (plan.row.kind === "anyOf") {
+    const rules = plan.row.rules.map((rule) => {
+      const conds = rule.map(({ dim, values }) =>
+        dimFilter(dim, { field: dim.id, op: "in", values }),
+      );
+      return conds.length === 1 ? (conds[0] as string) : `(${conds.join(" AND ")})`;
+    });
+    where.push(rules.length === 1 ? (rules[0] as string) : `(${rules.join(" OR ")})`);
+  }
   const whereSql = where.length ? `\n  WHERE ${where.join("\n    AND ")}` : "";
   const dims = plan.resolved.dims.map((d, i) => `${dimExpr(d)} AS d${i}`);
   const groupBy = dims.length ? `\n  GROUP BY ${dims.map((_, i) => i + 1).join(", ")}` : "";
@@ -200,6 +211,8 @@ export function render(plan: Plan): Compiled {
       p,
     );
   });
+  // No applicable rule: an ungrouped aggregate would still return one row (D3).
+  if (plan.row.kind === "none") where.unshift("FALSE");
   const fieldIndex = new Map<string, number>([
     ...plan.spec.dimensions.map((id, i) => [id, i] as const),
     ...plan.spec.measures.map((id, k) => [id, dims.length + k] as const),

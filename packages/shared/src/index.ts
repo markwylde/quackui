@@ -18,3 +18,4 @@ export * from "./reports.ts";
 export * from "./runs.ts";
 export * from "./sources.ts";
 export * from "./users.ts";
+export * from "./row-security.ts";

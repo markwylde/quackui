@@ -14,7 +14,9 @@ import {
   type TableRef,
   todayIn,
 } from "@quackui/shared";
+import { type ResolvedRowFilter, resolveRowFilter } from "./rowfilter.ts";
 import { type NormalisedSpec, type Resolved, resolve, sortFilters } from "./spec.ts";
+import type { RowFilter } from "@quackui/shared";
 
 /** The clock and zone periods resolve against. The server supplies the instant. */
 export type PeriodClock = { asOf: Date; timeZone?: string };
@@ -42,7 +44,24 @@ export type Plan = {
   catalogs: SourceCatalogs;
   /** Each `in_period` filter with the dates it was replaced by. */
   resolvedPeriods: ResolvedPeriod[];
+  /** The row filter applied to every pass; `unrestricted` also for an open reference answer. */
+  row: ResolvedRowFilter;
 };
+
+/** A query that can't apply the caller's row filter: refused, never answered unfiltered (D4). */
+export type Refusal = {
+  code: "row_security_unreachable" | "row_security_invalid";
+  message: string;
+};
+
+const unreachable = (table?: string): { refusal: Refusal } => ({
+  refusal: {
+    code: "row_security_unreachable",
+    message: table
+      ? `Your data access can't be applied to ${table}, so this query is refused`
+      : "Your data access can't be applied to these fields, so this query is refused",
+  },
+});
 
 export function joinTree(def: ModelDefinition, root: TableRef): Tree {
   const out = new Map<string, Join[]>();
@@ -153,8 +172,9 @@ export function plan(
   def: ModelDefinition,
   catalogs: SourceCatalogs,
   input: NormalisedSpec,
-  clock: PeriodClock = { asOf: new Date() },
-): { plan: Plan } | { problems: Problem[] } {
+  clock: PeriodClock,
+  rowFilter: RowFilter,
+): { plan: Plan } | { problems: Problem[] } | { refusal: Refusal } {
   if (clock.timeZone !== undefined && !isValidTimeZone(clock.timeZone))
     return {
       problems: [{ code: "time_zone", message: `"${clock.timeZone}" isn't a time zone` }],
@@ -162,6 +182,17 @@ export function plan(
   const { resolved, problems } = resolve(def, catalogs, input);
   if (problems.length) return { problems };
   const { spec, resolvedPeriods } = resolvePeriods(input, resolved, clock);
+  // Validation comes first: an invalid spec is `invalid_query` whatever the caller's rules.
+  const row = resolveRowFilter(def, rowFilter);
+  if ("invalid" in row)
+    return {
+      refusal: {
+        code: "row_security_invalid",
+        message: "Your data access rules no longer match this model, so this query is refused",
+      },
+    };
+  // `none` needs no reachability: every pass and the outer query select nothing (D3).
+  const ruleTables = row.kind === "anyOf" ? row.tables : [];
   const add = (code: string, message: string, itemId?: string) =>
     problems.push(itemId ? { code, message, itemId } : { code, message });
 
@@ -181,7 +212,20 @@ export function plan(
   };
 
   if (resolved.measures.length === 0) {
-    const best = detailRoot(def, groupingTables, treeFor);
+    // Values on rows the caller may see: the root must also connect every rule table (D5).
+    let best = detailRoot(def, [...groupingTables, ...ruleTables], treeFor);
+    let planRow = row;
+    if (!best && row.kind === "anyOf") {
+      const plain = detailRoot(def, groupingTables, treeFor);
+      if (!plain) return unreachable();
+      // Unfiltered only when every table the executed plan reads is open reference data.
+      const roles = new Map(def.tables.map((t) => [refKey(t.ref), t.role]));
+      const read = tableKeysOf(plain.root, plain.joins);
+      const allOpen = read.every((k) => row.openTables.has(k) && roles.get(k) === "dimension");
+      if (!allOpen) return unreachable();
+      best = plain;
+      planRow = { kind: "unrestricted" };
+    }
     if (!best) {
       const [first, ...rest] = baseDims;
       const other = rest.find((d) => refKey(d.table) !== refKey(first?.table as TableRef));
@@ -198,7 +242,9 @@ export function plan(
       measures: [],
       tableKeys: tableKeysOf(best.root, best.joins),
     });
-    return { plan: { spec, resolved, passes, dimensionsOnly: true, catalogs, resolvedPeriods } };
+    return {
+      plan: { spec, resolved, passes, dimensionsOnly: true, catalogs, resolvedPeriods, row: planRow },
+    };
   }
 
   // Group measures into passes: plain per root table, latest-period per (root, over).
@@ -214,8 +260,11 @@ export function plan(
     let root = measure.table;
     if (measure.aggregation === "count_distinct" && resolved.dimensionMeasureIds.has(id)) {
       const tree = treeFor(root);
-      if (groupingTables.some((key) => !tree.refs.has(key))) {
-        root = detailRoot(def, [...groupingTables, refKey(measure.table)], treeFor)?.root ?? root;
+      // Also when only a rule table is out of reach: count through a table that reaches it.
+      if ([...groupingTables, ...ruleTables].some((key) => !tree.refs.has(key))) {
+        root =
+          detailRoot(def, [...groupingTables, ...ruleTables, refKey(measure.table)], treeFor)
+            ?.root ?? root;
       }
     }
     const key = JSON.stringify([refKey(root), over?.id ?? null]);
@@ -248,6 +297,7 @@ export function plan(
       ...new Set([
         ...needed.map((d) => refKey(d.table)),
         ...pass.measures.map(({ measure }) => refKey(measure.table)),
+        ...ruleTables.filter((k) => tree.refs.has(k)),
       ]),
     ]);
     if (joins) {
@@ -256,7 +306,15 @@ export function plan(
     }
   }
   if (problems.length) return { problems };
+  // Every pass must reach every rule table; dropping a rule would silently narrow (D4).
+  for (const pass of passes) {
+    const tree = treeFor(pass.root);
+    if (ruleTables.some((k) => !tree.refs.has(k))) {
+      const label = def.tables.find((t) => refKey(t.ref) === refKey(pass.root))?.label;
+      return unreachable(label ?? pass.root.table);
+    }
+  }
   return {
-    plan: { spec, resolved, passes, dimensionsOnly: false, catalogs, resolvedPeriods },
+    plan: { spec, resolved, passes, dimensionsOnly: false, catalogs, resolvedPeriods, row },
   };
 }

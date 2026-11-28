@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type QuerySpecInput, QuerySpecSchema } from "@quackui/shared";
+import { UNRESTRICTED } from "@quackui/shared";
 import { compile } from "../src/index.ts";
 import { edgeModel } from "./edge.ts";
 import { runSql } from "./fixtures.ts";
@@ -9,6 +10,7 @@ const compileAt = async (input: QuerySpecInput, asOf: string) => {
   return compile(f.def, f.catalogs, QuerySpecSchema.parse(input), {
     maxRows: 100,
     asOf: new Date(asOf),
+    rowFilter: UNRESTRICTED,
   });
 };
 
@@ -58,7 +60,7 @@ test("periods become between on resolved dates in the canonical spec", async () 
     },
     "2024-01-14T20:00:00Z", // Monday 2024-01-15 in Sydney
   );
-  if ("problems" in out) throw new Error(JSON.stringify(out.problems));
+  if (!("compiled" in out)) throw new Error(JSON.stringify(out));
   expect(out.spec.filters).toEqual([
     { field: "d:snapd", op: "between", values: ["2024-01-15", "2024-01-21"] },
   ]);
@@ -81,7 +83,7 @@ test("the same period on another day has another canonical spec", async () => {
   };
   const a = await compileAt(input, "2024-01-14T23:59:59Z");
   const b = await compileAt(input, "2024-01-15T00:00:00Z");
-  if ("problems" in a || "problems" in b) throw new Error("problems");
+  if (!("compiled" in a) || !("compiled" in b)) throw new Error("problems");
   expect(a.spec).not.toEqual(b.spec);
   // A between on the same dates shares the canonical spec, so rows can be cached once.
   const plain = await compileAt(
@@ -91,7 +93,7 @@ test("the same period on another day has another canonical spec", async () => {
     },
     "2020-01-01T00:00:00Z",
   );
-  if ("problems" in plain) throw new Error("problems");
+  if (!("compiled" in plain)) throw new Error("problems");
   expect(plain.spec).toEqual(a.spec);
   expect(plain.resolvedPeriods).toEqual([]);
 });
@@ -106,7 +108,7 @@ test("timestamps match by their UTC day", async () => {
     },
     "2024-03-02T10:00:00Z",
   );
-  if ("problems" in out) throw new Error(JSON.stringify(out.problems));
+  if (!("compiled" in out)) throw new Error(JSON.stringify(out));
   const rows = await runSql(f, out.compiled.sql, out.compiled.params);
   expect(rows.map((r) => r[0])).toEqual(["a", "b"]);
 });

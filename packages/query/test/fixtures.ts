@@ -5,6 +5,7 @@ import { DuckDBInstance } from "@duckdb/node-api";
 import { attachReadOnly, infer, introspect, type SourceCatalogs } from "@quackui/catalog";
 import { ensureSamples } from "@quackui/seed";
 import type { ModelDefinition, QuerySpecInput } from "@quackui/shared";
+import { type RowFilter, UNRESTRICTED } from "@quackui/shared";
 import { QuerySpecSchema } from "@quackui/shared";
 import { compile } from "../src/index.ts";
 
@@ -81,9 +82,10 @@ export async function runSql(
 }
 
 /** Compile a spec against the fixture and run it, returning rows (limit + 1 row dropped). */
-export async function query(f: Fixture, input: QuerySpecInput, maxRows = 10_000) {
-  const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), { maxRows });
+export async function query(f: Fixture, input: QuerySpecInput, maxRows = 10_000, rowFilter: RowFilter = UNRESTRICTED) {
+  const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), { maxRows, rowFilter });
   if ("problems" in out) throw new Error(JSON.stringify(out.problems));
+  if ("refusal" in out) throw new Error(out.refusal.code);
   const rows = await runSql(f, out.compiled.sql, out.compiled.params);
   return {
     rows: rows.slice(0, out.compiled.limit),
