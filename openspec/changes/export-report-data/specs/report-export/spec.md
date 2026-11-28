@@ -1,0 +1,208 @@
+# Spec Delta
+
+## Purpose
+
+Lets people take report and run results out of QuackUI as files or on paper, with the same data and access rules as the view they came from.
+
+## ADDED Requirements
+
+### Requirement: Export access
+A signed-in user SHALL be able to export or print exactly what they are allowed to view, and nothing more. Live export SHALL need report view and model use and apply the caller's row filter. Run export SHALL need the same permission as reading the run's results. A report or run the user can't see SHALL answer 404; a visible run whose results the user may not read SHALL answer 403.
+
+#### Scenario: Viewer exports
+- **WHEN** a viewer who can open a report exports it as XLSX
+- **THEN** the file downloads with the data the viewer sees
+
+#### Scenario: No access
+- **WHEN** a user requests an export of a report or run they can't see
+- **THEN** the API answers 404 and no query runs
+
+#### Scenario: Run computed with other rows
+- **WHEN** a non-admin whose row filter differs from a run's requests its export
+- **THEN** the request is refused and no stored result is returned
+
+#### Scenario: Limited rows
+- **WHEN** a user whose rows are limited exports a report
+- **THEN** the file holds only their rows, and an XLSX or PDF says the data is limited
+
+### Requirement: Block export
+Each table, crosstab and chart block with data SHALL offer export as CSV and as XLSX. A table SHALL export its columns in order with their header text, and a crosstab its pivoted grid with the totals it shows.
+
+#### Scenario: Table as CSV
+- **WHEN** a user exports a table titled "Sales by country" as CSV
+- **THEN** a UTF-8 CSV downloads with one header row of the column headers and one row per result row, in the table's sort order
+
+#### Scenario: Crosstab with totals
+- **WHEN** a user exports a crosstab with row, column and grand totals
+- **THEN** the file holds the grid with row and column headers and the engine-computed totals
+
+### Requirement: Exported data is not limited by drawing
+A chart of any type SHALL export the returned values of the fields it uses as a flat table. Display limits and drawing omissions, including a crosstab's displayed-column cap, SHALL NOT remove data. Data typed into chart settings SHALL NOT be exported. A chart this version can't read SHALL be reported as unavailable.
+
+#### Scenario: Newer chart types
+- **WHEN** a user exports a gauge or a combined bar and line chart
+- **THEN** the file holds a column for each field the chart uses, with the returned rows
+
+#### Scenario: Wide crosstab
+- **WHEN** a crosstab has more column values than the viewer displays
+- **THEN** the export holds every returned column
+
+#### Scenario: Chart with hidden categories
+- **WHEN** a chart draws only the first 100 of 140 categories and is exported
+- **THEN** the file holds the returned data for all 140 categories
+
+### Requirement: All rows, not the visible page
+An export SHALL include every row the block's query returns, whatever the page size or scroll position. A block's Max rows SHALL still apply.
+
+#### Scenario: Paged table
+- **WHEN** a table with 1,000 returned rows paged at 250 is exported from page 2
+- **THEN** the file holds all 1,000 rows
+
+#### Scenario: Top N
+- **WHEN** a table with Max rows 10 is exported
+- **THEN** the file holds those 10 rows
+
+### Requirement: Values in files
+CSV files SHALL contain unformatted values: numbers with a period decimal separator and no grouping, dates in ISO 8601, booleans as `true` or `false`, and empty fields for no value. XLSX files SHALL store numbers, dates and booleans as typed cells, apply the column's number, percent or date format as a cell format, and never reduce stored precision. Numbers too large or precise to store exactly SHALL be stored as text.
+
+#### Scenario: Formatted column
+- **WHEN** a column shown with two decimals and thousands separators holds 1234567.891
+- **THEN** the CSV field is `1234567.891` and the XLSX cell holds 1234567.891 displayed as `1,234,567.89`
+
+#### Scenario: Large identifier
+- **WHEN** a result holds the integer 9007199254740993
+- **THEN** the exported value keeps every digit
+
+### Requirement: Spreadsheet formula safety
+No value, header, title or name in an export SHALL be interpreted as a formula. In CSV, a text field whose first character, ignoring leading spaces and other leading Unicode whitespace except tab, carriage return and line feed, is `=`, `+`, `-`, `@`, tab, carriage return or line feed, or a full-width form of those signs, SHALL be prefixed with an apostrophe and quoted. Values of numeric fields that are plain numbers, including large ones kept as exact text, SHALL not be prefixed.
+
+#### Scenario: Malicious text value
+- **WHEN** a dimension value is `=HYPERLINK("http://evil.example","x")` and is exported as CSV
+- **THEN** the field begins with an apostrophe and is correctly quoted
+
+#### Scenario: Negative number
+- **WHEN** a measure value is -42
+- **THEN** the CSV field is `-42`
+
+#### Scenario: Large negative number
+- **WHEN** a numeric field holds -9007199254740993
+- **THEN** the CSV field is `-9007199254740993` with no apostrophe
+
+### Requirement: XLSX holds no formulas
+In XLSX, all text SHALL be stored as text cells, and the workbook SHALL hold no formulas or external links.
+
+#### Scenario: XLSX text
+- **WHEN** a dimension value or column header begins with `=`
+- **THEN** the XLSX cell is a text cell showing that exact text
+
+### Requirement: Whole-report export
+A report SHALL export as XLSX with one sheet for each table, crosstab and chart block in reading order, plus an information sheet. Sheet names SHALL come from block titles, made valid and unique. The information sheet SHALL list the report name, the source (live or run), the time the data was produced, the prompt answers and filters applied, drill state, and each block's sheet or the reason it has no data. Content without data SHALL get no sheet.
+
+#### Scenario: Duplicate and invalid titles
+- **WHEN** two blocks are titled "Sales / region"
+- **THEN** the workbook has two valid, distinct sheet names derived from that title
+
+#### Scenario: One block fails
+- **WHEN** one block's query fails during a whole-report export and others succeed
+- **THEN** the file is produced, and the information sheet and the response name the failed block
+
+#### Scenario: Nothing to export
+- **WHEN** no block of the report can produce data
+- **THEN** the export fails with a reason and no file is downloaded
+
+### Requirement: PDF export
+A report SHALL export as a PDF that draws its blocks, including charts and any text or image content, as the viewer draws them, in light theme. Pages SHALL show the report name, data time, applied prompt answers and page numbers. The page layout SHALL be kept where it fits. Long tables and crosstabs SHALL continue over pages with headers repeated, and no block's content SHALL be silently clipped.
+
+#### Scenario: Chart and table report
+- **WHEN** a report with a bar chart above a 600-row table is exported as PDF
+- **THEN** the chart is drawn, and all 600 rows appear across pages, each page of the table starting with its headers
+
+#### Scenario: Wide block
+- **WHEN** a crosstab is wider than a page
+- **THEN** it is split by columns across pages with row headers repeated
+
+#### Scenario: PDF row cap
+- **WHEN** a table returns more rows than the PDF row limit
+- **THEN** the PDF shows rows up to the limit and states how many were left out
+
+### Requirement: PDF rendering is isolated
+PDF drawing SHALL happen in a component that is not reachable from outside the QuackUI deployment, receives only the content of the export being drawn, holds no user credentials, and loads nothing from external addresses. If it is unavailable, PDF export SHALL fail with a clear error while CSV and XLSX export keep working.
+
+#### Scenario: External reference
+- **WHEN** report content refers to an external address while a PDF is drawn
+- **THEN** no request is made to it
+
+#### Scenario: Renderer down
+- **WHEN** the renderer is unavailable and a user exports a PDF
+- **THEN** the user sees that PDF export is temporarily unavailable, and an XLSX export of the same report succeeds
+
+### Requirement: Live export
+Export from a live report SHALL use the on-screen definition, including unsaved edits, applied prompt answers and drill state. The server SHALL compute the data afresh, all from one model version, access scope and source state, and the file SHALL state when. It SHALL NOT take result rows from the requester. A definition that differs from the saved report SHALL be accepted only from users who can edit that report, and SHALL be validated against the model.
+
+#### Scenario: Data changed since viewing
+- **WHEN** a source changed after the report was displayed and the user then exports it
+- **THEN** the file holds the current data and states the time it was computed
+
+#### Scenario: Source changes during export
+- **WHEN** a source file changes while an export's queries are running
+- **THEN** the export fails with `source_changed` and no file is produced
+
+#### Scenario: Prompted and drilled
+- **WHEN** a viewer has answered Year 2024, drilled into Q2 and exports the table
+- **THEN** the file holds the 2024 Q2 data at the drilled level and records both
+
+#### Scenario: Required prompt unanswered
+- **WHEN** a required prompt has no answer or default
+- **THEN** export of the blocks it holds is unavailable and says why
+
+#### Scenario: Viewer sends a draft
+- **WHEN** a user who can view but not edit the report submits an altered definition for export
+- **THEN** the API answers 403
+
+### Requirement: Run snapshot export
+A finished run SHALL export, in the same formats, from its stored results and definition without running any query. Blocks that failed, were skipped, or whose rows were not kept SHALL be reported as such. Exporting such a block on its own SHALL be refused with the reason.
+
+#### Scenario: Export after the data changed
+- **WHEN** the source file has changed since a run and the run is exported
+- **THEN** the file holds the values stored with the run
+
+#### Scenario: Rows not kept
+- **WHEN** a user exports a single block whose rows were dropped to stay within the run's size budget
+- **THEN** the export is refused saying the rows were not kept
+
+#### Scenario: Run still going
+- **WHEN** a run is queued or running
+- **THEN** it can't be exported yet
+
+### Requirement: Incomplete data is declared
+When a file holds less than the full result because of a query row limit, a result size limit, a spreadsheet format limit or the PDF row limit, the user SHALL be told when it downloads. PDF and XLSX SHALL also say so inside the file, naming the block. A CSV SHALL contain only data, and its file name SHALL end in `-incomplete`. A block's own Max rows is not incompleteness.
+
+#### Scenario: Query row cap
+- **WHEN** a table export hits the query row limit
+- **THEN** the CSV is named with `-incomplete` and the user sees a warning giving the number of rows included
+
+#### Scenario: Spreadsheet limit
+- **WHEN** a block has more rows or columns than an XLSX sheet can hold
+- **THEN** the sheet is cut at the limit and the information sheet and warning say so
+
+### Requirement: Export limits
+Exports SHALL be bounded in concurrency, time and file size by configurable limits. An export over a limit SHALL fail with a clear error and no partial file. Cancelling the download SHALL stop work done only for it.
+
+#### Scenario: Too many at once
+- **WHEN** the export queue is full
+- **THEN** the API answers 503 with `Retry-After`
+
+#### Scenario: Cancelled download
+- **WHEN** the requester disconnects while a PDF export is running
+- **THEN** its queries and rendering stop and its slot is freed
+
+#### Scenario: Timeout
+- **WHEN** an export exceeds the export time limit
+- **THEN** it fails with `export_timeout` and nothing is downloaded
+
+### Requirement: Print
+The report document in Reading and a finished run document SHALL offer **Print**, which opens the browser's print dialog on a print layout of what is on screen. The layout SHALL hide application chrome, use light colours, show every returned row up to the PDF row limit, keep headers on continued tables and state anything left out.
+
+#### Scenario: Print a paged report
+- **WHEN** a user prints a report whose table is paged
+- **THEN** the printout has no ribbon or panes and includes all the table's returned rows
