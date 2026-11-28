@@ -302,6 +302,8 @@ describe("Models", () => {
     name: "Sales overview",
     description: null,
     model: { id: MODEL, name: "Retail" },
+    folder: { id: "77777777-7777-4777-8777-777777777777", name: "Shared" },
+    permission: "edit" as const,
     blockCount: 1,
     revision: 1,
     createdBy: null,

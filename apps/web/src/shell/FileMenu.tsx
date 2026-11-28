@@ -10,6 +10,7 @@ import {
   type LucideIcon,
   UserRound,
   Users,
+  UsersRound,
 } from "lucide-react";
 import { Fragment } from "react";
 import { Link } from "react-router";
@@ -21,7 +22,7 @@ import { useWorkspaceState } from "./workspace";
 
 type Item = { page: FilePage; label: string; icon: LucideIcon };
 
-/** File menu items in groups, by role: New for editors and admins, Users for admins only. */
+/** File menu items in groups, by role: New for editors and admins, Users and Groups for admins only. */
 export function fileItems(role: "admin" | "editor" | "viewer"): Item[][] {
   const user = { role } as Parameters<typeof hasRole>[0];
   return [
@@ -36,7 +37,12 @@ export function fileItems(role: "admin" | "editor" | "viewer"): Item[][] {
       { page: "runs", label: "Runs", icon: History },
     ],
     [
-      ...(hasRole(user, "admin") ? [{ page: "users" as const, label: "Users", icon: Users }] : []),
+      ...(hasRole(user, "admin")
+        ? [
+            { page: "users" as const, label: "Users", icon: Users },
+            { page: "groups" as const, label: "Groups", icon: UsersRound },
+          ]
+        : []),
       { page: "account", label: "Account", icon: UserRound },
     ],
   ];

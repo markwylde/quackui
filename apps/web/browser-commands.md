@@ -58,3 +58,17 @@ const [blockId] = value.addedBlockIds;
 ```
 
 After saving and switching to Reading, call `reports.inspectRendering` with `{ docId, blockId }`. The command reports horizontal and vertical overflow, and how many rows fit vertically on the current table page. A `not_rendered` result means the table is unavailable or its preview has yet to render.
+
+## Folders and permissions
+
+Every report lives in one folder. `folders.list` returns the folders you can see with your `permission`, `canCreate` and `canManage` on each; your My reports is the private folder with no parent. A folder you can see under a parent you can't see has `parentId: null`.
+
+`reports.create` and `reports.duplicate` take an optional `folderId`. A report created without one goes to your My reports, which only you and admins can see. A duplicate without one goes to the original's folder if you can edit it, and otherwise to My reports. `reports.move` publishes a report to another folder you can edit; its schedules and runs follow it.
+
+```js
+const folders = (await window.quack.invoke("folders.list")).value;
+const shared = folders.find((f) => f.kind === "shared" && f.permission === "edit");
+await window.quack.invoke("reports.move", { reportId, folderId: shared.id });
+```
+
+Admins manage groups (`groups.*`), folder grants (`folders.grants`, `folders.setGrants`) and model use (`models.grants`, `models.setGrants`). Anything you can't see answers `not_found`, the same as an unknown id.

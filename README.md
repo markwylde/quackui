@@ -21,6 +21,25 @@ away.
 
 Put your own `.duckdb` files in `./data`. Settings are in [`.env.example`](.env.example).
 
+## Who sees what
+
+- **Roles** set the most a user can do: viewers read and run, editors also build and change
+  reports, admins manage everything (including models, users and groups) and see every report.
+- **Folders** hold reports. Admins grant groups **view** or **edit** on a folder, and its subfolders
+  inherit the grant. Every user also has a private **My reports**; a report created without a
+  folder goes there, and moving it to a shared folder publishes it.
+- **Models** are usable only by admins until an admin grants groups **use**. Seeing a report needs
+  view on its folder and use of its model; changing it needs the editor role and edit as well.
+  Users see only the sources behind models they can use, and only the runs of reports they can see.
+- **Everyone** is a built-in group that every user is in.
+- **Schedules** run as their **owner**, whoever last saved them. If the owner is disabled or can no
+  longer edit the report, the schedule's runs fail with `owner_unavailable` until someone who can
+  edit it saves it again.
+
+Upgrading keeps today's access: existing reports move to a **Shared** folder that Everyone can edit,
+and Everyone can use existing models. Report names become unique per folder and model. Back up Postgres first;
+the upgrade can't be undone. Re-save any schedule the Schedules tab flags.
+
 ## Development
 
 See [`AGENTS.md`](AGENTS.md).

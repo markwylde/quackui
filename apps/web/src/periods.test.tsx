@@ -100,12 +100,14 @@ function fakeResult(spec: QuerySpec) {
   };
 }
 
-const reportBody = (def: ReportDefinitionInput) => ({
+const reportBody = (def: ReportDefinitionInput, permission: "view" | "edit" = "view") => ({
   report: {
     id: REPORT,
     name: "Sales overview",
     description: null,
     model: { id: MODEL, name: "Retail" },
+    folder: { id: "77777777-7777-4777-8777-777777777777", name: "Shared" },
+    permission,
     blockCount: def.blocks.length,
     revision: 1,
     createdBy: null,
@@ -430,7 +432,11 @@ describe("Browser commands", () => {
       "GET /api/health": healthReady,
       "GET /api/reports": { body: { reports: [reportBody(periodReport).report] } },
       [`GET /api/reports/${REPORT}`]: {
-        body: reportBody({ blocks: [{ id: "t", type: "table", columns: ["d:cat", "m:qty"] }] }),
+        // Editable: the agent edits the draft.
+        body: reportBody(
+          { blocks: [{ id: "t", type: "table", columns: ["d:cat", "m:qty"] }] },
+          "edit",
+        ),
       },
       [`GET /api/models/${MODEL}`]: { body: modelDetail },
       "GET /api/models": { body: { models: [modelDetail.model] } },

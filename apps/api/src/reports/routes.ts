@@ -6,9 +6,11 @@ import {
   CHART_TYPES,
   CHART_WRITE_VERSION,
   CreateReportRequestSchema,
+  DuplicateReportRequestSchema,
   defaultChartConfig,
   defaultDefinition,
   type ModelDefinition,
+  MoveReportRequestSchema,
   type ReportDefinition,
   ReportDefinitionReadSchema,
   type ReportDetail,
@@ -19,7 +21,18 @@ import {
   writeFeaturesUsed,
 } from "@quackui/shared";
 import type { SQL } from "bun";
-import { errors, type Handler, HttpError, json } from "../http.ts";
+import {
+  type Actor,
+  canUseModel,
+  EDIT,
+  folderLevel,
+  permissionOf,
+  privateRoot,
+  reportLevels,
+  requireFolder,
+  requireReport,
+} from "../access/index.ts";
+import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 
 type ReportRow = {
@@ -29,6 +42,9 @@ type ReportRow = {
   model_id: string;
   model_name: string;
   model_version: number;
+  folder_id: string;
+  folder_name: string;
+  lvl: number;
   definition: unknown;
   revision: number;
   created_by: string | null;
@@ -44,7 +60,10 @@ const pgCode = (err: unknown) => {
   return e?.errno ?? e?.code;
 };
 
-const nameTaken = () => new HttpError(409, "name_taken", "A report with that name already exists");
+const nameTaken = () =>
+  new HttpError(409, "name_taken", "A report with that name already exists in that folder");
+
+const actor = (ctx: Ctx): Actor => ctx.user as Actor;
 
 function reportId(params: Record<string, string>): string {
   const id = params.id ?? "";
@@ -146,6 +165,8 @@ function summary(row: ReportRow): ReportSummary {
     name: row.name,
     description: row.description,
     model: { id: row.model_id, name: row.model_name },
+    folder: { id: row.folder_id, name: row.folder_name },
+    permission: permissionOf(row.lvl),
     blockCount: def?.blocks?.length ?? 0,
     revision: row.revision,
     createdBy: person(row.created_by, row.created_by_name),
@@ -155,14 +176,17 @@ function summary(row: ReportRow): ReportSummary {
   };
 }
 
-const SELECT = (sql: SQL) => sql`
-  SELECT r.*, m.name AS model_name, m.current_version AS model_version,
+/** Reports the actor can view, with their level on each. */
+const SELECT = (sql: SQL, a: Actor) => sql`
+  SELECT r.*, m.name AS model_name, m.current_version AS model_version, ra.lvl,
+         f.name::text AS folder_name,
          cu.display_name AS created_by_name, uu.display_name AS updated_by_name
-  FROM reports r JOIN models m ON m.id = r.model_id
+  FROM reports r JOIN ${reportLevels(sql, a)} ra ON ra.id = r.id
+  JOIN models m ON m.id = r.model_id JOIN folders f ON f.id = r.folder_id
   LEFT JOIN users cu ON cu.id = r.created_by LEFT JOIN users uu ON uu.id = r.updated_by`;
 
-async function detail(sql: SQL, id: string): Promise<{ report: ReportDetail }> {
-  const [row]: ReportRow[] = await sql`${SELECT(sql)} WHERE r.id = ${id}`;
+async function detail(sql: SQL, a: Actor, id: string): Promise<{ report: ReportDetail }> {
+  const [row]: ReportRow[] = await sql`${SELECT(sql, a)} WHERE r.id = ${id}`;
   if (!row) throw errors.notFound("Report not found");
   return {
     report: { ...summary(row), definition: definitionOf(row), modelVersion: row.model_version },
@@ -203,12 +227,30 @@ async function checkAgainstModel(tx: SQL, modelId: string, def: ReportDefinition
     throw new HttpError(400, "invalid_report", "The report doesn't fit its model", { problems });
 }
 
+/** Holds a folder row so it can't be deleted until this transaction ends. */
+async function holdFolder(tx: SQL, folderId: string) {
+  const [f] = await tx`SELECT 1 FROM folders WHERE id = ${folderId} FOR KEY SHARE`;
+  if (!f) throw errors.notFound("Folder not found");
+}
+
+/** A folder the actor may create reports in (404 hidden, 403 view only). */
+async function targetFolder(sql: SQL, a: Actor, folderId: string | undefined): Promise<string> {
+  if (!folderId) return privateRoot(sql, a.id);
+  const id = folderId.toLowerCase();
+  await requireFolder(sql, a, id, "edit", "You need edit on that folder to put reports in it");
+  return id;
+}
+
 export function reportRoutes(handler: Handler) {
   return {
     "/api/reports": {
       GET: handler({ access: "viewer" }, async (ctx) => {
         const { sql } = ctx.deps;
-        const rows: ReportRow[] = await sql`${SELECT(sql)} ORDER BY r.updated_at DESC, r.name`;
+        const folderId = new URL(ctx.req.url).searchParams.get("folderId");
+        if (folderId && !UUID_RE.test(folderId)) throw errors.badRequest("Bad folderId");
+        const where = folderId ? sql`WHERE r.folder_id = ${folderId.toLowerCase()}` : sql``;
+        const rows: ReportRow[] = await sql`
+          ${SELECT(sql, actor(ctx))} ${where} ORDER BY r.updated_at DESC, r.name`;
         return { reports: rows.map(summary) };
       }),
       POST: handler({ access: "editor", body: CreateReportRequestSchema }, async (ctx, body) => {
@@ -218,17 +260,21 @@ export function reportRoutes(handler: Handler) {
         checkChartWriteVersion(body.chartWriteVersion, submitted);
         checkWriteFeatures(body.writeFeatures, submitted);
         const def = withChartDefaults(submitted, body.chartWriteVersion);
-        const user = ctx.user?.id ?? null;
+        const a = actor(ctx);
+        const user = a.id;
+        if (!(await canUseModel(sql, a, modelId))) throw errors.notFound("Model not found");
+        const folderId = await targetFolder(sql, a, body.folderId);
         try {
           const id = await sql.begin(async (tx) => {
+            await holdFolder(tx, folderId);
             await checkAgainstModel(tx, modelId, def);
             const [r]: { id: string }[] = await tx`
-              INSERT INTO reports (name, description, model_id, definition, created_by, updated_by)
-              VALUES (${body.name}, ${body.description ?? null}, ${modelId}, ${JSON.stringify(def)}::jsonb, ${user}, ${user})
+              INSERT INTO reports (name, description, model_id, folder_id, definition, created_by, updated_by)
+              VALUES (${body.name}, ${body.description ?? null}, ${modelId}, ${folderId}, ${JSON.stringify(def)}::jsonb, ${user}, ${user})
               RETURNING id`;
             return (r as { id: string }).id;
           });
-          return json(await detail(sql, id), { status: 201 });
+          return json(await detail(sql, a, id), { status: 201 });
         } catch (err) {
           if (pgCode(err) === "23505") throw nameTaken();
           if (pgCode(err) === "23503") throw errors.notFound("Model not found");
@@ -238,15 +284,21 @@ export function reportRoutes(handler: Handler) {
     },
 
     "/api/reports/:id": {
-      GET: handler({ access: "viewer" }, async (ctx) => detail(ctx.deps.sql, reportId(ctx.params))),
+      GET: handler({ access: "viewer" }, async (ctx) =>
+        detail(ctx.deps.sql, actor(ctx), reportId(ctx.params)),
+      ),
       PUT: handler({ access: "editor", body: UpdateReportRequestSchema }, async (ctx, body) => {
         const id = reportId(ctx.params);
         const { sql } = ctx.deps;
+        const a = actor(ctx);
+        await requireReport(sql, a, id, "edit");
         try {
           await sql.begin(async (tx) => {
             const [r]: { model_id: string; revision: number; definition: unknown }[] = await tx`
               SELECT model_id, revision, definition FROM reports WHERE id = ${id} FOR UPDATE`;
             if (!r) throw errors.notFound("Report not found");
+            // Again under the row lock, so a move or revoke that committed first wins.
+            await requireReport(tx, a, id, "edit");
             // An editor that can't round-trip a feature is told so before anything else.
             checkWriteFeatures(body.writeFeatures, body.definition, parseJson(r.definition));
             if (r.revision !== body.revision) {
@@ -272,12 +324,15 @@ export function reportRoutes(handler: Handler) {
           if (pgCode(err) === "23505") throw nameTaken();
           throw err;
         }
-        return detail(sql, id);
+        return detail(sql, a, id);
       }),
       DELETE: handler({ access: "editor" }, async (ctx) => {
         const id = reportId(ctx.params);
         const { sql, runs, schedules } = ctx.deps;
+        await requireReport(sql, actor(ctx), id, "edit");
         const gone = await sql.begin(async (tx) => {
+          await tx`SELECT 1 FROM reports WHERE id = ${id} FOR UPDATE`;
+          await requireReport(tx, actor(ctx), id, "edit");
           const scheduleIds: { id: string }[] = await tx`
             SELECT id FROM report_schedules WHERE report_id = ${id}`;
           const runIds: { id: string }[] = await tx`
@@ -293,34 +348,90 @@ export function reportRoutes(handler: Handler) {
     },
 
     "/api/reports/:id/duplicate": {
-      POST: handler({ access: "editor" }, async (ctx) => {
+      POST: handler(
+        { access: "editor", body: DuplicateReportRequestSchema, allowEmptyBody: true },
+        async (ctx, body) => {
+          const id = reportId(ctx.params);
+          const { sql } = ctx.deps;
+          const a = actor(ctx);
+          const src = await requireReport(sql, a, id, "view");
+          const [row]: { name: string; description: string | null; definition: unknown }[] =
+            // Read with the access check in one statement, so a move just now can't leak a newer copy.
+            await sql`SELECT r.name::text AS name, r.description, r.definition FROM reports r
+              JOIN ${reportLevels(sql, a)} ra ON ra.id = r.id WHERE r.id = ${id}`;
+          if (!row) throw errors.notFound("Report not found");
+          // Default: the original's folder when the caller can edit it, else their My reports.
+          const folderId = body.folderId
+            ? await targetFolder(sql, a, body.folderId)
+            : (await folderLevel(sql, a, src.folder_id)) >= EDIT
+              ? src.folder_id
+              : await privateRoot(sql, a.id);
+          const base = `${row.name} (copy`;
+          const taken = new Set(
+            (
+              await sql`SELECT lower(name::text) AS n FROM reports WHERE folder_id = ${folderId}
+                AND model_id = ${src.model_id} AND lower(name::text) LIKE ${`${base.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`}`
+            ).map((r: { n: string }) => r.n),
+          );
+          for (let n = 1, tries = 0; tries < 5; n++) {
+            const name = n === 1 ? `${base})` : `${base} ${n})`;
+            if (taken.has(name.toLowerCase())) continue;
+            tries++;
+            try {
+              const newId = await sql.begin(async (tx) => {
+                await holdFolder(tx, folderId);
+                const [r]: { id: string }[] = await tx`
+                  INSERT INTO reports (name, description, model_id, folder_id, definition, created_by, updated_by)
+                  VALUES (${name}, ${row.description}, ${src.model_id}, ${folderId}, ${JSON.stringify(parseJson(row.definition))}::jsonb, ${a.id}, ${a.id})
+                  RETURNING id`;
+                return (r as { id: string }).id;
+              });
+              return json(await detail(sql, a, newId), { status: 201 });
+            } catch (err) {
+              if (pgCode(err) === "23503") throw errors.notFound("Model not found");
+              if (pgCode(err) !== "23505") throw err;
+            }
+          }
+          throw nameTaken();
+        },
+      ),
+    },
+
+    "/api/reports/:id/move": {
+      POST: handler({ access: "editor", body: MoveReportRequestSchema }, async (ctx, body) => {
         const id = reportId(ctx.params);
         const { sql } = ctx.deps;
-        const [src]: ReportRow[] = await sql`${SELECT(sql)} WHERE r.id = ${id}`;
-        if (!src) throw errors.notFound("Report not found");
-        const base = `${src.name} (copy`;
-        const taken = new Set(
-          (
-            await sql`SELECT lower(name::text) AS n FROM reports WHERE lower(name::text) LIKE ${`${base.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`}`
-          ).map((r: { n: string }) => r.n),
+        const a = actor(ctx);
+        await requireReport(sql, a, id, "edit", "You can't move this report");
+        const folderId = body.folderId.toLowerCase();
+        await requireFolder(
+          sql,
+          a,
+          folderId,
+          "edit",
+          "You need edit on that folder to move reports into it",
         );
-        const user = ctx.user?.id ?? null;
-        for (let n = 1, tries = 0; tries < 5; n++) {
-          const name = n === 1 ? `${base})` : `${base} ${n})`;
-          if (taken.has(name.toLowerCase())) continue;
-          tries++;
-          try {
-            const [r]: { id: string }[] = await sql`
-              INSERT INTO reports (name, description, model_id, definition, created_by, updated_by)
-              VALUES (${name}, ${src.description}, ${src.model_id}, ${JSON.stringify(parseJson(src.definition))}::jsonb, ${user}, ${user})
-              RETURNING id`;
-            return json(await detail(sql, (r as { id: string }).id), { status: 201 });
-          } catch (err) {
-            if (pgCode(err) === "23503") throw errors.notFound("Model not found");
-            if (pgCode(err) !== "23505") throw err;
-          }
+        try {
+          await sql.begin(async (tx) => {
+            await tx`SELECT 1 FROM reports WHERE id = ${id} FOR UPDATE`;
+            await holdFolder(tx, folderId);
+            // Again under the locks, so a concurrent move or revoke that committed first wins.
+            await requireReport(tx, a, id, "edit", "You can't move this report");
+            await requireFolder(
+              tx,
+              a,
+              folderId,
+              "edit",
+              "You need edit on that folder to move reports into it",
+            );
+            // The definition, revision, schedules and runs stay; who can reach them changes now.
+            await tx`UPDATE reports SET folder_id = ${folderId} WHERE id = ${id}`;
+          });
+        } catch (err) {
+          if (pgCode(err) === "23505") throw nameTaken();
+          throw err;
         }
-        throw nameTaken();
+        return detail(sql, a, id);
       }),
     },
   };

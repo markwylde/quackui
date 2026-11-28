@@ -1,3 +1,4 @@
+export * from "./access.ts";
 export * from "./aggregation.ts";
 export * from "./auth.ts";
 export * from "./chart-asset-safety";

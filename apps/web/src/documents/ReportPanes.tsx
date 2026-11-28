@@ -10,18 +10,22 @@ import { useState } from "react";
 import { askToDelete, useDecisions } from "@/browser/decisions";
 import { describeCron } from "@/components/runs/cron";
 import { dateTime, formatDuration, RunStatusBadge, triggerText } from "@/components/runs/RunBits";
-import { ScheduleDialog } from "@/components/runs/ScheduleDialog";
+import { ownershipNote, ScheduleDialog } from "@/components/runs/ScheduleDialog";
 import { when } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { RUNS_KEY, schedulesKey } from "@/lib/keys";
+import { cn } from "@/lib/utils";
 import { useShell } from "@/shell/context";
 import { PaneEmpty, PaneSlot } from "@/shell/Pane";
 import { useDoc } from "@/shell/slots";
 
 export type BottomTab = "history" | "schedules";
+
+const OWNER_CANT_RUN =
+  "Its owner is disabled or can no longer edit this report’s schedules, so its runs fail. Saving it makes you the owner.";
 
 /** A report's runs and schedules, docked below the page in both Reading and Editing. */
 export function ReportBottomPane({
@@ -173,7 +177,7 @@ function ScheduleList({
   const qc = useQueryClient();
   const [editing, setEditing] = useState<Schedule | "new" | null>(null);
   const decisions = useDecisions();
-  const toggle = useMutation({
+  const toggleNow = useMutation({
     mutationFn: (s: Schedule) =>
       api.updateSchedule(s.id, {
         name: s.name,
@@ -184,6 +188,25 @@ function ScheduleList({
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: schedulesKey(reportId) }),
   });
+  // Turning a schedule on or off saves it, so someone else's schedule becomes yours: ask first.
+  const toggle = {
+    ...toggleNow,
+    mutate: (s: Schedule) => {
+      if (s.owner?.id === shell.user.id) return toggleNow.mutate(s);
+      void decisions
+        .ask({
+          target: `schedule:${s.id}`,
+          title: `${s.enabled ? "Turn off" : "Turn on"} “${s.name}”?`,
+          detail: `${ownershipNote(s)}`,
+          choices: [
+            { id: "cancel", label: "Cancel" },
+            { id: "save", label: s.enabled ? "Turn off" : "Turn on" },
+          ],
+        })
+        .then((choice) => choice === "save" && toggleNow.mutate(s))
+        .catch(() => {});
+    },
+  };
   const remove = useMutation({
     mutationFn: (s: Schedule) => api.deleteSchedule(s.id),
     onSuccess: async () => {
@@ -232,9 +255,22 @@ function ScheduleList({
           </div>
           {list.map((s) => (
             <div key={s.id} className={`${sgrid} border-t border-line-soft px-3 py-[9px]`}>
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-medium">{s.name}</span>
-                {!s.enabled && <Badge>Off</Badge>}
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium">{s.name}</span>
+                  {!s.enabled && <Badge>Off</Badge>}
+                  {!s.ownerCanRun && <Badge tone="amber">Owner can’t run it</Badge>}
+                </span>
+                <span
+                  className={cn(
+                    "truncate text-[11px]",
+                    s.ownerCanRun ? "text-fg-3" : "text-warn-fg",
+                  )}
+                >
+                  Runs as{" "}
+                  {s.owner?.id === shell.user.id ? "you" : (s.owner?.displayName ?? "nobody")}
+                  {!s.ownerCanRun && ` · ${OWNER_CANT_RUN}`}
+                </span>
               </span>
               <span className="truncate text-fg-2" title={s.timezone.replaceAll("_", " ")}>
                 {describeCron(s.cron)}

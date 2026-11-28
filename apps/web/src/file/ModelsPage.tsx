@@ -5,6 +5,7 @@ import { useState } from "react";
 import { hasRole } from "@/auth";
 import { askToDelete, useDecisions } from "@/browser/decisions";
 import { useFileListCommands } from "@/browser/file-list";
+import { ModelPermissionsDialog } from "@/components/access/dialogs";
 import { MODEL_STATUS, ModelStatusBadge, plural, shortDate } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -158,6 +159,16 @@ export function ModelsPage() {
   );
 }
 
+/** A model no group has been granted use of. */
+export function OnlyAdmins() {
+  return (
+    <Alert tone="info" title="Only admins can use this model">
+      Editors and viewers don’t see it, or reports built on it, until a group is granted use in
+      Permissions.
+    </Alert>
+  );
+}
+
 function ModelPreview({
   model,
   reports,
@@ -170,6 +181,7 @@ function ModelPreview({
   const shell = useShell();
   const qc = useQueryClient();
   const isAdmin = hasRole(shell.user, "admin");
+  const [permissions, setPermissions] = useState(false);
   const detail = useQuery({ queryKey: ["model", model.id], queryFn: () => api.getModel(model.id) });
   const versions = useQuery({
     queryKey: ["model", model.id, "versions"],
@@ -248,6 +260,11 @@ function ModelPreview({
           </Button>
         )}
         {isAdmin && (
+          <Button size="sm" variant="outline" onClick={() => setPermissions(true)}>
+            Permissions
+          </Button>
+        )}
+        {isAdmin && (
           <Button
             size="sm"
             variant="outline"
@@ -264,6 +281,10 @@ function ModelPreview({
           </Button>
         )}
       </PreviewActions>
+      {permissions && (
+        <ModelPermissionsDialog model={model} onClose={() => setPermissions(false)} />
+      )}
+      {model.grantCount === 0 && <OnlyAdmins />}
       {isAdmin && inUse && (
         <p className="-mt-1.5 text-xs text-fg-4">
           Can’t delete while {plural(reports.length, "report")}{" "}

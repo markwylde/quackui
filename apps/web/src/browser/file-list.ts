@@ -7,6 +7,8 @@ import { CommandError, noInput } from "./commands";
 type Filters = {
   query?: string;
   modelId?: string;
+  /** File › Reports: the selected folder, or "" for all reports. */
+  folderId?: string;
   reportId?: string;
   status?: z.output<typeof RunStatusSchema> | "";
 };
@@ -35,6 +37,11 @@ define(
   z.strictObject({
     query: z.string().optional(),
     modelId: z.uuid().or(z.literal("")).optional(),
+    folderId: z
+      .uuid()
+      .or(z.literal(""))
+      .optional()
+      .describe('File › Reports: show one folder\'s reports, or "" for all'),
     reportId: z.uuid().or(z.literal("")).optional(),
     status: RunStatusSchema.or(z.literal("")).optional(),
   }),

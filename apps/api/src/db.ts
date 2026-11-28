@@ -30,6 +30,8 @@ export const LOCKS = {
   sourcesScan: 7_231_004,
   /** Namespace for per-source locks: pg_advisory_lock(LOCKS.source, hashtext(id)). */
   source: 7_231_005,
+  /** Serialises folder tree changes (create, move, delete), so moves can't race into a cycle. */
+  folders: 7_231_006,
 } as const;
 
 /** Like holdAdvisoryLock, but non-blocking: resolves null when another session holds it. */

@@ -13,6 +13,7 @@ import {
   Boxes,
   CalendarClock,
   Copy,
+  FolderInput,
   History,
   PanelBottom,
   Pencil,
@@ -26,10 +27,11 @@ import { askToDelete, useDecisions } from "@/browser/decisions";
 import { useDocumentReady } from "@/browser/document-ready";
 import { useReportViewCommands } from "@/browser/report";
 import { inspectTableRendering } from "@/browser/report-rendering";
+import { ReportFolderDialog } from "@/components/access/dialogs";
 import { BlockBody, blockTitle } from "@/components/report/BlockView";
 import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { ValuesInput } from "@/components/report/filters";
-import { REPORTS_KEY, useLabels, useReportWithModel } from "@/components/report/hooks";
+import { REPORTS_KEY, reportKey, useLabels, useReportWithModel } from "@/components/report/hooks";
 import {
   activePeriodKeys,
   PeriodDates,
@@ -47,16 +49,21 @@ import { plural } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
+import { canEditReport } from "@/lib/folders";
 import { timeAgo } from "@/lib/format";
-import { RUNS_KEY } from "@/lib/keys";
+import { FOLDERS_KEY, RUNS_KEY, schedulesKey } from "@/lib/keys";
 import { useShell } from "@/shell/context";
 import {
   DocBody,
   DocError,
   DocHeader,
   DocLoading,
+  DocNotAuthorized,
+  GONE,
+  isNotFound,
   useDocSearch,
   useDocTitle,
+  useForgetWhenGone,
 } from "@/shell/DocFrame";
 import { DocRibbon, type ModeControl, type RibbonTab } from "@/shell/Ribbon";
 import { Status } from "@/shell/Status";
@@ -66,6 +73,7 @@ import { ReportEditing } from "./ReportEditing";
 import { type BottomTab, ReportBottomPane } from "./ReportPanes";
 
 const PARAM = (id: string) => `p.${id}`;
+const CANT_EDIT = new ApiError(403, "forbidden", "You can’t edit this report.");
 
 /** Prompt answers from the address, keeping only those that fit their prompt. */
 export function readAnswers(
@@ -99,9 +107,21 @@ export function readAnswers(
 export function ReportDocument() {
   const doc = useDoc();
   const shell = useShell();
-  const { report, model } = useReportWithModel(doc.ref);
+  const [gone, setGone] = useState(false);
+  const { report, model } = useReportWithModel(doc.ref, !gone);
+  // Deleted or no longer visible: show not found and drop what it showed.
+  useForgetWhenGone(
+    setGone,
+    [report.error, model.error],
+    [
+      reportKey(doc.ref),
+      schedulesKey(doc.ref),
+      [...RUNS_KEY, { reportId: doc.ref, limit: 10 }],
+      ...(model.error ? [["model", report.data?.model.id]] : []),
+    ],
+  );
   useDocTitle(report.data?.name);
-  const canEdit = hasRole(shell.user, "editor");
+  const canEdit = !!report.data && canEditReport(shell.user, report.data);
   const [publication, setPublication] = useState<RefreshPublication | null>(null);
   const [params, setParams] = useDocSearch();
   const bottom: BottomTab = params.get("pane") === "schedules" ? "schedules" : "history";
@@ -116,10 +136,21 @@ export function ReportDocument() {
   );
   const mode: ModeControl = { mode: doc.mode, canEdit, onChange: (m) => shell.setMode(doc.id, m) };
 
-  const error = (!report.data && report.error) || (!model.data && model.error) || null;
-  useDocumentReady(!!report.data && !!model.data, error);
+  const error = gone
+    ? GONE
+    : (!report.data && report.error) || (!model.data && model.error) || null;
+  // Editing a report the user can only view: the address works, the editor doesn't open.
+  const forbidden = doc.mode === "edit" && !!report.data && !canEdit;
+  useDocumentReady(!!report.data && !!model.data, error ?? (forbidden ? CANT_EDIT : null));
   if (error)
     return <DocError error={error} what="report" onClose={() => void shell.closeDoc(doc.id)} />;
+  if (forbidden)
+    return (
+      <DocNotAuthorized
+        body="You can view this report but not change it. Ask someone who can edit its folder."
+        action={{ label: "Open in Reading", run: () => void shell.setMode(doc.id, "read") }}
+      />
+    );
   const r = report.data;
   const modelVersion = model.data?.version;
   if (!r || !modelVersion) return <DocLoading what="report" />;
@@ -202,7 +233,9 @@ function ReportReading({
   const ws = useWorkspace();
   const qc = useQueryClient();
   const bottomHidden = useWorkspaceState((s) => s.panes.bottom.hidden);
-  const canEdit = hasRole(shell.user, "editor");
+  const canEdit = canEditReport(shell.user, r);
+  const canDuplicate = hasRole(shell.user, "editor");
+  const [placing, setPlacing] = useState<"move" | "duplicate" | null>(null);
   const def = r.definition;
   const { label, promptLabel } = useLabels(model, def);
   const { answers, ignored } = useMemo(() => readAnswers(params, def, model), [params, def, model]);
@@ -234,18 +267,16 @@ function ReportReading({
       void qc.invalidateQueries({ queryKey: RUNS_KEY });
       shell.openDoc({ kind: "run", ref: run.id }, "read");
     },
-  });
-  const duplicate = useMutation({
-    mutationFn: () => api.duplicateReport(r.id),
-    onSuccess: async (copy) => {
-      await qc.invalidateQueries({ queryKey: REPORTS_KEY });
-      shell.openDoc({ kind: "report", ref: copy.id }, "edit");
+    // Hidden now: refetch the report so the document shows not found and drops what it showed.
+    onError: (err) => {
+      if (isNotFound(err)) void qc.refetchQueries({ queryKey: reportKey(r.id), exact: true });
     },
   });
   const remove = useMutation({
     mutationFn: () => api.deleteReport(r.id),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: REPORTS_KEY });
+      await qc.invalidateQueries({ queryKey: FOLDERS_KEY });
       shell.dropDoc({ kind: "report", ref: r.id });
     },
   });
@@ -304,7 +335,6 @@ function ReportReading({
     fn();
     if (bottomHidden) ws.setPane("bottom", { hidden: false });
   };
-  const viewOnly = !canEdit ? "Editors and admins change reports" : null;
 
   const tabs: RibbonTab[] = [
     {
@@ -328,28 +358,40 @@ function ReportReading({
         },
         {
           label: "Report",
+          // Only what this user may do with this report is offered.
           commands: [
-            {
-              id: "report.edit",
-              label: "Edit",
-              icon: Pencil,
-              disabled: viewOnly,
-              run: () => shell.setMode(doc.id, "edit"),
-            },
-            {
-              id: "report.duplicate",
-              label: "Duplicate",
-              icon: Copy,
-              disabled: viewOnly ?? (duplicate.isPending ? "Duplicating…" : null),
-              run: () => duplicate.mutate(),
-            },
-            {
-              id: "report.delete",
-              label: "Delete",
-              icon: Trash2,
-              disabled: viewOnly,
-              run: askDelete,
-            },
+            ...(canEdit
+              ? [
+                  {
+                    id: "report.edit",
+                    label: "Edit",
+                    icon: Pencil,
+                    run: () => shell.setMode(doc.id, "edit"),
+                  },
+                ]
+              : []),
+            ...(canDuplicate
+              ? [
+                  {
+                    id: "report.duplicate",
+                    label: "Duplicate",
+                    icon: Copy,
+                    run: () => setPlacing("duplicate"),
+                  },
+                ]
+              : []),
+            ...(canEdit
+              ? [
+                  {
+                    id: "report.move",
+                    label: "Move",
+                    icon: FolderInput,
+                    run: () => setPlacing("move"),
+                    keywords: "folder publish",
+                  },
+                  { id: "report.delete", label: "Delete", icon: Trash2, run: askDelete },
+                ]
+              : []),
             {
               id: "report.model",
               label: "Open model",
@@ -412,6 +454,8 @@ function ReportReading({
             {
               text: `Saved ${timeAgo(r.updatedAt)}${r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}`,
             },
+            { text: r.folder.name },
+            !canEdit && { text: "View only" },
             refresh.status,
           ]}
           zoom={
@@ -441,7 +485,8 @@ function ReportReading({
             meta={
               <>
                 {r.description ? `${r.description} · ` : ""}
-                {r.model.name} · revision {r.revision} · saved {timeAgo(r.updatedAt)}
+                {r.folder.name} · {r.model.name} · revision {r.revision} · saved{" "}
+                {timeAgo(r.updatedAt)}
                 {r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}
               </>
             }
@@ -452,13 +497,6 @@ function ReportReading({
             </Alert>
           )}
           {refresh.error && <Alert>{refresh.error}</Alert>}
-          {duplicate.error && (
-            <Alert>
-              {duplicate.error instanceof ApiError
-                ? duplicate.error.message
-                : "Couldn’t duplicate the report"}
-            </Alert>
-          )}
           <ViewDates label={label} active={activePeriods} />
           {ignored.length > 0 && (
             <p role="status" className="text-xs text-warn-fg">
@@ -516,6 +554,16 @@ function ReportReading({
           )}
         </DocBody>
         {remove.error && <Alert>{"Couldn’t delete the report"}</Alert>}
+        {placing && (
+          <ReportFolderDialog
+            report={r}
+            action={placing}
+            onClose={() => setPlacing(null)}
+            onDone={(copy) => {
+              if (placing === "duplicate") shell.openDoc({ kind: "report", ref: copy.id }, "edit");
+            }}
+          />
+        )}
       </ViewPeriodsProvider>
     </ReportRefreshView.Provider>
   );

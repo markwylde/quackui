@@ -181,6 +181,8 @@ export const ModelSummarySchema = z.object({
   currentVersion: z.number().int(),
   status: ModelStatusSchema,
   sources: z.array(VersionSourceSchema),
+  /** Admins only: how many groups have use of the model (0 means only admins can use it). */
+  grantCount: z.number().int().optional(),
   updatedAt: z.string(),
   createdAt: z.string(),
 });

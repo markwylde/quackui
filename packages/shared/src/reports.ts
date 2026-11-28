@@ -288,6 +288,8 @@ export const CreateReportRequestSchema = z.object({
   name: Name,
   description: Description,
   modelId: z.uuid(),
+  /** The folder to create it in; the creator's My reports when left out. */
+  folderId: z.uuid().optional(),
   chartWriteVersion: z.number().int().optional(),
   writeFeatures: WriteFeaturesSchema,
   definition: ReportDefinitionSchema.optional(),
@@ -311,6 +313,9 @@ export const ReportSummarySchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   model: z.object({ id: z.uuid(), name: z.string() }),
+  folder: z.object({ id: z.uuid(), name: z.string() }),
+  /** The caller's effective access to the report. */
+  permission: z.enum(["view", "edit"]),
   blockCount: z.number().int(),
   revision: z.number().int(),
   createdBy: Person,

@@ -80,6 +80,8 @@ export const RunLogSchema = z.object({
 export type RunLog = z.infer<typeof RunLogSchema>;
 
 export const RunDetailSchema = RunSummarySchema.extend({
+  /** Whether the caller may cancel it: its requester, or someone who can edit the report. */
+  canCancel: z.boolean(),
   answers: RunAnswersSchema,
   definition: ReportDefinitionReadSchema,
   labels: RunLabelsSchema.nullable(),
@@ -138,6 +140,10 @@ export const ScheduleSchema = z.object({
   next: z.array(z.string()),
   lastRun: z.object({ id: z.string(), status: RunStatusSchema, queuedAt: z.string() }).nullable(),
   createdBy: Person,
+  /** Who the schedule runs as: whoever last created or saved it. */
+  owner: Person,
+  /** False when the owner is disabled or can no longer edit the report's schedules. */
+  ownerCanRun: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

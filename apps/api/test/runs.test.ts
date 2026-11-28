@@ -23,6 +23,8 @@ import {
   createUser,
   reviewAll,
   type SourcesApp,
+  sharedFolder,
+  shareModel,
   sourceByPath,
   startSourcesApp,
 } from "./fixtures.ts";
@@ -75,6 +77,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
   let modelId: string;
   let reportId: string;
   let requiredId: string;
+  let team: string;
 
   const runOf = async (id: string, cookie = viewer) =>
     (await readJson(await app.req(`/api/runs/${id}`, { cookie }))).run;
@@ -107,9 +110,11 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       cookie: app.admin,
     });
     modelId = (await readJson(m)).model.id;
+    await shareModel(app, modelId);
+    team = await sharedFolder(app);
     const mk = async (name: string, def: object) => {
       const r = await app.req("/api/reports", {
-        json: { name, modelId, definition: def },
+        json: { name, modelId, folderId: team, definition: def },
         cookie: editor,
       });
       expect(r.status).toBe(201);
@@ -198,6 +203,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       json: {
         name: "Chart measure history",
         modelId,
+        folderId: team,
         definition: { filters, blocks: [oldChart] },
       },
       cookie: editor,
@@ -370,6 +376,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       const body = {
         name: "Max chart configuration",
         modelId,
+        folderId: team,
         chartWriteVersion: 1,
         definition: { blocks },
       };
@@ -462,6 +469,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       error: undefined,
     });
     const fixtureModel = modelBody.model;
+    await shareModel(app, fixtureModel.id);
     const packs = catalogueDefinitions(draft.sources[0].alias);
     const rendered = [];
     const rendererFixture = new URL(
@@ -481,6 +489,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
           definition,
           chartWriteVersion: 1,
           modelId: fixtureModel.id,
+          folderId: team,
         },
       });
       const saved = await readJson(save);
@@ -524,6 +533,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       json: {
         name: "Average quantity",
         modelId,
+        folderId: team,
         definition: {
           blocks: [
             {
@@ -561,6 +571,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       json: {
         name: "Bad",
         modelId,
+        folderId: team,
         definition: {
           blocks: [
             {
@@ -649,7 +660,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
 
     // Cursors keep Postgres's microseconds, so runs a fraction of a millisecond apart all page.
     const [rep] = await app.sql`
-      INSERT INTO reports (name, model_id, definition) SELECT 'Micro', model_id, definition
+      INSERT INTO reports (name, model_id, folder_id, definition) SELECT 'Micro', model_id, folder_id, definition
       FROM reports WHERE id = ${requiredId} RETURNING id`;
     for (const us of ["123456", "123400", "123300"])
       await app.sql`
@@ -707,8 +718,9 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
 
     const insertRun = async (def: object) => {
       const [r] = await app.sql`
-        INSERT INTO report_runs (report_id, report_name, trigger, status, definition, report_revision, model_id, answers)
-        SELECT id, name, 'manual', 'queued', ${JSON.stringify(def)}::jsonb, revision, model_id, '{}'::jsonb
+        INSERT INTO report_runs (report_id, report_name, trigger, status, definition, report_revision, model_id, answers, run_as)
+        SELECT id, name, 'manual', 'queued', ${JSON.stringify(def)}::jsonb, revision, model_id, '{}'::jsonb,
+          (SELECT id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1)
         FROM reports WHERE id = ${reportId} RETURNING id`;
       return r.id as string;
     };
@@ -895,7 +907,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
 
     test("retention keeps the newest finished runs per report and never active ones", async () => {
       const [r] = await app.sql`
-        INSERT INTO reports (name, model_id, definition) SELECT 'Retention', model_id, definition FROM reports WHERE id = ${reportId} RETURNING id`;
+        INSERT INTO reports (name, model_id, folder_id, definition) SELECT 'Retention', model_id, folder_id, definition FROM reports WHERE id = ${reportId} RETURNING id`;
       for (let i = 0; i < 4; i++)
         await app.sql`
           INSERT INTO report_runs (report_id, report_name, trigger, status, definition, report_revision, model_id, queued_at)
@@ -1041,9 +1053,12 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       expect(await sched.fire("job-1", s.id)).toBe("ignored");
       expect(await sched.fire("job-2", s.id)).toBe("skipped");
       const rows = await app.sql`
-        SELECT trigger, schedule_name, status, error_code, answers FROM report_runs
+        SELECT trigger, schedule_name, status, error_code, answers, run_as FROM report_runs
         WHERE schedule_id = ${s.id} ORDER BY queued_at`;
       expect(rows.map((r: { status: string }) => r.status)).toEqual(["queued", "skipped"]);
+      // A skipped turn still records its principal: the owner at firing time.
+      expect(rows[1].run_as).toBe(rows[0].run_as);
+      expect(rows[1].run_as).toBeTruthy();
       expect(rows[0]).toMatchObject({ trigger: "schedule", schedule_name: "Fire" });
       expect(rows[1].error_code).toBe("previous_run_active");
 
@@ -1083,7 +1098,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
 
     test("deleting a report removes its runs and schedules, and unschedules", async () => {
       const mk = await app.req("/api/reports", {
-        json: { name: "Doomed", modelId, definition: definition() },
+        json: { name: "Doomed", modelId, folderId: team, definition: definition() },
         cookie: editor,
       });
       const id = (await readJson(mk)).report.id;
@@ -1147,6 +1162,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
         json: {
           name,
           modelId,
+          folderId: team,
           writeFeatures: ["relativeDates"],
           definition: periodDefinition(zone),
         },
@@ -1179,7 +1195,11 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       const runId = await runs.start(
         id,
         { when: ["previous:month"] },
-        { kind: "manual", userId: null },
+        // A manual run needs a requester who can still view the report.
+        {
+          kind: "manual",
+          userId: (await app.sql`SELECT id FROM users WHERE role = 'admin' LIMIT 1`)[0].id,
+        },
       );
       await runs.execute(runId);
       expect(calls).toBeGreaterThan(2);

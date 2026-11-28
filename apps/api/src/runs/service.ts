@@ -15,6 +15,7 @@ import {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { type BunSqlLike, fromBunSql, type PgBoss } from "pg-boss";
+import { canEditSchedules, canViewReport } from "../access/index.ts";
 import type { RunConfig } from "../config.ts";
 import { errors, HttpError } from "../http.ts";
 import { log } from "../log.ts";
@@ -63,6 +64,8 @@ export type Trigger =
       scheduleName: string;
       scheduledFor: Date | null;
       jobId: string;
+      /** The schedule's owner when the turn fired: the run executes as them. */
+      ownerId: string | null;
       /** The schedule's zone, which also decides period dates (design D4). */
       timeZone: string;
     };
@@ -138,6 +141,9 @@ export const bossDb = (tx: SQL) => fromBunSql(tx as unknown as BunSqlLike);
 
 type AbortReason = "cancel" | "timeout" | "interrupted";
 
+export const OWNER_UNAVAILABLE =
+  "The schedule's owner can't run it any more; someone who can edit the report's schedules must save it";
+
 export class RunService {
   boss: Boss | null = null;
   private readonly active = new Map<string, AbortController>();
@@ -191,11 +197,12 @@ export class RunService {
       const s = trigger.kind === "schedule" ? trigger : null;
       const [run]: { id: string }[] = await t`
         INSERT INTO report_runs (report_id, report_name, trigger, schedule_id, schedule_name,
-          scheduled_for, trigger_job_id, requested_by, status, answers, definition,
+          scheduled_for, trigger_job_id, requested_by, run_as, status, answers, definition,
           report_revision, model_id, period_zone)
         VALUES (${r.id}, ${r.name}, ${trigger.kind}, ${s?.scheduleId ?? null}, ${s?.scheduleName ?? null},
           ${s?.scheduledFor ?? null}, ${s?.jobId ?? null},
-          ${trigger.kind === "manual" ? trigger.userId : null}, 'queued',
+          ${trigger.kind === "manual" ? trigger.userId : null},
+          ${trigger.kind === "manual" ? trigger.userId : trigger.ownerId}, 'queued',
           ${JSON.stringify(answers)}::jsonb, ${JSON.stringify(def)}::jsonb, ${r.revision}, ${r.model_id},
           ${s ? s.timeZone : (def.timeZone ?? "UTC")})
         RETURNING id`;
@@ -229,12 +236,14 @@ export class RunService {
       definition: unknown;
       answers: unknown;
       started_at: Date;
+      trigger: "manual" | "schedule";
+      run_as: string | null;
       period_zone: string | null;
       as_of: Date;
     }[] = await this.sql`
       UPDATE report_runs SET status = 'running', started_at = now(), as_of = now()
       WHERE id = ${runId} AND status = 'queued'
-      RETURNING report_id, model_id, definition, answers, started_at, period_zone, as_of`;
+      RETURNING report_id, model_id, definition, answers, started_at, trigger, run_as, period_zone, as_of`;
     if (!run) return; // cancelled, or already handled
 
     const ctrl = new AbortController();
@@ -253,6 +262,13 @@ export class RunService {
         SELECT cancel_requested_at AS c FROM report_runs WHERE id = ${runId}`;
       if (!flag) return; // deleted
       if (flag.c) abort("cancel");
+      // The run acts as run_as, checked now against current access, before any query (D7).
+      const refused = await this.refusal(run);
+      if (refused) {
+        await this.log(runId, "error", refused.error);
+        await this.finish(runId, refused, ctrl.signal);
+        return;
+      }
       await this.log(runId, "info", "Started");
       const outcome = await this.runBlocks(runId, run, ctrl.signal);
       await this.finish(runId, outcome, ctrl.signal);
@@ -264,6 +280,23 @@ export class RunService {
       jobSignal?.removeEventListener("abort", onJob);
       this.active.delete(runId);
     }
+  }
+
+  private async refusal(run: {
+    trigger: "manual" | "schedule";
+    run_as: string | null;
+    report_id: string;
+  }): Promise<Extract<Outcome, { status: "failed" }> | null> {
+    if (run.trigger === "schedule") {
+      if (await canEditSchedules(this.sql, run.run_as, run.report_id)) return null;
+      return { status: "failed", code: "owner_unavailable", error: OWNER_UNAVAILABLE };
+    }
+    if (await canViewReport(this.sql, run.run_as, run.report_id)) return null;
+    return {
+      status: "failed",
+      code: "access_denied",
+      error: "The person who started this run can no longer view the report",
+    };
   }
 
   private async runBlocks(
