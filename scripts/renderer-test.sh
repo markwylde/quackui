@@ -21,7 +21,7 @@ SECURITY=(--user 10001:10001 --read-only --tmpfs /tmp --shm-size 256m --cap-drop
   --security-opt apparmor=unconfined)
 
 echo "==> bun test in the renderer image"
-docker run --rm "${SECURITY[@]}" \
+docker run --rm "${SECURITY[@]}" -e QUACKUI_RENDERER_IMAGE_TESTS=1 \
   "$IMAGE" bun test "$@"
 
 echo "==> the Compose service"

@@ -1,14 +1,14 @@
-// Drives real Chromium, so it runs only where Chromium is installed: inside the renderer image
-// (`scripts/renderer-test.sh`). Elsewhere these tests are skipped.
+// Drives real Chromium with its sandbox on, so it runs only inside the renderer image under its
+// Compose security settings (`scripts/renderer-test.sh`). Another machine's Chromium proves nothing
+// about that, so elsewhere these tests are skipped even where one is installed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type BlockedRequest, ChromiumRenderer } from "../src/render.ts";
 import { createHandler } from "../src/server.ts";
 import { pageCount, payload, post } from "./helpers.ts";
 
 const chromium = process.env.QUACKUI_CHROMIUM_PATH ?? "/usr/bin/chromium";
-const available = existsSync(chromium);
+const available = process.env.QUACKUI_RENDERER_IMAGE_TESTS === "1";
 const auth = { authorization: "Bearer chromium-test" };
 
 async function sandboxState(pid: string): Promise<{ nspid: number; filters: number }> {
