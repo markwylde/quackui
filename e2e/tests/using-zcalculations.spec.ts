@@ -41,6 +41,9 @@ test("an editor adds Margin %, uses it in a table and saves", async ({ page }) =
   await formula.fill("[Net amount] / [Quantity] * 100");
   await expect(dialog.getByRole("status")).toHaveText("Measure · Number");
   await shot(page, "30-calculation-editor");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await shot(page, "30-calculation-editor-dark");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await formula.press("Control+Enter");
   await expect(dialog).toBeHidden();
 
