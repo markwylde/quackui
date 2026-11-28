@@ -11,9 +11,9 @@ A report SHALL belong to one model and one folder and SHALL hold:
 - an optional description;
 - report filters, some of which may be prompts;
 - a layout (free-form with snapping on or off, or grid);
-- an ordered list of 0 to 20 blocks, each with a position and size.
+- 1 to 10 ordered tabs, holding 0 to 60 blocks in all, each block on one tab with a position and size.
 
-A table block SHALL store each column as a field with optional header text, width, format and alignment. The report SHALL record who created it and who last saved it, with times. A definition without layout, from before layouts existed, SHALL be read as a free-form layout that flows its blocks in order using their old widths. A table whose columns were saved as plain field ids SHALL be read as columns with no settings.
+A table block SHALL store each column as a field with optional header text, width, format and alignment. The report SHALL record who created it and who last saved it, with times. A definition without layout, from before layouts existed, SHALL be read as a free-form layout that flows its blocks in order using their old widths. A table whose columns were saved as plain field ids SHALL be read as columns with no settings. A definition without tabs SHALL be read as one tab holding all its blocks.
 
 #### Scenario: Duplicate name
 - **WHEN** an editor creates a report named "sales" in a folder that already holds "Sales" on the same model
@@ -34,6 +34,10 @@ A table block SHALL store each column as a field with optional header text, widt
 #### Scenario: Table saved before column settings
 - **WHEN** a report whose table stored its columns as the field ids of Brand and List price is opened
 - **THEN** the table shows Brand and List price with default headers, widths, formats and alignment, and the next save stores them as columns
+
+#### Scenario: Report saved before tabs
+- **WHEN** a report saved before tabs existed is opened
+- **THEN** it shows one tab with the same blocks in the same places
 
 ### Requirement: Report revisions
 Each save SHALL increase the report's revision. A save based on an outdated revision SHALL be rejected with 409 `stale_revision`.
@@ -306,11 +310,15 @@ When a field, filter or top N can't be kept, the builder SHALL say what was left
 - **THEN** the pie shows Quantity, and the builder says Net amount was left out
 
 ### Requirement: Block count limits
-A report SHALL hold at most 20 blocks. Adding, duplicating or drop-creating a block beyond that SHALL be refused with an explanation and change nothing. Removing the last block SHALL leave an empty canvas.
+A tab SHALL hold at most 20 blocks and a report at most 60, counting text and image blocks. Adding, duplicating, moving or drop-creating a block beyond either limit SHALL be refused with an explanation and change nothing. Removing a tab's last block SHALL leave an empty canvas.
 
 #### Scenario: Twenty-first block
-- **WHEN** an editor drags a field onto empty canvas space in a report with 20 blocks
-- **THEN** no block is created, and the builder says a report holds at most 20 blocks
+- **WHEN** an editor drags a field onto empty canvas space on a tab with 20 blocks
+- **THEN** no block is created, and the builder says a tab holds at most 20 blocks
+
+#### Scenario: Sixty-first block
+- **WHEN** a report has 60 blocks and an editor adds one on a tab with fewer than 20
+- **THEN** it is refused, and the builder says a report holds at most 60 blocks
 
 ### Requirement: Undo history
 The builder SHALL keep an undo history of the report's edits, including its name and description (at least 100 steps). It SHALL offer Undo and Redo buttons and Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z. One mouse move or resize SHALL be one step. Edits that change nothing or are refused SHALL add no step.
