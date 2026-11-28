@@ -1,3 +1,4 @@
+import { accessRoutes } from "./access/routes.ts";
 import { authRoutes } from "./auth/routes.ts";
 import { sessionResolver } from "./auth/session.ts";
 import { healthRoutes } from "./health.ts";
@@ -19,6 +20,7 @@ export function createRoutes(deps: AppDeps) {
     ...modelRoutes(handler),
     ...queryRoutes(handler),
     ...reportRoutes(handler),
+    ...accessRoutes(handler),
     ...runRoutes(handler),
   };
 }

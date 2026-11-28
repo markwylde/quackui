@@ -113,6 +113,14 @@ test("File › New › Model drafts a model; the admin reviews each item and sav
     .getByRole("row", { name: /^Retail/ })
     .click();
   await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("v1");
+
+  // Only admins can use it until a group is granted use: share it with Everyone.
+  await page.getByRole("button", { name: "Permissions", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Only admins can use this model");
+  await dialog.getByLabel(/^Everyone/).check();
+  await dialog.getByRole("button", { name: "Save permissions" }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test("editors and viewers read models but can't edit or draft them", async ({ page }) => {
@@ -128,6 +136,14 @@ test("editors and viewers read models but can't edit or draft them", async ({ pa
     await page.goto(`${new URL(page.url()).pathname}/edit`);
     await expect(page.getByText("You're not authorised to view this page")).toBeVisible();
   }
+  // The viewer now sees the source behind Retail, read only.
+  await openFile(page, "Sources");
+  await openRow(page, "Sources", /^retail\.duckdb/);
+  await expect(page).toHaveURL(/\/sources\/[0-9a-f-]+$/);
+  await expect(page.getByRole("button", { name: "New model" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
   // Editors may start reports but not models.
   await signIn(page, EDITOR.email, EDITOR.password);
   await openFile(page, "New");

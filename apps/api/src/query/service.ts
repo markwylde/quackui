@@ -14,6 +14,7 @@ import type {
   SqlPreview,
 } from "@quackui/shared";
 import type { SQL } from "bun";
+import { type Actor, requireModel } from "../access/index.ts";
 import type { QueryConfig } from "../config.ts";
 import { HttpError } from "../http.ts";
 import { log } from "../log.ts";
@@ -300,7 +301,9 @@ export class QueryService {
     return out;
   }
 
-  async preview(modelId: string, spec: QuerySpec): Promise<SqlPreview> {
+  /** Entry points take the acting user and check model use before loading or reading the cache. */
+  async preview(actor: Actor, modelId: string, spec: QuerySpec): Promise<SqlPreview> {
+    await requireModel(this.sql, actor, modelId);
     const loaded = await this.load(modelId);
     const { compiled, resolvedPeriods } = this.compile(loaded, spec);
     return {
@@ -321,10 +324,12 @@ export class QueryService {
   }
 
   async run(
+    actor: Actor,
     modelId: string,
     spec: QuerySpec,
     opts: { cache?: "use" | "refresh"; signal?: AbortSignal; asOf?: Date } = {},
   ): Promise<QueryResult> {
+    await requireModel(this.sql, actor, modelId);
     const loaded = await this.load(modelId);
     const { compiled, spec: normalised, resolvedPeriods } = this.compile(loaded, spec, opts.asOf);
     // Resolved dates come from this request only, never from a cached entry (design D2).
@@ -376,11 +381,13 @@ export class QueryService {
 
   /** Stage the complete JSON body so partial outcomes are never sent to the caller. */
   async runBatch(
+    actor: Actor,
     modelId: string,
     request: QueryBatchRequest,
     client?: AbortSignal,
     asOf: Date = new Date(),
   ): Promise<string> {
+    await requireModel(this.sql, actor, modelId);
     // One instant for every query of the batch, so periods agree across blocks.
     const started = performance.now();
     const deadline = new AbortController();

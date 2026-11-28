@@ -22,6 +22,8 @@ test("an editor adds a period prompt in the report's time zone", async ({ page }
   await signIn(page, EDITOR.email, EDITOR.password);
   await openFile(page, "New");
   await page.getByLabel("Name", { exact: true }).fill("Recent sales");
+  // Team (shared with Everyone by using-access.spec.ts) so the viewer can read it.
+  await page.getByLabel("Folder", { exact: true }).selectOption({ label: "Team" });
   await page.getByRole("button", { name: "Create report" }).click();
   const canvas = page.getByTestId("report-page");
   await tree(page, "Category").dragTo(canvas, { targetPosition: { x: 40, y: 40 } });

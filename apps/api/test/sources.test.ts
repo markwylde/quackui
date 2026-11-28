@@ -202,12 +202,14 @@ describe.skipIf(!hasDb)("sources", () => {
     rmSync(file);
   });
 
-  test("viewers read; editors and viewers cannot mutate", async () => {
+  test("viewers see only sources behind models they use; editors and viewers cannot mutate", async () => {
     const viewer = await createUser(app, "viewer");
     const editor = await createUser(app, "editor");
     const s = await sourceByPath(app, "samples/retail.duckdb");
-    expect((await app.req("/api/sources", { cookie: viewer })).status).toBe(200);
-    expect((await app.req(`/api/sources/${s.id}`, { cookie: viewer })).status).toBe(200);
+    const list = await app.req("/api/sources", { cookie: viewer });
+    expect(list.status).toBe(200);
+    expect((await readJson(list)).sources).toEqual([]);
+    expect((await app.req(`/api/sources/${s.id}`, { cookie: viewer })).status).toBe(404);
     for (const cookie of [viewer, editor]) {
       expect((await app.req("/api/sources/scan", { method: "POST", cookie })).status).toBe(403);
       expect((await app.req(`/api/sources/${s.id}`, { method: "DELETE", cookie })).status).toBe(

@@ -4,6 +4,8 @@ import {
   createUser,
   reviewAll,
   type SourcesApp,
+  sharedFolder,
+  shareModel,
   sourceByPath,
   startSourcesApp,
 } from "./fixtures.ts";
@@ -59,10 +61,15 @@ describe.skipIf(!hasDb)("reports API", () => {
       cookie: app.admin,
     });
     expect(r.status).toBe(201);
-    return (await readJson(r)).model.id as string;
+    const id = (await readJson(r)).model.id as string;
+    await shareModel(app, id);
+    return id;
   }
 
-  const create = (body: object, cookie = editor) => app.req("/api/reports", { json: body, cookie });
+  let team: string;
+  // Reports go in a folder Everyone can edit unless a test says otherwise.
+  const create = (body: object, cookie = editor) =>
+    app.req("/api/reports", { json: { folderId: team, ...body }, cookie });
   const put = (id: string, body: object, cookie = editor) =>
     app.req(`/api/reports/${id}`, { method: "PUT", json: body, cookie });
 
@@ -72,6 +79,7 @@ describe.skipIf(!hasDb)("reports API", () => {
     viewer = await createUser(app, "viewer");
     editor = await createUser(app, "editor");
     modelId = await createModel("Retail");
+    team = await sharedFolder(app);
   });
   afterAll(() => app.close());
 
@@ -82,6 +90,8 @@ describe.skipIf(!hasDb)("reports API", () => {
     expect(created).toMatchObject({
       name: "Sales overview",
       model: { id: modelId, name: "Retail" },
+      folder: { id: team, name: "Team" },
+      permission: "edit",
       revision: 1,
       blockCount: 0,
       modelVersion: 1,
@@ -227,7 +237,7 @@ describe.skipIf(!hasDb)("reports API", () => {
       expect(update.status).toBe(409);
       expect((await readJson(update)).error).toMatchObject({ code: "chart_write_version" });
     }
-    const read = await readJson(await app.req(`/api/reports/${original.id}`, { cookie: viewer }));
+    const read = await readJson(await app.req(`/api/reports/${original.id}`, { cookie: editor }));
     expect(read.report).toEqual(original);
     const duplicate = await app.req(`/api/reports/${original.id}/duplicate`, {
       method: "POST",

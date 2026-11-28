@@ -44,6 +44,7 @@ test("an admin lands on File › Home with every File page and the password mess
     "Sources",
     "Runs",
     "Users",
+    "Groups",
     "Account",
   ]);
   // Small-scale samples finish within seconds; the indicator goes once they are ready.
@@ -132,13 +133,8 @@ test("a viewer gets the viewer's File menu, can't reach Users and reads models o
   await openFile(page, "Sources");
   await expect(page.getByLabel("DuckDB file to upload")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Rescan/ })).toHaveCount(0);
-  await openRow(page, "Sources", /^retail\.duckdb/);
-  await expect(page).toHaveURL(/\/sources\/[0-9a-f-]+$/);
-  // Sources are read-only documents; a viewer can't start a model from one.
-  await expect(page.getByRole("button", { name: "New model" })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  // No model is shared with them yet, so no source is either.
+  await expect(page.getByRole("table", { name: "Sources" })).not.toContainText("retail.duckdb");
 });
 
 test("disabling a user signs them out and blocks sign-in", async ({ browser }) => {

@@ -128,6 +128,8 @@ type Access = "public" | "optional" | Role;
 type HandlerOpts<B extends z.ZodType | undefined> = {
   access: Access;
   body?: B;
+  /** Read a missing or empty body as `{}` (for endpoints whose body was added later). */
+  allowEmptyBody?: boolean;
   maxBodyBytes?: number;
   idleTimeout?: number;
 };
@@ -200,7 +202,10 @@ export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
         if (opts.body) {
           let raw: unknown;
           try {
-            raw = await readJsonBody(req, opts.maxBodyBytes);
+            if (opts.allowEmptyBody) {
+              const text = await req.text();
+              raw = text.trim() ? JSON.parse(text) : {};
+            } else raw = await readJsonBody(req, opts.maxBodyBytes);
           } catch (error) {
             if (error instanceof HttpError) throw error;
             throw errors.badRequest("Request body must be JSON");

@@ -1,13 +1,14 @@
 import type { Measure } from "@quackui/shared";
 import { useQuery } from "@tanstack/react-query";
-import { FilePlus2, PanelLeft, PanelRight, Pencil } from "lucide-react";
-import { useCallback, useEffect } from "react";
+import { FilePlus2, PanelLeft, PanelRight, Pencil, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { hasRole } from "@/auth";
 import { useDocumentReady } from "@/browser/document-ready";
+import { ModelPermissionsDialog } from "@/components/access/dialogs";
 import { FieldTree } from "@/components/model/FieldTree";
 import { ModelStatusBadge, plural, shortDate } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
-import { CHANGE_REASON, useModelUsage } from "@/file/ModelsPage";
+import { CHANGE_REASON, OnlyAdmins, useModelUsage } from "@/file/ModelsPage";
 import { api } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { useShell } from "@/shell/context";
@@ -18,7 +19,9 @@ import {
   DocLoading,
   DocPanel,
   DocTable,
+  GONE,
   useDocTitle,
+  useForgetWhenGone,
 } from "@/shell/DocFrame";
 import { PaneEmpty, PaneItem, PaneSection, PaneSlot } from "@/shell/Pane";
 import { DocRibbon, type ModeControl, type RibbonTab } from "@/shell/Ribbon";
@@ -39,7 +42,21 @@ export function ModelDocument() {
   const doc = useDoc();
   const shell = useShell();
   const ws = useWorkspace();
-  const q = useQuery({ queryKey: ["model", doc.ref], queryFn: () => api.getModel(doc.ref) });
+  // Deleted or no longer usable: show not found and drop what it showed.
+  const [gone, setGone] = useState(false);
+  const q = useQuery({
+    queryKey: ["model", doc.ref],
+    queryFn: () => api.getModel(doc.ref),
+    enabled: !gone,
+  });
+  useForgetWhenGone(
+    setGone,
+    [q.error],
+    [
+      ["model", doc.ref],
+      ["model", doc.ref, "versions"],
+    ],
+  );
   useDocTitle(q.data?.model.name);
   const isAdmin = hasRole(shell.user, "admin");
   const mode: ModeControl = {
@@ -54,8 +71,10 @@ export function ModelDocument() {
   }, [doc.id, doc.mode, ws]);
 
   useDocumentReady(!!initial, q.error);
-  if (q.error && !q.data)
-    return <DocError error={q.error} what="model" onClose={() => void shell.closeDoc(doc.id)} />;
+  if (gone || (q.error && !q.data))
+    return (
+      <DocError error={q.error ?? GONE} what="model" onClose={() => void shell.closeDoc(doc.id)} />
+    );
   if (!q.data || !initial) return <DocLoading what="model" />;
   if (doc.mode === "edit" && isAdmin)
     return <ModelEditor initial={initial} onSaved={saved} mode={mode} />;
@@ -75,6 +94,7 @@ function ModelReading({ mode }: { mode: ModeControl }) {
   const usage = useModelUsage();
   const isAdmin = hasRole(shell.user, "admin");
   const isEditor = hasRole(shell.user, "editor");
+  const [permissions, setPermissions] = useState(false);
   if (!q.data) return null;
   const { model, version, changes, problems } = q.data;
   const def = version.definition;
@@ -107,6 +127,17 @@ function ModelReading({ mode }: { mode: ModeControl }) {
               run: () => shell.openFile("new", `?kind=report&model=${model.id}`),
               keywords: "on this model",
             },
+            ...(isAdmin
+              ? [
+                  {
+                    id: "model.permissions",
+                    label: "Permissions",
+                    icon: ShieldCheck,
+                    run: () => setPermissions(true),
+                    keywords: "grant use groups access",
+                  },
+                ]
+              : []),
           ],
         },
         {
@@ -236,6 +267,10 @@ function ModelReading({ mode }: { mode: ModeControl }) {
           meta={`v${model.currentVersion} · saved ${timeAgo(model.updatedAt)} · ${plural(reports.length, "report")} use it`}
         />
         {model.description && <p className="-mt-1.5 text-fg-2">{model.description}</p>}
+        {isAdmin && model.grantCount === 0 && <OnlyAdmins />}
+        {permissions && (
+          <ModelPermissionsDialog model={model} onClose={() => setPermissions(false)} />
+        )}
         {model.status === "needs_review" && (
           <Alert tone="warning" title="This model needs review">
             {changes.map((c) => `Source “${c.alias}”: ${CHANGE_REASON[c.reason]}.`).join(" ")}{" "}

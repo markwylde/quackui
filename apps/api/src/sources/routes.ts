@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from 
 import { join } from "node:path";
 import { hasDuckDBHeader } from "@quackui/catalog";
 import { UPLOAD_NAME_MAX } from "@quackui/shared";
+import { type Actor, requireSource, usableSources } from "../access/index.ts";
 import { LOCKS } from "../db.ts";
 import { errors, type Handler, json } from "../http.ts";
 import { log } from "../log.ts";
@@ -37,8 +38,10 @@ export function sourceRoutes(handler: Handler) {
   return {
     "/api/sources": {
       GET: handler({ access: "viewer" }, async (ctx) => {
-        const rows: SourceRow[] = await ctx.deps.sql`
-          SELECT * FROM sources ORDER BY location, relative_path`;
+        const { sql } = ctx.deps;
+        const rows: SourceRow[] = await sql`
+          SELECT * FROM sources WHERE id IN (${usableSources(sql, ctx.user as Actor)})
+          ORDER BY location, relative_path`;
         return { sources: rows.map(toSource), scanning: await ctx.deps.sources.isScanning() };
       }),
     },
@@ -123,6 +126,7 @@ export function sourceRoutes(handler: Handler) {
     "/api/sources/:id": {
       GET: handler({ access: "viewer" }, async (ctx) => {
         const id = sourceId(ctx.params);
+        await requireSource(ctx.deps.sql, ctx.user as Actor, id);
         const [row]: SourceWithCatalogRow[] = await ctx.deps.sql`
           SELECT s.*, c.catalog, c.stats FROM sources s
           LEFT JOIN source_catalogs c ON c.source_id = s.id WHERE s.id = ${id}`;

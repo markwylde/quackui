@@ -25,7 +25,8 @@ import {
   type VersionSource,
 } from "@quackui/shared";
 import type { SQL } from "bun";
-import { errors, type Handler, HttpError, json } from "../http.ts";
+import { type Actor, isAdmin, requireModel, usableModels, usableSources } from "../access/index.ts";
+import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { catalogOf, parseJson, type SourceWithCatalogRow, UUID_RE } from "../sources/repo.ts";
 
 type Tx = SQL;
@@ -216,7 +217,24 @@ type ModelRow = {
   current_version: number;
   created_at: Date;
   updated_at: Date;
+  /** Set for admins only. */
+  grant_count?: number;
 };
+
+const actor = (ctx: Ctx): Actor => ctx.user as Actor;
+
+/** Admins see how many groups may use each model; nobody else does. */
+const grantCount = (sql: SQL, a: Actor) =>
+  isAdmin(a)
+    ? sql`, (SELECT count(*)::int FROM model_grants g WHERE g.model_id = m.id) AS grant_count`
+    : sql``;
+
+/** Reads a model the actor may use (404 otherwise). */
+async function readable(ctx: Ctx): Promise<string> {
+  const id = modelId(ctx.params);
+  await requireModel(ctx.deps.sql, actor(ctx), id);
+  return id;
+}
 
 type BindingRow = {
   model_id: string;
@@ -257,6 +275,7 @@ function summary(m: ModelRow, bindings: BindingRow[]): ModelSummary {
     currentVersion: m.current_version,
     status: changesOf(bindings).length ? "needs_review" : "ok",
     sources: versionSources(bindings),
+    ...(m.grant_count === undefined ? {} : { grantCount: m.grant_count }),
     createdAt: new Date(m.created_at).toISOString(),
     updatedAt: new Date(m.updated_at).toISOString(),
   };
@@ -293,8 +312,8 @@ async function versionOf(q: Tx, id: string, version: number) {
   };
 }
 
-async function detail(q: Tx, id: string) {
-  const [m]: ModelRow[] = await q`SELECT * FROM models WHERE id = ${id}`;
+async function detail(q: Tx, a: Actor, id: string) {
+  const [m]: ModelRow[] = await q`SELECT m.* ${grantCount(q, a)} FROM models m WHERE m.id = ${id}`;
   if (!m) throw errors.notFound("Model not found");
   const v = await versionOf(q, id, m.current_version);
   if (!v) throw errors.notFound("Model not found");
@@ -368,7 +387,10 @@ export function modelRoutes(handler: Handler) {
     "/api/models": {
       GET: handler({ access: "viewer" }, async (ctx) => {
         const { sql } = ctx.deps;
-        const models: ModelRow[] = await sql`SELECT * FROM models ORDER BY name`;
+        const a = actor(ctx);
+        const models: ModelRow[] = await sql`
+          SELECT m.* ${grantCount(sql, a)} FROM models m
+          WHERE m.id IN (${usableModels(sql, a)}) ORDER BY m.name`;
         const bindings: BindingRow[] = await sql`
           SELECT v.model_id, v.alias, v.source_id, v.fingerprint AS saved_fp, s.name AS source_name,
                  s.status::text AS source_status, s.fingerprint AS current_fp
@@ -394,7 +416,7 @@ export function modelRoutes(handler: Handler) {
             await insertVersion(tx, modelId, 1, body, ctx.user?.id ?? null);
             return modelId;
           });
-          return json(await detail(sql, id), { status: 201 });
+          return json(await detail(sql, actor(ctx), id), { status: 201 });
         } catch (err) {
           if (isUniqueViolation(err))
             throw errors.conflict("A model with that name already exists");
@@ -404,7 +426,9 @@ export function modelRoutes(handler: Handler) {
     },
 
     "/api/models/:id": {
-      GET: handler({ access: "viewer" }, async (ctx) => detail(ctx.deps.sql, modelId(ctx.params))),
+      GET: handler({ access: "viewer" }, async (ctx) =>
+        detail(ctx.deps.sql, actor(ctx), await readable(ctx)),
+      ),
       PUT: handler({ access: "admin", body: UpdateModelRequestSchema }, async (ctx, body) => {
         const id = modelId(ctx.params);
         const { sql } = ctx.deps;
@@ -438,7 +462,7 @@ export function modelRoutes(handler: Handler) {
             throw errors.conflict("A model with that name already exists");
           throw err;
         }
-        return detail(sql, id);
+        return detail(sql, actor(ctx), id);
       }),
       DELETE: handler({ access: "admin" }, async (ctx) => {
         const id = modelId(ctx.params);
@@ -472,7 +496,7 @@ export function modelRoutes(handler: Handler) {
 
     "/api/models/:id/versions": {
       GET: handler({ access: "viewer" }, async (ctx) => {
-        const id = modelId(ctx.params);
+        const id = await readable(ctx);
         const rows: { version: number; created_by: string | null; created_at: Date }[] = await ctx
           .deps.sql`
           SELECT mv.version, u.display_name AS created_by, mv.created_at FROM model_versions mv
@@ -490,12 +514,27 @@ export function modelRoutes(handler: Handler) {
 
     "/api/models/:id/versions/:n": {
       GET: handler({ access: "viewer" }, async (ctx) => {
-        const id = modelId(ctx.params);
+        const id = await readable(ctx);
         const n = Number(ctx.params.n);
         if (!Number.isInteger(n) || n < 1) throw errors.notFound("Version not found");
-        const v = await versionOf(ctx.deps.sql, id, n);
+        const { sql } = ctx.deps;
+        const a = actor(ctx);
+        const v = await versionOf(sql, id, n);
         if (!v) throw errors.notFound("Version not found");
-        return { version: v.version };
+        if (isAdmin(a)) return { version: v.version };
+        // An older version may name sources the caller can't browse; list only the ones they can.
+        const ids = v.version.sources.map((s) => s.sourceId);
+        const seen = new Set(
+          ids.length
+            ? (
+                await sql`SELECT id FROM sources WHERE id IN ${sql(ids)}
+                  AND id IN (${usableSources(sql, a)})`
+              ).map((r: { id: string }) => r.id)
+            : [],
+        );
+        return {
+          version: { ...v.version, sources: v.version.sources.filter((s) => seen.has(s.sourceId)) },
+        };
       }),
     },
   };

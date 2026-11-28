@@ -22,7 +22,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { hasRole } from "@/auth";
 import { BlockResultView, blockTitle } from "@/components/report/BlockView";
 import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { PeriodDates } from "@/components/report/periods";
@@ -39,7 +38,15 @@ import { ApiError, api } from "@/lib/api";
 import { RUNS_KEY } from "@/lib/keys";
 import { cn } from "@/lib/utils";
 import { useShell } from "@/shell/context";
-import { DocBody, DocError, DocHeader, DocLoading, useDocTitle } from "@/shell/DocFrame";
+import {
+  DocBody,
+  DocError,
+  DocHeader,
+  DocLoading,
+  GONE,
+  useDocTitle,
+  useForgetWhenGone,
+} from "@/shell/DocFrame";
 import { PaneEmpty, PaneSection, PaneSlot } from "@/shell/Pane";
 import { DocRibbon, type RibbonTab } from "@/shell/Ribbon";
 import { Status, type StatusTone } from "@/shell/Status";
@@ -222,9 +229,12 @@ export function RunDocument() {
   const ws = useWorkspace();
   const qc = useQueryClient();
   const panes = useWorkspaceState((s) => s.panes);
+  // Deleted or no longer visible: show not found and drop what it showed.
+  const [gone, setGone] = useState(false);
   const run = useQuery({
     queryKey: runKey(doc.ref),
     queryFn: () => api.getRun(doc.ref),
+    enabled: !gone,
     // Pause polling while the tab isn't showing; a stale run catches up when shown again.
     refetchInterval: (q) =>
       doc.active && q.state.data && isActiveRun(q.state.data.status) ? 1500 : false,
@@ -233,7 +243,7 @@ export function RunDocument() {
   const results = useQuery({
     queryKey: [...runKey(doc.ref), "results", done],
     queryFn: () => api.getRunResults(doc.ref),
-    enabled: done > 0,
+    enabled: done > 0 && !gone,
     placeholderData: (prev) => prev,
   });
   const cancel = useMutation({
@@ -254,6 +264,11 @@ export function RunDocument() {
     () => new Map((results.data ?? []).map((r) => [r.seq, r])),
     [results.data],
   );
+  useForgetWhenGone(
+    setGone,
+    [run.error, results.error],
+    [runKey(doc.ref), [...runKey(doc.ref), "results", done]],
+  );
   const resultState = results.isError ? "error" : results.isFetching ? "loading" : "settled";
   const [actual, setActual] = useState(false);
   const [fit, setFit] = useState(1);
@@ -261,11 +276,7 @@ export function RunDocument() {
   useDocTitle(r ? `Run of ${r.report.name}` : undefined);
 
   const active = r ? isActiveRun(r.status) : false;
-  const canCancel =
-    !!r &&
-    active &&
-    !r.cancelRequested &&
-    (r.requestedBy?.id === shell.user.id || hasRole(shell.user, "editor"));
+  const canCancel = !!r && active && !r.cancelRequested && r.canCancel;
   const fields = r?.labels?.fields ?? {};
   const label = (fid: string) => fields[fid] ?? fid;
   const byBlock = (bid: string) => r?.queries.filter((q) => q.blockId === bid) ?? [];
@@ -345,8 +356,14 @@ export function RunDocument() {
   ];
 
   const body = () => {
-    if (run.error)
-      return <DocError error={run.error} what="run" onClose={() => void shell.closeDoc(doc.id)} />;
+    if (gone || run.error)
+      return (
+        <DocError
+          error={run.error ?? GONE}
+          what="run"
+          onClose={() => void shell.closeDoc(doc.id)}
+        />
+      );
     if (!r) return <DocLoading what="run" />;
     const answers = Object.entries(r.answers);
     const promptLabel = (pid: string) => r.labels?.prompts[pid] ?? pid;

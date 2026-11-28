@@ -108,3 +108,37 @@ export async function upload(
     headers: { "content-type": "application/octet-stream" },
   });
 }
+
+/** The built-in Everyone group's id. */
+export async function everyoneId(app: SourcesApp): Promise<string> {
+  const { groups } = await readJson(await app.req("/api/groups", { cookie: app.admin }));
+  return groups.find((g: { builtin: boolean }) => g.builtin).id;
+}
+
+/** Lets every user use a model (new models are usable only by admins). */
+export async function shareModel(app: SourcesApp, modelId: string): Promise<void> {
+  const r = await app.req(`/api/models/${modelId}/grants`, {
+    method: "PUT",
+    json: { groupIds: [await everyoneId(app)] },
+    cookie: app.admin,
+  });
+  if (r.status !== 200) throw new Error(`share model: ${r.status}`);
+}
+
+/** A top-level folder that Everyone may view or edit. */
+export async function sharedFolder(
+  app: SourcesApp,
+  name = "Team",
+  level: "view" | "edit" = "edit",
+): Promise<string> {
+  const r = await app.req("/api/folders", { json: { name }, cookie: app.admin });
+  if (r.status !== 201) throw new Error(`create folder: ${r.status}`);
+  const id = (await readJson(r)).folder.id as string;
+  const g = await app.req(`/api/folders/${id}/grants`, {
+    method: "PUT",
+    json: { grants: [{ groupId: await everyoneId(app), level }] },
+    cookie: app.admin,
+  });
+  if (g.status !== 200) throw new Error(`grant folder: ${g.status}`);
+  return id;
+}

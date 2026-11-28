@@ -83,6 +83,7 @@ import { Alert } from "@/components/ui/alert";
 import { Field, Input } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { isNotFound } from "@/shell/DocFrame";
 import { useDocGuard } from "@/shell/guard";
 import { PaneEmpty, PaneSection, PaneSlot } from "@/shell/Pane";
 import {
@@ -232,6 +233,10 @@ export function ReportEditing({
       flushSync(() => setSaved({ ...snap, revision: r.revision }));
       qc.setQueryData(reportKey(reportId), r);
       void qc.invalidateQueries({ queryKey: REPORTS_KEY });
+    },
+    // Deleted, or access lost: reload the report so the document says it's gone.
+    onError: (e) => {
+      if (isNotFound(e)) void qc.invalidateQueries({ queryKey: reportKey(reportId) });
     },
   });
   const saveBlocked = !dirty

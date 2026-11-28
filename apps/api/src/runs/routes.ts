@@ -15,7 +15,16 @@ import {
   StartRunRequestSchema,
 } from "@quackui/shared";
 import type { SQL } from "bun";
-import { errors, type Handler, hasRole, json } from "../http.ts";
+import {
+  type Actor,
+  EDIT,
+  type Level,
+  NONE,
+  reportLevel,
+  reportLevels,
+  requireReport,
+} from "../access/index.ts";
+import { type Ctx, errors, type Handler, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 
 type RunRow = {
@@ -75,9 +84,11 @@ const SELECT = (sql: SQL) => sql`
     to_char(r.queued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || r.id AS cursor
   FROM report_runs r LEFT JOIN users u ON u.id = r.requested_by`;
 
-async function detail(sql: SQL, id: string): Promise<{ run: RunDetail }> {
+async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail }> {
   const [row]: RunRow[] = await sql`${SELECT(sql)} WHERE r.id = ${id}`;
   if (!row) throw errors.notFound("Run not found");
+  const lvl = await reportLevel(sql, a, row.report_id);
+  if (lvl === NONE) throw errors.notFound("Run not found");
   const [extra]: {
     answers: unknown;
     definition: unknown;
@@ -122,6 +133,7 @@ async function detail(sql: SQL, id: string): Promise<{ run: RunDetail }> {
   return {
     run: {
       ...summary(row),
+      canCancel: row.requested_by === a.id || lvl >= EDIT,
       answers: (parseJson<RunAnswers>(e.answers) ?? {}) as RunAnswers,
       definition: ReportDefinitionReadSchema.parse(parseJson(e.definition)),
       labels: parseJson<RunLabels>(e.labels) ?? null,
@@ -157,6 +169,30 @@ async function detail(sql: SQL, id: string): Promise<{ run: RunDetail }> {
   };
 }
 
+const actor = (ctx: Ctx): Actor => ctx.user as Actor;
+
+/** A run of a report the actor can view (404 otherwise, like an unknown id). */
+async function requireRun(
+  sql: SQL,
+  a: Actor,
+  id: string,
+): Promise<{ requested_by: string | null; report_id: string; lvl: Level }> {
+  const [r]: { requested_by: string | null; report_id: string }[] = await sql`
+    SELECT requested_by, report_id FROM report_runs WHERE id = ${id}`;
+  const lvl = r ? await reportLevel(sql, a, r.report_id) : NONE;
+  if (!r || lvl === NONE) throw errors.notFound("Run not found");
+  return { ...r, lvl };
+}
+
+/** A schedule whose report the actor can view (404), and edit when changing it (403). */
+async function requireSchedule(sql: SQL, a: Actor, id: string): Promise<void> {
+  const [s]: { report_id: string }[] = await sql`
+    SELECT report_id FROM report_schedules WHERE id = ${id}`;
+  const lvl = s ? await reportLevel(sql, a, s.report_id) : NONE;
+  if (!s || lvl === NONE) throw errors.notFound("Schedule not found");
+  if (lvl < EDIT) throw errors.forbidden("You can't change this report's schedules");
+}
+
 const CURSOR_RE = /^(\d{4}-\d\d-\d\dT[\d:.]+Z)\|([0-9a-f-]{36})$/i;
 
 export function runRoutes(handler: Handler) {
@@ -164,11 +200,12 @@ export function runRoutes(handler: Handler) {
     "/api/reports/:id/runs": {
       POST: handler({ access: "viewer", body: StartRunRequestSchema }, async (ctx, body) => {
         const id = idParam(ctx.params, "Report");
+        await requireReport(ctx.deps.sql, actor(ctx), id, "view");
         const runId = await ctx.deps.runs.start(id, body.answers ?? {}, {
           kind: "manual",
           userId: ctx.user?.id ?? null,
         });
-        return json(await detail(ctx.deps.sql, runId), { status: 202 });
+        return json(await detail(ctx.deps.sql, actor(ctx), runId), { status: 202 });
       }),
     },
 
@@ -186,6 +223,7 @@ export function runRoutes(handler: Handler) {
         if (before && !cursor) throw errors.badRequest("Bad cursor");
         const limit = Math.min(RUN_LIST_MAX, Math.max(1, Number(q.get("limit")) || 50));
         const conds = [
+          sql`r.report_id IN (SELECT id FROM ${reportLevels(sql, actor(ctx))} ra)`,
           reportId ? sql`r.report_id = ${reportId.toLowerCase()}` : sql`true`,
           status ? sql`r.status = ${status}` : sql`true`,
           cursor
@@ -193,7 +231,7 @@ export function runRoutes(handler: Handler) {
             : sql`true`,
         ];
         const rows: RunRow[] = await sql`
-          ${SELECT(sql)} WHERE ${conds[0]} AND ${conds[1]} AND ${conds[2]}
+          ${SELECT(sql)} WHERE ${conds[0]} AND ${conds[1]} AND ${conds[2]} AND ${conds[3]}
           ORDER BY r.queued_at DESC, r.id DESC LIMIT ${limit + 1}`;
         const page = rows.slice(0, limit);
         const last = page[page.length - 1];
@@ -205,17 +243,18 @@ export function runRoutes(handler: Handler) {
     },
 
     "/api/runs/:id": {
-      GET: handler({ access: "viewer" }, async (ctx) =>
-        detail(ctx.deps.sql, idParam(ctx.params, "Run")),
-      ),
+      GET: handler({ access: "viewer" }, async (ctx) => {
+        const id = idParam(ctx.params, "Run");
+        await requireRun(ctx.deps.sql, actor(ctx), id);
+        return detail(ctx.deps.sql, actor(ctx), id);
+      }),
     },
 
     "/api/runs/:id/results": {
       GET: handler({ access: "viewer" }, async (ctx) => {
         const id = idParam(ctx.params, "Run");
         const { sql } = ctx.deps;
-        const [r] = await sql`SELECT 1 FROM report_runs WHERE id = ${id}`;
-        if (!r) throw errors.notFound("Run not found");
+        await requireRun(sql, actor(ctx), id);
         const rows: { seq: number; block_id: string; part: RunPart; result: unknown }[] = await sql`
           SELECT seq, block_id, part, result FROM run_queries
           WHERE run_id = ${id} AND status = 'ok' AND result IS NOT NULL ORDER BY seq`;
@@ -235,28 +274,32 @@ export function runRoutes(handler: Handler) {
         const id = idParam(ctx.params, "Run");
         const { sql, runs } = ctx.deps;
         const user = ctx.user as NonNullable<typeof ctx.user>;
-        const [r]: { requested_by: string | null }[] = await sql`
-          SELECT requested_by FROM report_runs WHERE id = ${id}`;
-        if (!r) throw errors.notFound("Run not found");
-        if (r.requested_by !== user.id && !hasRole(user, "editor"))
+        const r = await requireRun(sql, user, id);
+        if (r.requested_by !== user.id && r.lvl < EDIT)
           throw errors.forbidden(
-            "Only the person who started this run, or an editor, can cancel it",
+            "Only the person who started this run, or someone who can edit the report, can cancel it",
           );
         await runs.cancel(id, { id: user.id, name: user.displayName });
-        return detail(sql, id);
+        return detail(sql, user, id);
       }),
     },
 
     "/api/reports/:id/schedules": {
-      GET: handler({ access: "viewer" }, async (ctx) => ({
-        schedules: await ctx.deps.schedules.list(idParam(ctx.params, "Report")),
-      })),
+      GET: handler({ access: "viewer" }, async (ctx) => {
+        const id = idParam(ctx.params, "Report");
+        await requireReport(ctx.deps.sql, actor(ctx), id, "view");
+        return { schedules: await ctx.deps.schedules.list(id) };
+      }),
       POST: handler({ access: "editor", body: ScheduleRequestSchema }, async (ctx, body) => {
-        const schedule = await ctx.deps.schedules.create(
-          idParam(ctx.params, "Report"),
-          body,
-          ctx.user?.id ?? null,
+        const id = idParam(ctx.params, "Report");
+        await requireReport(
+          ctx.deps.sql,
+          actor(ctx),
+          id,
+          "edit",
+          "You can't change this report's schedules",
         );
+        const schedule = await ctx.deps.schedules.create(id, body, ctx.user?.id ?? null);
         return json({ schedule }, { status: 201 });
       }),
     },
@@ -271,15 +314,18 @@ export function runRoutes(handler: Handler) {
     },
 
     "/api/schedules/:id": {
-      PUT: handler({ access: "editor", body: ScheduleRequestSchema }, async (ctx, body) => ({
-        schedule: await ctx.deps.schedules.update(
-          idParam(ctx.params, "Schedule"),
-          body,
-          ctx.user?.id ?? null,
-        ),
-      })),
+      PUT: handler({ access: "editor", body: ScheduleRequestSchema }, async (ctx, body) => {
+        const id = idParam(ctx.params, "Schedule");
+        await requireSchedule(ctx.deps.sql, actor(ctx), id);
+        const guard = (tx: SQL) => requireSchedule(tx, actor(ctx), id);
+        return {
+          schedule: await ctx.deps.schedules.update(id, body, ctx.user?.id ?? null, guard),
+        };
+      }),
       DELETE: handler({ access: "editor" }, async (ctx) => {
-        await ctx.deps.schedules.remove(idParam(ctx.params, "Schedule"));
+        const id = idParam(ctx.params, "Schedule");
+        await requireSchedule(ctx.deps.sql, actor(ctx), id);
+        await ctx.deps.schedules.remove(id, (tx) => requireSchedule(tx, actor(ctx), id));
       }),
     },
   };

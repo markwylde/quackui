@@ -41,6 +41,7 @@ describe("File pages and old addresses", () => {
     for (const [page, path] of Object.entries(FILE_PATH))
       expect(parseRoute(path)).toMatchObject({ type: "file", page });
     expect(parseRoute("/admin/users")).toMatchObject({ minRole: "admin" });
+    expect(parseRoute("/admin/groups")).toMatchObject({ page: "groups", minRole: "admin" });
     expect(parseRoute("/new")).toMatchObject({ minRole: "editor" });
   });
 

@@ -15,6 +15,7 @@ export type FilePage =
   | "sources"
   | "runs"
   | "users"
+  | "groups"
   | "account";
 
 export type Route =
@@ -31,10 +32,15 @@ export const FILE_PATH: Record<FilePage, string> = {
   sources: "/sources",
   runs: "/runs",
   users: "/admin/users",
+  groups: "/admin/groups",
   account: "/account",
 };
 
-const FILE_MIN_ROLE: Partial<Record<FilePage, Role>> = { new: "editor", users: "admin" };
+const FILE_MIN_ROLE: Partial<Record<FilePage, Role>> = {
+  new: "editor",
+  users: "admin",
+  groups: "admin",
+};
 
 /** Who may switch a document of this kind to Editing. */
 export const EDIT_ROLE: Partial<Record<DocKind, Role>> = {
