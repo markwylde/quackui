@@ -25,6 +25,12 @@ Put your own `.duckdb` files in `./data`. Settings are in [`.env.example`](.env.
 
 See [`AGENTS.md`](AGENTS.md).
 
-## Issues and pull requests
+## Contributing
 
-We don't accept pull requests. If you want something fixed or added, open an issue.
+The best contribution you can make is telling me what isn't working. Report bugs, add screenshots,
+describe the scenario you were in, and point out ideas that don't work well in practice, all on the
+[GitHub Issues](https://github.com/markwylde/quackui/issues) tab. That shows me which parts of
+QuackUI people use the most and most want fixed.
+
+QuackUI does not accept pull requests. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for more, including
+how to build from source.
