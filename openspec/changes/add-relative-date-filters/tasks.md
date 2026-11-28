@@ -17,8 +17,7 @@
 
 ## 4. Export and delivery
 
-- [ ] 4.1 Use one instant per live export, add the screen-date notice and period details to XLSX, PDF payload and Print, and use recorded dates for run exports; verify export tests across midnight and for an old run
-- [ ] 4.2 State dates only in data-carrying messages; verify delivery tests for full and link-only messages and that a moving period keeps `on_change` state
+Moved to `export-report-data` (task 6.1) and `add-scheduled-delivery-and-alerts` (task 8.1); neither feature exists yet.
 
 ## 5. Commands and integration
 
