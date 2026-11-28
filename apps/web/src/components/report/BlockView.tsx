@@ -100,7 +100,11 @@ export const BlockBody = memo(function BlockBody({
     if (agrees) periods.adopt(found);
     else periods.disagree();
   }, [periods, loaded.status, agrees, found]);
-  const r = agrees ? loaded : { status: "pending" as const, error: null, results: {} };
+  // The last result that agreed stays on screen if recalculation fails (spec: old results stay).
+  const lastAgreeing = useRef<typeof loaded | null>(null);
+  if (agrees && loaded.status === "success") lastAgreeing.current = loaded;
+  const kept = !agrees && periods?.failed ? lastAgreeing.current : null;
+  const r = agrees ? loaded : (kept ?? { status: "pending" as const, error: null, results: {} });
   const effective = q.block;
   // Preview fetches may temporarily unmount the plot, but the block's colour identities survive.
   const slotMemory = useRef<ChartSlotMemory["current"]>(undefined);
@@ -142,7 +146,7 @@ export const BlockBody = memo(function BlockBody({
       </Note>
     );
   if (q.kind === "invalid") return <Note>{q.message}</Note>;
-  if (!agrees && periods?.failed)
+  if (!agrees && periods?.failed && !kept)
     return (
       <Note>
         This block’s data is for a different day than the rest of the report. Use Refresh Data to

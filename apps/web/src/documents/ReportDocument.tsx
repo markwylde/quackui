@@ -418,6 +418,7 @@ function ReportReading({
       <ViewPeriodsProvider
         generation={publication?.generation ?? null}
         published={published}
+        active={activePeriods}
         recalculate={refresh.run}
       >
         <DocRibbon tabs={tabs} mode={mode} />

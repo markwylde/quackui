@@ -17,7 +17,6 @@ import {
   type ReactNode,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -41,8 +40,9 @@ export function timeZones(current?: string): string[] {
   return [...new Set(["UTC", ...(current ? [current] : []), ...all])];
 }
 
-type Kind = Period["kind"];
+type Kind = Period["kind"] | "none";
 const KINDS: [Kind, string][] = [
+  ["none", "Choose…"],
   ["today", "Today"],
   ["yesterday", "Yesterday"],
   ["last", "Last N"],
@@ -65,7 +65,7 @@ type Draft = { kind: Kind; n: string; unit: LastUnit; start: string; end: string
 function draftOf(token: string | undefined): Draft {
   const p = parsePeriod(token);
   const base: Draft = { kind: "last", n: "30", unit: "day", start: "", end: "" };
-  if (!p) return base;
+  if (!p) return { ...base, kind: token ? "last" : "none" };
   switch (p.kind) {
     case "last":
       return { ...base, kind: "last", n: String(p.n), unit: p.unit };
@@ -86,6 +86,8 @@ function draftOf(token: string | undefined): Draft {
  */
 function tokenOf(d: Draft): string {
   switch (d.kind) {
+    case "none":
+      return "";
     case "today":
     case "yesterday":
       return d.kind;
@@ -124,7 +126,7 @@ export function PeriodInput({
   const update = (next: Draft) => {
     setDraft(next);
     const token = tokenOf(next);
-    lastValue.current = token;
+    lastValue.current = token || undefined;
     onChange(token);
   };
   const dates = resolvePeriod(tokenOf(draft), new Date(), timeZone);
@@ -139,7 +141,7 @@ export function PeriodInput({
           onChange={(e) => update({ ...draft, kind: e.target.value as Kind })}
           className="h-8 w-auto"
         >
-          {KINDS.map(([k, name]) => (
+          {KINDS.filter(([k]) => k !== "none" || draft.kind === "none").map(([k, name]) => (
             <option key={k} value={k}>
               {name}
             </option>
@@ -193,15 +195,17 @@ export function PeriodInput({
         )}
       </div>
       <p className="text-[11px] text-fg-3" aria-live="polite">
-        {dates
-          ? `Today this means ${datesLabel(dates, timeZone)}.`
-          : "Choose a valid period (N from 1 to 1,000; a range starts before it ends)."}
+        {draft.kind === "none"
+          ? "No period chosen."
+          : dates
+            ? `Today this means ${datesLabel(dates, timeZone)}.`
+            : "Choose a valid period (N from 1 to 1,000; a range starts before it ends)."}
       </p>
     </div>
   );
 }
 
-const periodKey = (p: Pick<ResolvedPeriod, "field" | "period">) =>
+export const periodKey = (p: Pick<ResolvedPeriod, "field" | "period">) =>
   JSON.stringify([p.field, p.period]);
 
 /** Whether one block's parts (cells and totals) resolved each period to the same dates. */
@@ -245,24 +249,47 @@ export function ViewPeriodsProvider({
   children,
   generation,
   published,
+  active,
   recalculate,
 }: {
   children: ReactNode;
   /** Changes when a refresh publishes; its dates then replace the view's. */
   generation: string | null;
   published: ResolvedPeriod[];
+  /** Keys (`periodKey`) of the periods the view's filters use now; others are forgotten. */
+  active: Set<string>;
   recalculate: () => Promise<unknown>;
 }) {
-  const [dates, setDates] = useState<Map<string, ResolvedPeriod>>(new Map());
-  const [failed, setFailed] = useState(false);
+  // Held in a ref and synced during render, before blocks compare against it, so a published
+  // refresh or a changed answer never reads as a disagreement. `epoch` counts those resets.
+  const store = useRef({
+    generation: null as string | null,
+    active,
+    epoch: 0,
+    dates: new Map<string, ResolvedPeriod>(),
+  });
+  const cur = store.current;
+  if (generation !== null && generation !== cur.generation) {
+    store.current = {
+      generation,
+      active,
+      epoch: cur.epoch + 1,
+      dates: new Map(published.map((p) => [periodKey(p), p])),
+    };
+  } else if (active !== cur.active) {
+    const kept = [...cur.dates].filter(([k]) => active.has(k));
+    store.current = {
+      ...cur,
+      active,
+      epoch: kept.length === cur.dates.size ? cur.epoch : cur.epoch + 1,
+      dates: kept.length === cur.dates.size ? cur.dates : new Map(kept),
+    };
+  }
+  const { dates, epoch } = store.current;
+  const [, setAdopted] = useState(0);
+  const [failedAt, setFailedAt] = useState<number | null>(null);
+  const failed = failedAt === epoch;
   const running = useRef(false);
-  const publishedRef = useRef(published);
-  publishedRef.current = published;
-  useEffect(() => {
-    if (generation === null) return;
-    setDates(new Map(publishedRef.current.map((p) => [periodKey(p), p])));
-    setFailed(false);
-  }, [generation]);
   const agrees = useCallback(
     (periods: ResolvedPeriod[]) =>
       periods.every((p) => {
@@ -272,23 +299,27 @@ export function ViewPeriodsProvider({
     [dates],
   );
   const adopt = useCallback((periods: ResolvedPeriod[]) => {
-    if (!periods.length) return;
-    setDates((old) => {
-      const fresh = periods.filter((p) => !old.has(periodKey(p)));
-      if (!fresh.length) return old;
-      const next = new Map(old);
-      for (const p of fresh) next.set(periodKey(p), p);
-      return next;
-    });
+    const s = store.current;
+    const fresh = periods.filter((p) => !s.dates.has(periodKey(p)));
+    if (!fresh.length) return;
+    const next = new Map(s.dates);
+    for (const p of fresh) next.set(periodKey(p), p);
+    store.current = { ...s, dates: next };
+    setAdopted((n) => n + 1);
   }, []);
   const recalc = useRef(recalculate);
   recalc.current = recalculate;
   const disagree = useCallback(() => {
     if (running.current || failed) return;
     running.current = true;
+    const at = store.current.epoch;
     recalc
       .current()
-      .catch(() => setFailed(true))
+      .catch((error: unknown) => {
+        // A view that changed mid-recalculation isn't a failure; the new view loads afresh.
+        const code = (error as { code?: string } | null)?.code;
+        if (code !== "superseded" && code !== "no_ready_blocks") setFailedAt(at);
+      })
       .finally(() => {
         running.current = false;
       });

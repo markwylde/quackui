@@ -22,4 +22,4 @@ Moved to `export-report-data` (task 6.1) and `add-scheduled-delivery-and-alerts`
 ## 5. Commands and integration
 
 - [x] 5.1 Update browser commands, help and README; verify command and coverage tests (the README is quick-start only since it was cut down, so periods are documented in command help and the query README)
-- [ ] 5.2 Add a Playwright flow for a period prompt and run; run typecheck, lint, `scripts/test.sh` and `scripts/e2e.sh`
+- [x] 5.2 Add a Playwright flow for a period prompt and run; run typecheck, lint, `scripts/test.sh` and `scripts/e2e.sh`

@@ -130,7 +130,7 @@ export function ValuesInput({
         label={field.label}
         value={typeof values[0] === "string" ? values[0] : undefined}
         timeZone={timeZone}
-        onChange={(token) => onChange([token])}
+        onChange={(token) => onChange(token ? [token] : [])}
       />
     );
   if (fromList) {
@@ -291,7 +291,9 @@ export function FilterDialog({
               const [, max] = OP_ARITY[op];
               // Periods and plain values don't share a shape.
               const keep = (op === "in_period") === (f.op === "in_period");
-              setF({ ...f, op, values: keep ? (f.values ?? []).slice(0, max) : [] });
+              // A new period filter starts as the picker's default, Last 30 days.
+              const fresh = op === "in_period" ? ["last:30:day"] : [];
+              setF({ ...f, op, values: keep ? (f.values ?? []).slice(0, max) : fresh });
             }}
           >
             {ops.map((op) => (

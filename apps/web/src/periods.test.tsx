@@ -301,6 +301,25 @@ describe("Report periods in Reading", () => {
     expect(batch.specs.some((s) => s.filters.some((f) => f.field === "d:year"))).toBe(true);
   });
 
+  test("Refresh Data after midnight takes the new dates with one batch", async () => {
+    serverNow = new Date("2026-11-28T23:55:00Z");
+    const calls = api({ ...periodReport, timeZone: "UTC" });
+    const user = userEvent.setup();
+    renderApp(`/reports/${REPORT}`);
+    const dates = await screen.findByRole("list", { name: "Period dates" });
+    expect(dates.textContent).toContain("2026-11-22 to 2026-11-28");
+    serverNow = new Date("2026-11-29T00:05:00Z");
+    await user.click(screen.getByRole("button", { name: /^Refresh Data$/ }));
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Period dates" }).textContent).toContain(
+        "2026-11-23 to 2026-11-29",
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.filter((c) => c.path.endsWith("/batch")).length).toBe(1);
+    expect(screen.queryByText(/couldn’t be recalculated/)).toBeNull();
+  });
+
   test("a failed recalculation keeps the earlier dates, with an error and a retry", async () => {
     serverNow = new Date("2026-11-28T23:55:00Z");
     let fail = true;
@@ -380,6 +399,9 @@ describe("Filter editor", () => {
     expect(ops()).toContain("in_period");
     await user.selectOptions(screen.getByRole("combobox", { name: "Condition" }), "in_period");
     expect(screen.getByText(/report’s time zone \(Asia\/Tokyo\)/)).toBeTruthy();
+    // What the picker shows is what saves.
+    await user.click(screen.getByRole("button", { name: "Save filter" }));
+    expect(saved.at(-1)).toMatchObject({ op: "in_period", values: ["last:30:day"] });
     await user.selectOptions(screen.getByRole("combobox", { name: "Order date period" }), "this");
     await user.click(screen.getByRole("button", { name: "Save filter" }));
     expect(saved.at(-1)).toEqual({
