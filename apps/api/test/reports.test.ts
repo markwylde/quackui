@@ -385,6 +385,114 @@ describe.skipIf(!hasDb)("reports API", () => {
     expect(badZone.status).toBe(400);
   });
 
+  test("conditional formatting: write protection and validation against column kinds", async () => {
+    const brand = "brand";
+    // A model with a Min over a text column, whose kind only the source catalog knows.
+    const retail = await sourceByPath(app, "samples/retail.duckdb");
+    const d = await readJson(
+      await app.req("/api/models/draft", {
+        json: { sources: [{ sourceId: retail.id }] },
+        cookie: app.admin,
+      }),
+    );
+    const def = reviewAll(d.definition) as ModelDefinition;
+    const product = def.dimensions.find((x) => x.id === category);
+    if (!product) throw new Error("no category");
+    def.measures.push({
+      id: "m:first_brand",
+      label: "First brand",
+      table: product.table,
+      column: brand,
+      aggregation: "min",
+      additivity: { kind: "non_additive" },
+    });
+    const made = await app.req("/api/models", {
+      json: { name: "Formatted", sources: d.sources, definition: def },
+      cookie: app.admin,
+    });
+    expect(made.status).toBe(201);
+    const formatted = (await readJson(made)).model.id as string;
+    await shareModel(app, formatted);
+
+    const rule = (r: object) => ({ id: "r1", tone: "negative", icon: "down", note: "Loss", ...r });
+    const table = (field: string, conditional: object) => ({
+      blocks: [{ id: "t", type: "table", columns: [category, { field, conditional }] }],
+    });
+    const save = (name: string, definition: object, features = ["conditionalFormatting"]) =>
+      create({ name, modelId: formatted, writeFeatures: features, definition });
+    const losses = table(qty, { rules: [rule({ op: "lt", values: [0] })] });
+
+    const undeclared = await save("Undeclared", losses, ["relativeDates", "calculations"]);
+    expect(undeclared.status).toBe(409);
+    expect((await readJson(undeclared)).error).toMatchObject({
+      code: "unsupported_write_features",
+      details: { missing: ["conditionalFormatting"] },
+    });
+    const saved = await save("Losses", losses);
+    expect(saved.status).toBe(201);
+    const r = (await readJson(saved)).report;
+    expect(r.definition.blocks[0].columns[1]).toMatchObject({
+      field: qty,
+      conditional: { rules: [{ id: "r1", op: "lt", values: [0], note: "Loss", bold: false }] },
+    });
+    // An outdated editor strips the formatting; its save is refused and nothing is lost.
+    const old = await put(r.id, {
+      name: r.name,
+      revision: r.revision,
+      definition: { blocks: [{ id: "t", type: "table", columns: [category, qty] }] },
+    });
+    expect(old.status).toBe(409);
+    expect((await readJson(old)).error.code).toBe("unsupported_write_features");
+    const still = await readJson(await app.req(`/api/reports/${r.id}`, { cookie: editor }));
+    expect(still.report.definition).toEqual(r.definition);
+
+    const minText = table("m:first_brand", {
+      rules: [rule({ op: "contains", values: ["a"] })],
+    });
+    expect((await save("Min of text", minText)).status).toBe(201);
+    const bad: [string, object][] = [
+      ["order on text", table(category, { rules: [rule({ op: "gt", values: ["a"] })] })],
+      [
+        "order on Min of text",
+        table("m:first_brand", { rules: [rule({ op: "gt", values: [1] })] }),
+      ],
+      ["scale on text", table("m:first_brand", { rules: [], scale: { scheme: "blue" } })],
+    ];
+    for (const [name, definition] of bad) {
+      // The table shows category once: format it in place.
+      const one = definition as { blocks: { columns: (string | { field: string })[] }[] };
+      for (const b of one.blocks)
+        b.columns = b.columns.filter(
+          (c, i) => i > 0 || (b.columns[1] as { field: string }).field !== c,
+        );
+      const res = await save(name, one);
+      expect(res.status).toBe(400);
+      const { error } = await readJson(res);
+      expect(error.code).toBe("invalid_report");
+      expect(error.details.problems[0]).toMatchObject({
+        blockId: "t",
+        itemId: (one.blocks[0]?.columns.at(-1) as { field: string } | undefined)?.field,
+      });
+    }
+    // Colour alone is refused.
+    const noCue = table(qty, {
+      rules: [{ id: "r1", op: "lt", values: [0], tone: "negative" }],
+    });
+    expect((await save("No cue", noCue)).status).toBe(400);
+    const stray = await save("Stray key", {
+      blocks: [
+        {
+          id: "x",
+          type: "crosstab",
+          rows: [category],
+          measures: [qty],
+          measureFormats: { [year]: { rules: [rule({ op: "lt", values: [0] })] } },
+        },
+      ],
+    });
+    expect((await readJson(stray)).error.details.problems[0].code).toBe("conditional_field");
+  });
+
   test("layouts round-trip; stored legacy definitions read back laid out; bounds are checked", async () => {
     const r = (await readJson(await create({ name: "Layouts", modelId }))).report;
     const grid = {

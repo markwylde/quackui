@@ -46,3 +46,7 @@ Requires `add-folders-and-permissions`, `add-row-level-security` and `add-oidc-s
 ## 7. Calculated fields
 
 - [ ] 7.1 (from add-calculated-fields 5.1) Carry calculation labels and values through live export, run export and the PDF payload, never as spreadsheet formulas; verify CSV, XLSX and PDF tests, including a formula-like label
+
+## 8. Conditional formatting
+
+- [ ] 8.1 (from add-conditional-formatting 2.4) Add XLSX cell styles and comments from the shared evaluator (`tableFormatter`, `crosstabFormatters` and the light `CONDITIONAL_PALETTE` in `@quackui/report`), first confirming the export library supports them; verify live and run export tests including an icon-only rule, untouched values, unchanged CSV and PDF highlighting

@@ -3,12 +3,15 @@ import {
   blockFields,
   calculationEdit,
   calculationScope,
+  dropUnsuitedFormatting,
   newBlock,
   nextId,
   type Part,
   partField,
   partKey,
   placeNew,
+  type Action as ReportAction,
+  reduce,
   reportFieldIndex,
   tableFields,
   validateReport,
@@ -145,7 +148,6 @@ export function ReportEditing({
   };
   const h = useHistory(start);
   const { def, name, description } = h.doc;
-  const dispatch = h.dispatch;
   const [saved, setSaved] = useState({ ...start, revision: initial.revision });
   const legacyChartIds = useRef(unversionedChartIds(initial));
   const savedDefinition = useRef(initial.definition);
@@ -201,12 +203,46 @@ export function ReportEditing({
     () => reportFieldIndex(model, { calculations: calcs }, kinds),
     [model, calcs, kinds],
   );
+  const prune = (blocks: Block[], index: typeof fields) => {
+    const lost = new Set<string>();
+    const kept = blocks.map((b) => {
+      const r = dropUnsuitedFormatting(b, index);
+      for (const id of r.lost) lost.add(id);
+      return r.block;
+    });
+    if (lost.size)
+      notify(
+        `Removed formatting that doesn't suit the new values of ${[...lost].map(label).join(", ")}`,
+      );
+    return lost.size ? kept : null;
+  };
+  // A changed model or source can change a field's type too.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the fields change
+  useEffect(() => {
+    const blocks = prune(def.blocks, fields);
+    if (blocks) h.commit({ ...h.doc, def: { ...def, blocks } });
+  }, [fields]);
+  // Formatting an edit's new value type can't take goes with that edit, in one undo step.
+  const dispatch = (a: ReportAction) => {
+    if (a.type !== "block") return h.dispatch(a);
+    const { block, lost } = dropUnsuitedFormatting(a.block, fields);
+    h.dispatch({ ...a, block });
+    if (lost.length)
+      notify(
+        `Removed formatting that doesn't suit the new values of ${lost.map(label).join(", ")}`,
+      );
+  };
   const [editingCalc, setEditingCalc] = useState<Calculation | "new" | null>(null);
   const editCalculation = (id: string, next: Calculation | null) => {
     const r = calculationEdit(def, model, id, next, kinds);
     if (!r.ok) return r.message;
-    dispatch({ type: "calculations", calculations: r.calculations });
-    notify(next ? `Saved ${next.label}` : "Calculation deleted");
+    const edited = reduce(def, { type: "calculations", calculations: r.calculations });
+    const blocks = prune(
+      edited.blocks,
+      reportFieldIndex(model, { calculations: r.calculations }, kinds),
+    );
+    h.commit({ ...h.doc, def: blocks ? { ...edited, blocks } : edited });
+    if (!blocks) notify(next ? `Saved ${next.label}` : "Calculation deleted");
     return undefined;
   };
   const problems = useMemo(() => validateReport(def, model, kinds), [def, model, kinds]);
@@ -345,6 +381,12 @@ export function ReportEditing({
       const k = e.key.toLowerCase();
       if (k === "s") {
         e.preventDefault();
+        // A value still being typed is part of what's saved.
+        const typing = document.activeElement;
+        if (typing instanceof HTMLInputElement) {
+          flushSync(() => typing.blur());
+          typing.focus();
+        }
         void keys.current.save();
         return;
       }

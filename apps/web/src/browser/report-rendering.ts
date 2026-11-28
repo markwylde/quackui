@@ -1,3 +1,4 @@
+import { SCALE_SCHEMES, type ScaleScheme, TONES, type Tone } from "@quackui/shared";
 import { z } from "zod";
 
 export const reportRenderingResult = z.discriminatedUnion("state", [
@@ -9,8 +10,27 @@ export const reportRenderingResult = z.discriminatedUnion("state", [
     overflow: z.object({ horizontal: z.boolean(), vertical: z.boolean() }),
     renderedRows: z.number(),
     fullyVisibleRows: z.number(),
+    /** Rendered cells that a highlight rule or colour scale styles. */
+    formatting: z.array(
+      z.object({
+        row: z.number(),
+        column: z.number(),
+        field: z.string().optional(),
+        text: z.string(),
+        ruleId: z.string().optional(),
+        tone: z.enum(TONES).optional(),
+        scale: z.object({ scheme: z.enum(SCALE_SCHEMES), step: z.number() }).optional(),
+      }),
+    ),
   }),
 ]);
+
+/** A cell's own text, without the note added for assistive technology. */
+function cellText(cell: HTMLElement): string {
+  const copy = cell.cloneNode(true) as HTMLElement;
+  for (const note of copy.querySelectorAll(".sr-only")) note.remove();
+  return (copy.textContent ?? "").trim();
+}
 
 export function inspectTableRendering(
   block: HTMLElement | undefined,
@@ -21,7 +41,7 @@ export function inspectTableRendering(
   const clip = scroll.getBoundingClientRect();
   const header = table.tHead?.getBoundingClientRect();
   const top = Math.max(clip.top, header?.bottom ?? clip.top);
-  const rows = [...table.tBodies].flatMap((body) => Array.from(body.rows));
+  const rows = [...table.querySelectorAll<HTMLTableRowElement>("tbody > tr")];
   return {
     state: "ready",
     viewport: { width: scroll.clientWidth, height: scroll.clientHeight },
@@ -35,5 +55,24 @@ export function inspectTableRendering(
       const rect = row.getBoundingClientRect();
       return rect.top >= top - 0.5 && rect.bottom <= clip.bottom + 0.5;
     }).length,
+    formatting: rows.flatMap((row, r) => {
+      let next = 0;
+      return [...row.querySelectorAll<HTMLTableCellElement>("th, td")].flatMap((cell) => {
+        const c = next;
+        next += cell.colSpan || 1;
+        const { rule, tone, scale, step, field, cf } = cell.dataset;
+        if (cf === undefined) return [];
+        return [
+          {
+            row: r,
+            column: c,
+            ...(field ? { field } : {}),
+            text: cellText(cell),
+            ...(rule ? { ruleId: rule, tone: tone as Tone } : {}),
+            ...(scale ? { scale: { scheme: scale as ScaleScheme, step: Number(step) } } : {}),
+          },
+        ];
+      });
+    }),
   };
 }

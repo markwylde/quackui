@@ -11,7 +11,7 @@ Readers have to scan every number to find exceptions. Authors cannot highlight v
 - Styles come from a theme-aware set that stays readable in light and dark themes, and highlight rules never rely on colour alone.
 - Rules are edited in Properties and through browser commands, and apply in Editing, Reading and run history.
 
-Excel exports keep the highlighting; CSV stays values only.
+Excel exports keep the highlighting; CSV stays values only. Exports land with `export-report-data`, so that part moved there (its task 8.1).
 
 ## Capabilities
 
@@ -21,11 +21,10 @@ Excel exports keep the highlighting; CSV stays values only.
 
 ### Modified Capabilities
 
-- `report-export` (introduced by `export-report-data`): highlighting in XLSX, PDF and Print.
 - `browser-commands`: commands manage formatting (introduced by `add-browser-command-api`).
 
 ## Impact
 
-Shared report schema, report edit and validation functions, table and crosstab views, Properties pane and browser commands. Also report save validation and the XLSX export builder. No query-engine, API route or database change. Existing reports are unchanged.
+Shared report schema, report edit and validation functions, table and crosstab views, Properties pane and browser commands. Also report save validation. No query-engine, API route or database change. Existing reports are unchanged.
 
-Apply order: eighth of nine. Depends on all earlier ones: folders, row-level security, SSO, export, delivery, relative dates and `add-calculated-fields`.
+Apply order: eighth of nine. Depends on folders, row-level security, SSO, relative dates and `add-calculated-fields`.

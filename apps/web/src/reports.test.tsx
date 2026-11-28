@@ -290,7 +290,7 @@ describe("Reports list", () => {
       name: "Sales overview",
       modelId: MODEL,
       chartWriteVersion: 1,
-      writeFeatures: ["relativeDates", "calculations"],
+      writeFeatures: ["relativeDates", "calculations", "conditionalFormatting"],
       definition: {
         filters: [],
         layout: { mode: "free", snap: true },
@@ -797,6 +797,126 @@ describe("Report builder", () => {
     );
     expect(crumbs()).toEqual(["Report", "Category, Year, Quantity"]);
     expect(within(panel()).getByRole("list", { name: "Columns fields" })).toBeTruthy();
+  });
+
+  test("conditional formatting edits apply at once, undo in one step, and never re-query", async () => {
+    const calls = api(editor, threeCols);
+    const user = userEvent.setup();
+    renderApp(`/reports/${REPORT}/edit`);
+    const t = await screen.findByRole("group", { name: /\(table\)$/ });
+    const qty = await within(t).findByRole("columnheader", { name: "Quantity" });
+    await user.click(qty);
+    await user.click(qty);
+    const before = queries(calls as Call[]).length;
+    await user.click(within(panel()).getByRole("button", { name: "Add rule" }));
+    const value = within(panel()).getByLabelText("Rule 1 value");
+    await user.clear(value);
+    await user.type(value, "6{Enter}");
+    await waitFor(() => expect(t.querySelectorAll("[data-rule=r1]")).toHaveLength(1));
+    expect(t.querySelector("[data-rule=r1]")?.textContent).toBe("5 (Less than 6)");
+    await user.selectOptions(within(panel()).getByLabelText("Colour scale"), "blue");
+    await waitFor(() => expect(t.querySelectorAll("[data-scale=blue]").length).toBeGreaterThan(0));
+    await user.click(
+      within(screen.getByRole("toolbar", { name: "Quick access" })).getByRole("button", {
+        name: "Undo",
+      }),
+    );
+    await waitFor(() => expect(t.querySelector("[data-scale]")).toBeNull());
+    expect(t.querySelectorAll("[data-rule=r1]")).toHaveLength(1);
+    // Past the editor's preview debounce: nothing ran again.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(queries(calls as Call[]).length).toBe(before);
+  });
+
+  test("an aggregation that changes the value type removes unsuited formatting and says so", async () => {
+    api(editor, {
+      blocks: [
+        {
+          id: "t",
+          type: "table",
+          columns: [
+            {
+              field: "d:cat",
+              conditional: {
+                rules: [{ id: "r1", op: "contains", values: ["T"], tone: "accent", bold: true }],
+              },
+            },
+            "m:qty",
+          ],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderApp(`/reports/${REPORT}/edit`);
+    const t = await screen.findByRole("group", { name: /\(table\)$/ });
+    await within(t).findByRole("cell", { name: /Toys/ });
+    expect(t.querySelectorAll("[data-rule=r1]").length).toBeGreaterThan(0);
+    await selectBlock(user);
+    await user.selectOptions(
+      within(panel()).getByLabelText("Aggregation of Category"),
+      "count_distinct",
+    );
+    await screen.findByText(/Removed formatting that doesn't suit the new values of/);
+    await user.click(
+      within(screen.getByRole("toolbar", { name: "Quick access" })).getByRole("button", {
+        name: "Undo",
+      }),
+    );
+    await waitFor(() => expect(t.querySelectorAll("[data-rule=r1]").length).toBeGreaterThan(0));
+  });
+
+  test("formatting a changed model can't take is removed with a notice, so the report still saves", async () => {
+    const calls = api(editor, {
+      blocks: [
+        {
+          id: "t",
+          type: "table",
+          columns: [
+            {
+              field: "d:cat",
+              conditional: {
+                rules: [{ id: "r1", op: "gt", values: [5], tone: "accent", bold: true }],
+              },
+            },
+            "m:qty",
+          ],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderApp(`/reports/${REPORT}/edit`);
+    await screen.findByText(/Removed formatting that doesn't suit the new values of Category/);
+    const toolbar = within(screen.getByRole("toolbar", { name: "Quick access" }));
+    await user.click(toolbar.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect((calls as Call[]).some((c) => c.method === "PUT")).toBe(true));
+    const put = (calls as Call[]).find((c) => c.method === "PUT");
+    expect(JSON.stringify(put?.body)).not.toContain('conditional"');
+  });
+
+  test("a threshold being typed applies when another column is selected, and before Ctrl+S", async () => {
+    const calls = api(editor, threeCols);
+    const user = userEvent.setup();
+    renderApp(`/reports/${REPORT}/edit`);
+    const t = await screen.findByRole("group", { name: /\(table\)$/ });
+    const qty = await within(t).findByRole("columnheader", { name: "Quantity" });
+    await user.click(qty);
+    await user.click(qty);
+    await user.click(within(panel()).getByRole("button", { name: "Add rule" }));
+    let value = within(panel()).getByLabelText("Rule 1 value");
+    await user.clear(value);
+    await user.type(value, "6");
+    await user.click(within(t).getByRole("columnheader", { name: "Category" }));
+    await waitFor(() => expect(t.querySelectorAll("[data-rule=r1]")).toHaveLength(1));
+    await user.click(within(t).getByRole("columnheader", { name: "Quantity" }));
+    value = await within(panel()).findByLabelText("Rule 1 value");
+    await user.clear(value);
+    await user.type(value, "77");
+    await user.keyboard("{Control>}s{/Control}");
+    await waitFor(() =>
+      expect(JSON.stringify((calls as Call[]).find((c) => c.method === "PUT")?.body)).toContain(
+        '"values":[77]',
+      ),
+    );
   });
 
   test("the Outline is a tree: arrows move, Enter selects, Alt+Up reorders, Delete removes", async () => {
@@ -2645,4 +2765,84 @@ test("advanced Tree and JSON preserve component siblings and scalar settings", a
       },
     ],
   });
+});
+
+test("formatting commands set, read, reorder and clear with the editor's validation and undo", async () => {
+  api(editor, {
+    blocks: [
+      { id: "t", type: "table", columns: ["d:cat", "m:qty"] },
+      { id: "x", type: "crosstab", rows: ["d:cat"], measures: ["m:qty"] },
+    ],
+  });
+  renderApp(`/reports/${REPORT}/edit`);
+  await screen.findByRole("group", { name: /\(table\)$/ });
+  const docId = `report:${REPORT}`;
+  const run = async (id: string, input: object) => {
+    let out: unknown;
+    await act(async () => {
+      out = await browserCommands.facade.invoke(id, { docId, ...input });
+    });
+    return out;
+  };
+  const at = { blockId: "t", fieldId: "m:qty" };
+  const rule = { op: "lt", values: [0], tone: "negative", icon: "down", note: "Loss" };
+  expect(await run("formatting.inspect", at)).toEqual({ ok: true, value: null });
+  expect(
+    await run("formatting.setRules", { ...at, rules: [rule, { ...rule, op: "gt", values: [9] }] }),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      rules: [
+        { id: "r1", op: "lt" },
+        { id: "r2", op: "gt" },
+      ],
+    },
+  });
+  expect(await run("formatting.reorderRules", { ...at, ruleIds: ["r2"] })).toMatchObject({
+    ok: false,
+    error: { code: "invalid_input" },
+  });
+  expect(await run("formatting.reorderRules", { ...at, ruleIds: ["r2", "r1"] })).toMatchObject({
+    value: { rules: [{ id: "r2" }, { id: "r1" }] },
+  });
+  expect(await run("formatting.setScale", { ...at, scale: { scheme: "blue" } })).toMatchObject({
+    value: { rules: [{}, {}], scale: { scheme: "blue" } },
+  });
+  await run("reports.undo", {});
+  expect(await run("formatting.inspect", at)).not.toHaveProperty("value.scale");
+
+  // The same refusals as the editor and save.
+  for (const bad of [
+    { ...rule, icon: undefined },
+    { ...rule, tone: "#ff0000" },
+    { ...rule, color: "#ff0000" },
+    { ...rule, values: [] },
+  ])
+    expect(await run("formatting.setRules", { ...at, rules: [bad] })).toMatchObject({ ok: false });
+  const text = { blockId: "t", fieldId: "d:cat" };
+  expect(await run("formatting.setRules", { ...text, rules: [rule] })).toMatchObject({
+    ok: false,
+    error: { code: "invalid_report" },
+  });
+  expect(await run("formatting.setScale", { ...text, scale: { scheme: "blue" } })).toMatchObject({
+    ok: false,
+    error: { code: "invalid_report" },
+  });
+  expect(
+    await run("formatting.setRules", { ...at, rules: [rule], includeTotals: true }),
+  ).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+  expect(await run("formatting.inspect", { blockId: "x", fieldId: "d:cat" })).toMatchObject({
+    ok: false,
+    error: { code: "not_found" },
+  });
+
+  const measure = { blockId: "x", fieldId: "m:qty" };
+  expect(
+    await run("formatting.setRules", { ...measure, rules: [rule], includeTotals: true }),
+  ).toMatchObject({ ok: true, value: { includeTotals: true } });
+  // Formatting leaves with its measure.
+  await run("blocks.setFields", { blockId: "x", fields: { measures: ["m:price"] } });
+  expect(await run("reports.inspectDraft", {})).toMatchObject({ value: { problems: [] } });
+  expect(await run("formatting.clear", at)).toEqual({ ok: true, value: null });
+  expect(await run("formatting.inspect", at)).toEqual({ ok: true, value: null });
 });

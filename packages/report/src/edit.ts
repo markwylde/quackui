@@ -18,6 +18,7 @@ import {
   type ReportFilter,
   type TableColumn,
 } from "@quackui/shared";
+import { withMeasureFormats } from "./conditional.ts";
 import {
   blockFields,
   type MeasureKinds,
@@ -141,8 +142,10 @@ function withZone(block: Block, zone: Zone, ids: string[]): Block {
     case "series":
       return block.type === "chart" ? { ...block, sort, series: ids[0] ?? null } : block;
     case "measures":
-      return block.type === "chart" || block.type === "crosstab"
-        ? { ...block, sort, measures: ids }
+      if (block.type === "chart") return { ...block, sort, measures: ids };
+      // A measure's formatting goes with it.
+      return block.type === "crosstab"
+        ? withMeasureFormats({ ...block, sort, measures: ids }, block.measureFormats)
         : block;
     case "rows":
       return block.type === "crosstab" ? { ...block, sort, rows: ids } : block;
@@ -262,10 +265,18 @@ export function setAggregation(
       : block.filters,
   };
   if (out.type === "table")
-    // The column keeps its header text, width, format and alignment.
+    // The column keeps its header text, width, format, alignment and formatting.
     return {
       ...out,
       columns: out.columns.map((c) => (c.field === from ? { ...c, field: to } : c)),
+    };
+  // Formatting follows its measure, as it follows a table column.
+  if (out.type === "crosstab" && out.measureFormats)
+    out = {
+      ...out,
+      measureFormats: Object.fromEntries(
+        Object.entries(out.measureFormats).map(([id, f]) => [swap(id), f]),
+      ),
     };
   for (const zone of BLOCK_ZONES[block.type]) {
     const ids = zoneIds(out, zone);
@@ -306,6 +317,7 @@ export function setColumn(block: Block, field: string, patch: ColumnPatch): Bloc
   if (merged.width !== undefined) next.width = merged.width;
   if (merged.format !== undefined) next.format = merged.format;
   if (merged.align !== undefined) next.align = merged.align;
+  if (merged.conditional !== undefined) next.conditional = merged.conditional;
   if (JSON.stringify(next) === JSON.stringify(col)) return block;
   return { ...block, columns: block.columns.map((c, j) => (j === i ? next : c)) };
 }
@@ -363,7 +375,7 @@ export function dropOn(
 
 /**
  * Drops a field in place of another in a zone. A table column keeps its width and alignment; its
- * header text and format belonged to the old field and go.
+ * header text, format and conditional formatting belonged to the old field and go.
  */
 function replaceIn(
   block: Block,

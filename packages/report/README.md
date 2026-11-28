@@ -45,6 +45,10 @@ reduce(definition, action); // the builder's edits, returning the same object fo
   layout mode) with the 20-block limit and grid compaction.
 - **`turn.ts`**: `turnInto` converts between table, crosstab and chart types, keeping the fields,
   filters, sorts and top N the new type allows and listing what was left out.
+- **`conditional.ts`**: conditional formatting. `cellFormatter` maps a value and its kind to a tone or
+  scale step (never a colour); `tableFormatter` and `crosstabFormatters` apply it to results. Numbers
+  compare as exact decimals. `conditional-palette.ts` holds the light and dark colours; the web's
+  `conditional.css` is written from it (`conditionalCss()`), and a test keeps them equal.
 - **`chart.ts`**: categories and series (capped at 100 and 12), numeric values (numeric strings
   converted, others gaps), negative pie slices dropped and counted, and non-numeric measures named.
 

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "dockview/dist/styles/dockview.css";
+@import "./conditional.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -218,6 +219,19 @@ textarea {
 
 a {
   text-underline-offset: 2px;
+}
+
+/* Conditional formatting (colours in conditional.css). Printed as seen; in forced colours the
+ * icon and weight remain. */
+[data-cf] {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+[data-cf][data-bold="bold"] {
+  font-weight: 700;
+}
+[data-cf][data-bold="black"] {
+  font-weight: 900;
 }
 
 /*

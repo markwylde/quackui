@@ -1,7 +1,8 @@
-import { type Grid, valueLabel } from "@quackui/report";
+import { type CellFormatter, type Grid, valueLabel } from "@quackui/report";
 import { type CrosstabBlock, type ResultValue, rowsPerPage } from "@quackui/shared";
 import { Fragment, memo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { CellContent, cellColors, cellProps } from "./ConditionalCell";
 import { formatValue } from "./results";
 import { type DrillHandler, DrillValue, pageCountFor, RowPager } from "./TableView";
 
@@ -9,16 +10,42 @@ import { type DrillHandler, DrillValue, pageCountFor, RowPager } from "./TableVi
 const cellText = (v: ResultValue | undefined) =>
   v === undefined ? "" : v === null ? "–" : formatValue(v);
 
+/** A value cell with its measure's formatting. */
+function ValueCell({
+  value,
+  styleOf,
+  total = false,
+  className,
+  ...rest
+}: {
+  value: ResultValue | undefined;
+  styleOf: CellFormatter | null | undefined;
+  total?: boolean;
+  className: string;
+  "data-part"?: string;
+  "data-field"?: string;
+}) {
+  const style = styleOf?.(value, total) ?? null;
+  return (
+    <td {...rest} {...cellProps(style, total)} style={cellColors(style)} className={className}>
+      <CellContent style={style} text={cellText(value)} />
+    </td>
+  );
+}
+
 export const CrosstabView = memo(function CrosstabView({
   block,
   grid,
   label,
   drill,
+  formatters,
 }: {
   block: CrosstabBlock;
   grid: Grid;
   label: (id: string) => string;
   drill?: DrillHandler;
+  /** Conditional formatting, in measure order. */
+  formatters?: (CellFormatter | null)[];
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [pager, setPager] = useState<{ key: Grid; page: number }>({ key: grid, page: 0 });
@@ -187,24 +214,26 @@ export const CrosstabView = memo(function CrosstabView({
                   })}
                   {grid.colKeys.map((ck, ci) =>
                     block.measures.map((m, mi) => (
-                      <td
+                      <ValueCell
                         key={`${JSON.stringify(ck)}-${m}`}
                         data-part="value"
                         data-field={m}
+                        value={grid.cell(ri, ci, mi)}
+                        styleOf={formatters?.[mi]}
                         className="border-l border-stone-100 px-3 py-1.5 text-right tabular-nums"
-                      >
-                        {cellText(grid.cell(ri, ci, mi))}
-                      </td>
+                      />
                     )),
                   )}
                   {showRowTotal &&
                     block.measures.map((m, mi) => (
-                      <td
+                      <ValueCell
                         key={`t-${m}`}
+                        data-field={m}
+                        value={grid.rowTotal?.(ri, mi)}
+                        styleOf={formatters?.[mi]}
+                        total
                         className="border-l border-stone-300 px-3 py-1.5 text-right font-semibold tabular-nums"
-                      >
-                        {cellText(grid.rowTotal?.(ri, mi))}
-                      </td>
+                      />
                     ))}
                 </tr>
               );
@@ -216,26 +245,32 @@ export const CrosstabView = memo(function CrosstabView({
                 </th>
                 {grid.colKeys.map((ck, ci) =>
                   block.measures.map((m, mi) => (
-                    <td
+                    <ValueCell
                       key={`${JSON.stringify(ck)}-${m}`}
-                      className="border-l border-stone-100 px-3 py-1.5 text-right tabular-nums"
-                    >
-                      {cellText(
+                      value={
                         grid.colTotal
                           ? grid.colTotal(ci, mi)
                           : noColumns
                             ? grid.grand?.(mi)
-                            : undefined,
-                      )}
-                    </td>
+                            : undefined
+                      }
+                      data-field={m}
+                      styleOf={formatters?.[mi]}
+                      total
+                      className="border-l border-stone-100 px-3 py-1.5 text-right tabular-nums"
+                    />
                   )),
                 )}
                 {showRowTotal &&
                   block.measures.map((m, mi) => (
                     <Fragment key={`g-${m}`}>
-                      <td className="border-l border-stone-300 px-3 py-1.5 text-right tabular-nums">
-                        {cellText(grid.grand?.(mi))}
-                      </td>
+                      <ValueCell
+                        data-field={m}
+                        value={grid.grand?.(mi)}
+                        styleOf={formatters?.[mi]}
+                        total
+                        className="border-l border-stone-300 px-3 py-1.5 text-right tabular-nums"
+                      />
                     </Fragment>
                   ))}
               </tr>

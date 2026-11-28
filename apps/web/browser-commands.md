@@ -45,6 +45,22 @@ await window.quack.invoke("tables.add", { docId, fieldIds: [calc.value.id] });
 
 Formulas name fields in brackets by ID or label; they are stored with IDs. Each change is one undoable edit. `reports.deleteCalculation` refuses a calculation that blocks, filters or other calculations use, and lists those uses. Model calculations (`mc:` IDs) appear in `reports.fields`; admins change them in the model editor with `models.checkFormula`, `models.setCalculation` and `models.deleteCalculation`, then `models.save`.
 
+## Conditional formatting
+
+Give a table column or crosstab measure highlight rules and a colour scale. `help("formatting.setRules")` lists the conditions for each type of value, the tones, the icons and the scales.
+
+```js
+const at = { docId, blockId, fieldId };
+await window.quack.invoke("formatting.setRules", {
+  ...at,
+  rules: [{ op: "lt", values: [0], tone: "negative", icon: "down", note: "Loss" }],
+});
+await window.quack.invoke("formatting.setScale", { ...at, scale: { scheme: "blue" } });
+await window.quack.invoke("formatting.inspect", at);
+```
+
+Rules are checked in order and the first match wins. `formatting.reorderRules` takes every rule ID in the new order, and `formatting.clear` removes the field's rules and scale. Each call is one undoable edit. After saving and switching to Reading, `reports.inspectRendering` lists the cells that matched, with the rule ID and tone.
+
 ## Pending decisions
 
 Closing a dirty tab or requesting a deletion can return `{ state: "pending", operationId }` as the success value. Call `operations.inspect` with that ID to read the visible decision and its allowed choices. The user can answer in the browser, or the caller can invoke `decisions.answer` with the displayed `decisionId` and a `choice` ID. Inspect the operation again to read its final outcome. Recent completed operations are kept for inspection while the workspace remains open.

@@ -118,7 +118,12 @@ export function applyDrill(block: Block, state: DrillState | null, model: ModelD
       return {
         ...block,
         sort,
-        columns: block.columns.map((c) => ({ ...c, field: swap(c.field) })),
+        columns: block.columns.map((c) => {
+          if (c.field !== state.field) return c;
+          // The next level's values aren't the ones the formatting was written for.
+          const { conditional: _old, ...rest } = c;
+          return { ...rest, field: to };
+        }),
       };
     case "chart":
       if (!isLegacyChartType(block.chart)) {

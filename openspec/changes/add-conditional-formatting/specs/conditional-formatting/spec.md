@@ -58,7 +58,7 @@ A numeric table column or crosstab measure SHALL be able to have one colour scal
 - **THEN** all non-empty cells take one colour without error
 
 ### Requirement: Scale and rule scope
-Automatic scale ends SHALL come from all rows the block returned, not only the current page. In crosstabs, each measure SHALL be scaled and matched separately. Totals SHALL be excluded from rules unless the author includes them, and SHALL never be part of a colour scale.
+Automatic scale ends SHALL come from all rows the block returned, not only the current page; crosstab rows and columns left out by the block's limits SHALL not count. In crosstabs, each measure SHALL be scaled and matched separately. Totals SHALL be excluded from rules unless the author includes them, and SHALL never be part of a colour scale.
 
 #### Scenario: Paging
 - **WHEN** a viewer turns to page two of a scaled table

@@ -2,6 +2,7 @@ import {
   type BlockContext,
   blockQueries,
   chartData,
+  crosstabFormatters,
   type DrillState,
   drillable,
   drillInto,
@@ -10,6 +11,7 @@ import {
 } from "@quackui/report";
 import {
   type Block,
+  type CrosstabBlock,
   isLegacyChartType,
   type ModelDefinition,
   type QueryResult,
@@ -206,6 +208,8 @@ export const BlockBody = memo(function BlockBody({
 export type BlockEdit = {
   /** Table column settings newer than the shown data (applied as they change). */
   columns?: TableColumn[];
+  /** Crosstab formatting, likewise. */
+  measureFormats?: CrosstabBlock["measureFormats"];
   headerExtra?: (field: string) => ReactNode;
   selectChartMeasure?: (field: string) => void;
   contextChartMeasure?: (field: string) => void;
@@ -239,6 +243,21 @@ export const BlockResultView = memo(function BlockResultView({
   const grid = useMemo(
     () => (effective.type === "crosstab" ? pivot(effective, results) : null),
     [effective, results],
+  );
+  const formats =
+    effective.type === "crosstab"
+      ? edit
+        ? edit.measureFormats
+        : effective.measureFormats
+      : undefined;
+  const formatKey = JSON.stringify(formats);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: formats is in formatKey
+  const formatters = useMemo(
+    () =>
+      grid && effective.type === "crosstab" && formats
+        ? crosstabFormatters(effective, main, grid, formats)
+        : undefined,
+    [grid, effective, main, formatKey],
   );
   const chart = useMemo(
     () =>
@@ -315,7 +334,13 @@ export const BlockResultView = memo(function BlockResultView({
     incomplete = grid.incomplete;
     body = (
       <>
-        <CrosstabView block={effective} grid={grid} label={label} drill={drillHandler} />
+        <CrosstabView
+          block={effective}
+          grid={grid}
+          label={label}
+          drill={drillHandler}
+          formatters={formatters}
+        />
         {grid.columnsTruncated && (
           <p className="shrink-0 px-3 pt-1 text-xs text-stone-500">
             Showing {grid.colKeys.length} of {grid.totalColumns} column combinations.
