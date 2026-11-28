@@ -146,7 +146,7 @@ A result SHALL list columns (field id, label, role, kind, DuckDB type) and rows 
 - **THEN** the columns name both fields with their roles and types, and each row is `[year, quantity]` with numbers
 
 ### Requirement: Result cache
-Results SHALL be cached in Postgres under a key hashing the engine version, model id and version, normalised spec, effective limit, and each source's id, fingerprint and current file size and modification time read at query time. A result SHALL not be stored if a file changed while it ran. Entries SHALL expire after a TTL (0 disables the cache) and be purged periodically, also when the cache exceeds its total size cap. Callers MAY bypass the cache.
+Results SHALL be cached in Postgres under a key hashing the engine version, model id and version, normalised spec, effective limit, the caller's effective row filter, and each source's id, fingerprint and current file size and modification time read at query time. A result SHALL not be stored if a file changed while it ran. Entries SHALL expire after a TTL (0 disables the cache) and be purged periodically, also when the cache exceeds its total size cap. Callers MAY bypass the cache.
 
 #### Scenario: Repeat query served from cache
 - **WHEN** the same query runs twice in a row
@@ -160,6 +160,14 @@ Results SHALL be cached in Postgres under a key hashing the engine version, mode
 - **WHEN** two specs differ only in the order of filters or of values in an `in` filter
 - **THEN** they use the same cache entry
 
+#### Scenario: Different row filters
+- **WHEN** users with different effective row filters run the same query
+- **THEN** neither receives the other's cached result
+
+#### Scenario: Rule changed
+- **WHEN** a user's rule changes and they repeat a cached query
+- **THEN** the result reflects the new rule
+
 ### Requirement: Query access
 A signed-in user SHALL be able to run, batch and preview queries only on models they have use of; admins on all. For any other model the API SHALL answer 404 before compiling, running or reading the cache. Anonymous requests SHALL get 401, and requests failing the origin check 403.
 
@@ -172,11 +180,15 @@ A signed-in user SHALL be able to run, batch and preview queries only on models 
 - **THEN** each answers 404 and reveals nothing about the model
 
 ### Requirement: SQL preview
-`POST /api/models/:id/query/sql` SHALL check and compile a spec like a query and return its SQL and parameters without running it or touching the cache.
+`POST /api/models/:id/query/sql` SHALL check and compile a spec like a query, including the caller's effective row filter and its refusals, and return its SQL and parameters without running it or touching the cache.
 
 #### Scenario: Preview
 - **WHEN** an editor previews a two-fact query
 - **THEN** they receive SQL with one aggregation pass per fact and no rows
+
+#### Scenario: Restricted preview
+- **WHEN** a UK-restricted user previews a query
+- **THEN** the SQL and parameters show their row filter and no values from rules that do not apply to them
 
 ### Requirement: Aggregation override
 A measure ref `<measureId>~<aggregation>` SHALL aggregate that measure's column with the given aggregation (`sum`, `avg`, `min`, `max`, `count`, `count_distinct`) and keep the measure's additivity. An id that exactly matches a model measure SHALL take precedence over this reading.
