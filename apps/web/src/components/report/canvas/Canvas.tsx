@@ -829,6 +829,8 @@ function BlockFrame({
     if (e.button !== 0) return;
     chartWasSelectedOnPointerDown.current = selected;
     if (!selected) return;
+    // Selecting a part replaces its settings: a value being typed there applies first.
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
     if (
       block.type === "chart" &&
       (e.target as Element).closest("[data-drop-zone], [data-chart-role]")
@@ -1067,7 +1069,13 @@ function BlockFrame({
           mode="builder"
           label={api.label}
           promptLabel={api.promptLabel}
-          edit={{ columns: liveColumns, headerExtra, selectChartMeasure, contextChartMeasure }}
+          edit={{
+            columns: liveColumns,
+            measureFormats: block.type === "crosstab" ? block.measureFormats : undefined,
+            headerExtra,
+            selectChartMeasure,
+            contextChartMeasure,
+          }}
         />
         {hover?.ok && hover.bar && (
           <div

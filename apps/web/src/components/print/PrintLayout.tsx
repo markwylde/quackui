@@ -1,4 +1,4 @@
-import { cutByServer, type Grid, pivot } from "@quackui/report";
+import { crosstabFormatters, cutByServer, type Grid, pivot } from "@quackui/report";
 import type {
   Block,
   BlockLayout,
@@ -130,7 +130,14 @@ function BlockContent({
     return <PrintTable block={block} result={results.main} maxRows={maxRows} />;
   if (block.type === "crosstab" && grid)
     return (
-      <PrintCrosstab block={block} grid={grid} label={label} maxRows={maxRows} width={width} />
+      <PrintCrosstab
+        block={block}
+        grid={grid}
+        label={label}
+        maxRows={maxRows}
+        width={width}
+        formatters={crosstabFormatters(block, results.main, grid)}
+      />
     );
   // Charts draw exactly as the viewer draws them.
   return (

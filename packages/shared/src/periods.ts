@@ -198,5 +198,5 @@ export function datesLabel(d: ResolvedDates, zone?: string): string {
 }
 
 /** Report feature names a client must declare to save reports using them (design D6). */
-export const WRITE_FEATURES = ["relativeDates", "calculations"] as const;
+export const WRITE_FEATURES = ["relativeDates", "calculations", "conditionalFormatting"] as const;
 export type WriteFeature = (typeof WRITE_FEATURES)[number];

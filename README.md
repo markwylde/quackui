@@ -82,6 +82,22 @@ Row security adds a database migration. Rolling QuackUI back to a version withou
 every row to everyone who can use a secured model: before any rollback, remove model use from
 restricted groups, and back up Postgres before upgrading.
 
+## Conditional formatting
+
+Select a table column or a crosstab value and open **Conditional formatting** in Properties.
+
+- **Highlight rules** compare a cell's own value with a condition and style it with a tone
+  (positive, negative, warning, information, neutral or accent) as a fill or text colour. The first
+  matching rule wins. Every rule has an icon or bold, so nothing relies on colour alone, and its note
+  (or condition) is read out by assistive technology. Numbers compare exactly and unrounded.
+- **Colour scales** shade numbers from low to high, or either side of a midpoint. Automatic ends come
+  from every row the block returned. Totals never take part in a scale, and take rules only if the
+  author includes them.
+
+Colours follow the light and dark themes and can't be customised. Runs keep the formatting they ran
+with. Excel files show highlights as cell styles, with a comment on each cell a rule matched; PDF and
+Print show them as on screen, in light colours; CSV holds values only.
+
 ## Calculated fields
 
 A calculation is a field defined by a formula over other fields, such as

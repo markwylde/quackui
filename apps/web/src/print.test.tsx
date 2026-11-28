@@ -15,6 +15,7 @@ import { installRender } from "./render/render";
 
 afterEach(() => cleanup());
 
+const conditional = await Bun.file(new URL("./conditional.css", import.meta.url)).text();
 const styles = await Bun.file(new URL("./styles.css", import.meta.url)).text();
 
 const col = (id: string, label: string, role: "dimension" | "measure", kind = "text") =>
@@ -152,6 +153,40 @@ describe("Print layout", () => {
     // The print stylesheet makes the header a repeating group and keeps rows whole.
     expect(styles).toMatch(/\.print-table thead \{\s*display: table-header-group;/);
     expect(styles).toMatch(/\.print-table tr,[^{]*\{\s*break-inside: avoid;/);
+  });
+
+  test("conditional formatting prints as the viewer shows it, in light colours", () => {
+    const rules = [{ id: "r1", op: "gte", values: [1], tone: "positive", icon: "up", note: "Big" }];
+    const def = definition([
+      tableBlock({ columns: ["d:cat", { field: "m:qty", conditional: { rules } }] }),
+      {
+        id: "x",
+        type: "crosstab",
+        rows: ["d:cat"],
+        measures: ["m:qty"],
+        measureFormats: { "m:qty": { rules, scale: { scheme: "blue" } } },
+        totals: { rows: false, columns: false, grand: true },
+        layout: { x: 0, y: 500, w: 1120, h: 300 },
+      },
+    ]);
+    const main = tableRows(3);
+    const grand = resultOf([col("m:qty", "Quantity", "measure", "number")], [[99]]);
+    const { container } = render(
+      <PrintLayout
+        payload={payload(def, {
+          t: { status: "ok", results: { main } },
+          x: { status: "ok", results: { main, grand } },
+        })}
+      />,
+    );
+    const cells = [...container.querySelectorAll<HTMLElement>("td[data-rule=r1]")];
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) {
+      expect(cell.querySelector('[data-icon="up"]')).toBeTruthy();
+      expect(cell.textContent).toContain("(Big)");
+      expect(cell.getAttribute("style")).toContain("--cf-positive-fill");
+    }
+    expect(conditional).toContain(".quackui-print-root {\n  --cf-positive-fill: #d7efdf;");
   });
 
   test("every returned row of a paged table is printed", () => {

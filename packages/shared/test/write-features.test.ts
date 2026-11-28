@@ -19,3 +19,16 @@ test("only field references to model calculations need the calculations feature"
     }),
   ).toEqual([]);
 });
+
+test("conditional formatting in a column or crosstab needs its feature", () => {
+  const used = (b: object) => writeFeaturesUsed({ blocks: [b] });
+  const rules = [{ id: "r", op: "lt", values: [0], tone: "negative", bold: true, note: "mc: x" }];
+  expect(used({ type: "table", columns: ["d:a", { field: "d:b" }] })).toEqual([]);
+  expect(used({ type: "table", columns: [{ field: "d:b", conditional: { rules } }] })).toEqual([
+    "conditionalFormatting",
+  ]);
+  expect(used({ type: "crosstab", measures: ["m:a"], measureFormats: {} })).toEqual([]);
+  expect(
+    used({ type: "crosstab", measures: ["m:a"], measureFormats: { "m:a": { rules } } }),
+  ).toEqual(["conditionalFormatting"]);
+});

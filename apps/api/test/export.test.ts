@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { copyFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { CONDITIONAL_PALETTE } from "@quackui/report";
 import {
   decodeExportNotices,
   EXPORT_NOTICES_HEADER,
@@ -935,6 +936,83 @@ describe.skipIf(!hasDb)("report export", () => {
       } finally {
         spy.mockRestore();
       }
+    });
+
+    test("conditional formatting in live and run files; a run keeps what it ran with", async () => {
+      const formatted = (tone: string) => ({
+        filters: [],
+        blocks: [
+          {
+            id: "t",
+            type: "table",
+            title: "Sales",
+            columns: [
+              category,
+              {
+                field: qty,
+                conditional: {
+                  rules: [
+                    { id: "r1", op: "gte", values: [0], tone, icon: "up", note: `Note ${tone}` },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+      const cell = async (res: Response) => {
+        expect(res.status).toBe(200);
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(await res.arrayBuffer());
+        return wb.getWorksheet("Sales")?.getCell("B2") as ExcelJS.Cell;
+      };
+      const fill = (tone: "positive" | "negative") => ({
+        fgColor: { argb: `FF${CONDITIONAL_PALETTE.light.tones[tone].fill.slice(1).toUpperCase()}` },
+      });
+      const made = await app.req("/api/reports", {
+        json: {
+          name: "Formatted export",
+          modelId,
+          folderId: await sharedFolder(app, "Formatted", "view"),
+          writeFeatures: ["conditionalFormatting"],
+          definition: formatted("positive"),
+        },
+        cookie: app.admin,
+      });
+      expect(made.status).toBe(201);
+      const { report } = await readJson(made);
+      const live = await cell(await exportReport({ format: "xlsx" }, app.admin, report.id));
+      expect(live.type).toBe(ExcelJS.ValueType.Number);
+      expect(live.fill).toMatchObject(fill("positive"));
+      expect(JSON.stringify(live.note)).toContain("Note positive");
+
+      const started = await app.req(`/api/reports/${report.id}/runs`, {
+        json: {},
+        cookie: app.admin,
+      });
+      const { run } = await readJson(started);
+      await until(async () => {
+        const r = (await readJson(await app.req(`/api/runs/${run.id}`, { cookie: app.admin }))).run;
+        return r.status === "succeeded" ? r : null;
+      });
+      const put = await app.req(`/api/reports/${report.id}`, {
+        method: "PUT",
+        json: {
+          name: report.name,
+          revision: report.revision,
+          writeFeatures: ["conditionalFormatting"],
+          definition: formatted("negative"),
+        },
+        cookie: app.admin,
+      });
+      expect(put.status).toBe(200);
+      const after = await cell(await exportReport({ format: "xlsx" }, app.admin, report.id));
+      expect(after.fill).toMatchObject(fill("negative"));
+      const ran = await cell(await exportRun(run.id, { format: "xlsx" }, app.admin));
+      expect(ran.value).toBe(live.value);
+      expect(ran.fill).toMatchObject(fill("positive"));
+      const csv = await exportRun(run.id, { format: "csv", blockId: "t" }, app.admin);
+      expect(await csv.text()).not.toContain("Note");
     });
 
     test("rows not kept and failed blocks are reported; alone they are refused", async () => {

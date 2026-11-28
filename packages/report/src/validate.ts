@@ -14,6 +14,7 @@ import {
   type ReportProblem,
 } from "@quackui/shared";
 import { chartRoleProblems } from "./chart-roles.ts";
+import { conditionalProblems } from "./conditional.ts";
 import {
   blockFields,
   blockZones,
@@ -325,6 +326,8 @@ export function validateBlock(block: Block, fields: Map<string, FieldInfo>): Rep
         itemId: block.series,
       });
   }
+
+  for (const problem of conditionalProblems(block, fields)) add(problem);
 
   for (const f of block.filters) {
     const field = fields.get(f.field);

@@ -1,4 +1,12 @@
-import { blockFields, cutByServer, pivot, valueLabel } from "@quackui/report";
+import {
+  blockFields,
+  type CellStyle,
+  crosstabFormatters,
+  cutByServer,
+  pivot,
+  tableFormatter,
+  valueLabel,
+} from "@quackui/report";
 import type {
   Block,
   ColumnFormat,
@@ -32,6 +40,8 @@ export type ExportTable = {
   rowHeaderColumns: number;
   /** Rows at the end that are totals, not data (a crosstab's Total row). */
   footerRows?: number;
+  /** A data cell's conditional formatting. Only XLSX shows it. */
+  styleAt?: (row: number, column: number) => CellStyle | null;
 };
 
 export type ExportBlockStatus =
@@ -95,6 +105,7 @@ function tableData(block: TableBlock, main: QueryResult): ExportTable {
   const cols = block.columns
     .map((c) => ({ c, i: at(c.field) }))
     .filter((x): x is { c: TableBlock["columns"][number]; i: number } => x.i !== undefined);
+  const formatters = cols.map(({ c }) => tableFormatter(main, c));
   return {
     columns: cols.map(({ c, i }) => {
       const rc = main.columns[i] as ResultColumn;
@@ -103,6 +114,12 @@ function tableData(block: TableBlock, main: QueryResult): ExportTable {
     header: [cols.map(({ c, i }) => c.label?.trim() || (main.columns[i] as ResultColumn).label)],
     rows: main.rows.map((row) => cols.map(({ i }) => row[i] ?? null)),
     rowHeaderColumns: 0,
+    ...(formatters.some(Boolean)
+      ? {
+          styleAt: (r: number, c: number) =>
+            formatters[c]?.(main.rows[r]?.[cols[c]?.i ?? -1] ?? null) ?? null,
+        }
+      : {}),
   };
 }
 
@@ -185,10 +202,28 @@ function crosstabData(block: CrosstabBlock, results: BlockResults): ExportTable 
       ...(showRowTotal ? block.measures.map((_m, mi) => cell(grid.grand?.(mi))) : []),
     ]);
   }
+  const formatters = crosstabFormatters(block, main, grid);
+  const styleAt = (r: number, c: number) => {
+    const at = c - block.rows.length;
+    if (at < 0) return null;
+    const mi = at % nm;
+    const ci = Math.floor(at / nm);
+    const totalColumn = ci === grid.colKeys.length;
+    const footer = r === grid.rowKeys.length;
+    const value = footer
+      ? totalColumn || (!grid.colTotal && noColumns)
+        ? grid.grand?.(mi)
+        : grid.colTotal?.(ci, mi)
+      : totalColumn
+        ? grid.rowTotal?.(r, mi)
+        : grid.cell(r, ci, mi);
+    return formatters[mi]?.(value, footer || totalColumn) ?? null;
+  };
   return {
     columns,
     header,
     rows,
+    ...(formatters.some(Boolean) ? { styleAt } : {}),
     rowHeaderColumns: block.rows.length,
     footerRows: hasBottom && grid.rowKeys.length > 0 ? 1 : 0,
   };

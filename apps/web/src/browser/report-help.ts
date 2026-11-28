@@ -1,8 +1,10 @@
+import { CONDITIONS_FOR } from "@quackui/report";
 import {
   AGGREGATIONS,
   BlockSchema,
   CalculationSchema,
   DIMENSION_KINDS,
+  DIVERGING_SCHEMES,
   DimensionSchema,
   FREE_MAX_H,
   FREE_MAX_Y,
@@ -15,7 +17,10 @@ import {
   MeasureSchema,
   PAGE_WIDTH,
   ReportDefinitionSchema,
+  RULE_ICONS,
+  SEQUENTIAL_SCHEMES,
   SNAP,
+  TONES,
 } from "@quackui/shared";
 import { z } from "zod";
 
@@ -73,6 +78,16 @@ export const periodNotes = [
 ];
 export const fieldNotes = [
   "Use the id returned by reports.fields for filters, sorts, columns and chart zones. Use the blockId returned by an add command or def.blocks[].id from reports.inspectDraft for an existing block.",
+];
+/** Conditional formatting, for command help. */
+export const formattingNotes = [
+  `Conditions by value type: ${Object.entries(CONDITIONS_FOR)
+    .map(([kind, ops]) => `${kind}: ${ops.join(", ")}`)
+    .join(
+      "; ",
+    )}. between takes two values and is inclusive; is_empty and not_empty take none. Dates are "YYYY-MM-DD". Numbers may be decimal strings when a JSON number can't hold them exactly. Percent columns compare the underlying value: 10% is 0.1.`,
+  `The first matching rule wins and overrides the colour scale. Tones: ${TONES.join(", ")}. apply is fill or text. A rule needs an icon (${RULE_ICONS.join(", ")}) or bold: true. Colours can't be chosen.`,
+  `Scales work on numbers: ${SEQUENTIAL_SCHEMES.join(", ")} (sequential) or ${DIVERGING_SCHEMES.join(", ")} (diverging, around mid, 0 by default). min and max default to the lowest and highest returned value.`,
 ];
 export const reportBlockResult = {
   description: "Updated block",

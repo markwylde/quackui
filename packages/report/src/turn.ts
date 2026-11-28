@@ -4,6 +4,7 @@ import {
   CHART_TEMPLATES,
   type ChartConfig,
   type ChartTemplateId,
+  type CrosstabBlock,
   DEFAULT_TABLE_LIMIT,
   defaultChartConfig,
   type Filter,
@@ -11,6 +12,7 @@ import {
 } from "@quackui/shared";
 import { chartRoleSlots, dropChartRole } from "./chart-edit.ts";
 import { chartRoleFields } from "./chart-roles.ts";
+import { formattedFields, withMeasureFormats } from "./conditional.ts";
 import { type FieldInfo, tableFields } from "./fields.ts";
 
 export type TurnTarget = { type: BlockType; chart?: ChartTemplateId };
@@ -85,19 +87,25 @@ export function turnInto(
   // A table turned crosstab (or back) keeps its header setting.
   const headers =
     block.type !== "chart" && block.fixedHeaders === false ? { fixedHeaders: false } : {};
+  const formats = new Map(formattedFields(block).map((f) => [f.field, f.conditional]));
   let next: Block;
   if (to.type === "table") {
     next = {
       ...base,
       ...headers,
       type: "table",
-      columns: order.map((field) => ({ field })),
+      columns: order.map((field) => {
+        const formatting = formats.get(field);
+        if (!formatting) return { field };
+        const { includeTotals: _totals, ...conditional } = formatting;
+        return { field, conditional };
+      }),
       filters: [],
       sort: [],
     };
   } else if (to.type === "crosstab") {
     const fromChart = block.type === "chart";
-    next = {
+    const crosstab: CrosstabBlock = {
       ...base,
       ...headers,
       type: "crosstab",
@@ -108,6 +116,7 @@ export function turnInto(
       filters: [],
       sort: [],
     };
+    next = withMeasureFormats(crosstab, Object.fromEntries(formats));
   } else {
     const pie = chart === "pie";
     const template = CHART_TEMPLATES[chart];
@@ -195,6 +204,11 @@ export function turnInto(
   }
   const shown = new Set(sourceOrder(next));
   const dropped = order.filter((id) => !shown.has(id)).map(label);
+  const formatted = new Set(formattedFields(next).map((f) => f.field));
+  for (const id of formats.keys())
+    if (shown.has(id) && !formatted.has(id)) dropped.push(`formatting of ${label(id)}`);
+    else if (shown.has(id) && formats.get(id)?.includeTotals && next.type === "table")
+      dropped.push(`totals formatting of ${label(id)}`);
   if (block.type === "chart" && block.chartConfig?.overrides) {
     const retained = next.type === "chart" ? (next.chartConfig?.overrides ?? {}) : {};
     dropped.push(

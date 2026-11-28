@@ -130,7 +130,12 @@
     "reports.setLayout",
     "reports.setZoom",
     "columns.setProperties",
-    "columns.reorder"
+    "columns.reorder",
+    "formatting.inspect",
+    "formatting.setRules",
+    "formatting.reorderRules",
+    "formatting.setScale",
+    "formatting.clear"
   ],
   "Report filters, prompts and results": [
     "reports.setFilters",

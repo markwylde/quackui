@@ -1,5 +1,6 @@
-import { type Grid, type Tuple, valueLabel } from "@quackui/report";
+import { type CellFormatter, type Grid, type Tuple, valueLabel } from "@quackui/report";
 import type { CrosstabBlock, ResultValue } from "@quackui/shared";
+import { CellContent, cellColors, cellProps } from "@/components/report/ConditionalCell";
 import { formatValue } from "@/components/report/results";
 import { cn } from "@/lib/utils";
 import { columnSegments, textWidth } from "./layout";
@@ -7,6 +8,29 @@ import { leftOutText, PrintNotes, printedRows } from "./PrintTable";
 
 const cellText = (v: ResultValue | undefined) =>
   v === undefined ? "" : v === null ? "–" : formatValue(v);
+
+/** A value cell with its measure's conditional formatting. */
+function ValueCell({
+  value,
+  styleOf,
+  total = false,
+  className,
+}: {
+  value: ResultValue | undefined;
+  styleOf?: CellFormatter | null;
+  total?: boolean;
+  className: string;
+}) {
+  const style = styleOf?.(value, total) ?? null;
+  return (
+    <td {...cellProps(style, total)} style={cellColors(style)} className={className}>
+      <CellContent style={style} text={cellText(value)} />
+    </td>
+  );
+}
+
+/** The space a rule's icon takes beside a value. */
+const ICON_WIDTH = 18;
 
 /** Rows sampled to size columns: enough to see typical widths without measuring every cell. */
 const SAMPLE_ROWS = 200;
@@ -35,9 +59,10 @@ export function crosstabSegments(
       w = Math.max(w, textWidth(valueLabel(grid.rowKeys[i]?.[level] ?? null)));
     return w;
   });
-  const measureWidth = (cell: (ri: number) => ResultValue | undefined, head: string) => {
+  const measureWidth = (m: string, cell: (ri: number) => ResultValue | undefined, head: string) => {
+    const icon = block.measureFormats?.[m]?.rules.some((r) => r.icon) ? ICON_WIDTH : 0;
     let w = textWidth(head);
-    for (let i = 0; i < sample; i++) w = Math.max(w, textWidth(cellText(cell(i))));
+    for (let i = 0; i < sample; i++) w = Math.max(w, textWidth(cellText(cell(i))) + icon);
     return w;
   };
   const groups = grid.colKeys.map((k, ci) =>
@@ -45,6 +70,7 @@ export function crosstabSegments(
       (sum, m, mi) =>
         sum +
         measureWidth(
+          m,
           (ri) => grid.cell(ri, ci, mi),
           nm > 1 ? label(m) : k.map((v) => valueLabel(v)).join(" "),
         ),
@@ -54,7 +80,7 @@ export function crosstabSegments(
   if (showRowTotal)
     groups.push(
       block.measures.reduce(
-        (sum, m, mi) => sum + measureWidth((ri) => grid.rowTotal?.(ri, mi), `Total ${label(m)}`),
+        (sum, m, mi) => sum + measureWidth(m, (ri) => grid.rowTotal?.(ri, mi), `Total ${label(m)}`),
         0,
       ),
     );
@@ -77,6 +103,7 @@ export function PrintCrosstab({
   label,
   maxRows,
   width,
+  formatters,
 }: {
   block: CrosstabBlock;
   grid: Grid;
@@ -84,6 +111,8 @@ export function PrintCrosstab({
   maxRows: number;
   /** The width the crosstab has on the page. */
   width: number;
+  /** Conditional formatting, in measure order. */
+  formatters?: (CellFormatter | null)[];
 }) {
   const { shown, leftOut } = printedRows(grid.rowKeys.length, maxRows);
   const rowKeys = grid.rowKeys.slice(0, shown);
@@ -206,16 +235,23 @@ export function PrintCrosstab({
               ))}
               {cols.map((ci) =>
                 block.measures.map((m, mi) => (
-                  <td key={`${ci}-${m}`} className={cn(td, "border-l border-line-soft")}>
-                    {cellText(grid.cell(ri, ci, mi))}
-                  </td>
+                  <ValueCell
+                    key={`${ci}-${m}`}
+                    value={grid.cell(ri, ci, mi)}
+                    styleOf={formatters?.[mi]}
+                    className={cn(td, "border-l border-line-soft")}
+                  />
                 )),
               )}
               {total &&
                 block.measures.map((m, mi) => (
-                  <td key={`t-${m}`} className={cn(td, "border-l border-line font-semibold")}>
-                    {cellText(grid.rowTotal?.(ri, mi))}
-                  </td>
+                  <ValueCell
+                    key={`t-${m}`}
+                    value={grid.rowTotal?.(ri, mi)}
+                    styleOf={formatters?.[mi]}
+                    total
+                    className={cn(td, "border-l border-line font-semibold")}
+                  />
                 ))}
             </tr>
           ))}
@@ -226,22 +262,30 @@ export function PrintCrosstab({
               </th>
               {cols.map((ci) =>
                 block.measures.map((m, mi) => (
-                  <td key={`${ci}-${m}`} className={cn(td, "border-l border-line-soft")}>
-                    {cellText(
+                  <ValueCell
+                    key={`${ci}-${m}`}
+                    value={
                       grid.colTotal
                         ? grid.colTotal(ci, mi)
                         : noColumns
                           ? grid.grand?.(mi)
-                          : undefined,
-                    )}
-                  </td>
+                          : undefined
+                    }
+                    styleOf={formatters?.[mi]}
+                    total
+                    className={cn(td, "border-l border-line-soft")}
+                  />
                 )),
               )}
               {total &&
                 block.measures.map((m, mi) => (
-                  <td key={`g-${m}`} className={cn(td, "border-l border-line")}>
-                    {cellText(grid.grand?.(mi))}
-                  </td>
+                  <ValueCell
+                    key={`g-${m}`}
+                    value={grid.grand?.(mi)}
+                    styleOf={formatters?.[mi]}
+                    total
+                    className={cn(td, "border-l border-line")}
+                  />
                 ))}
             </tr>
           )}

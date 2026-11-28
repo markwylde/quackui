@@ -1,5 +1,6 @@
-import { cutByServer } from "@quackui/report";
+import { cutByServer, tableFormatter } from "@quackui/report";
 import type { QueryResult, TableBlock } from "@quackui/shared";
+import { CellContent, cellColors, cellProps } from "@/components/report/ConditionalCell";
 import { formatValue } from "@/components/report/results";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +20,7 @@ export function printColumns(block: TableBlock, result: QueryResult) {
         i,
         col,
         s,
+        styleOf: tableFormatter(result, s),
         label: s.label || col.label,
         align: s.align ?? (numeric ? "right" : "left"),
       },
@@ -106,14 +108,23 @@ export function PrintTable({
           {rows.map((row, r) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional and never reorder
             <tr key={r} className="border-b border-line-soft">
-              {cols.map(({ id, i, col, s, align }) => (
-                <td
-                  key={id}
-                  className={cn("px-2 py-1 align-top break-words tabular-nums", ALIGN[align])}
-                >
-                  {formatValue(row[i] ?? null, col.kind, col.role, s.format)}
-                </td>
-              ))}
+              {cols.map(({ id, i, col, s, align, styleOf }) => {
+                const value = row[i] ?? null;
+                const style = styleOf?.(value) ?? null;
+                return (
+                  <td
+                    key={id}
+                    {...cellProps(style)}
+                    style={cellColors(style)}
+                    className={cn("px-2 py-1 align-top break-words tabular-nums", ALIGN[align])}
+                  >
+                    <CellContent
+                      style={style}
+                      text={formatValue(value, col.kind, col.role, s.format)}
+                    />
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>

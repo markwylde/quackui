@@ -1,4 +1,11 @@
-import { nextId, placeNew, reduce, snapTo, validateReport } from "@quackui/report";
+import {
+  type MeasureKinds,
+  nextId,
+  placeNew,
+  reduce,
+  snapTo,
+  validateReport,
+} from "@quackui/report";
 import {
   type Block,
   type BlockLayout,
@@ -60,6 +67,7 @@ export function applyReportEdits(
   original: Doc,
   model: ModelDefinition,
   edits: z.output<typeof reportEdits>,
+  kinds?: MeasureKinds,
 ) {
   let draft = original;
   const addedBlockIds = new Set<string>();
@@ -128,7 +136,7 @@ export function applyReportEdits(
       }
     }
   }
-  const problems = validateReport(draft.def, model);
+  const problems = validateReport(draft.def, model, kinds);
   if (problems.length)
     throw new CommandError("invalid_report", "The group would leave the report invalid.", {
       problems,

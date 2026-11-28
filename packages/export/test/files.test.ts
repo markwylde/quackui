@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { CONDITIONAL_PALETTE } from "@quackui/report";
+import { BlockSchema } from "@quackui/shared";
 import ExcelJS from "exceljs";
 import {
+  buildBlock,
   contentDisposition,
   csvField,
   type ExportBlock,
   type ExportDocument,
+  type ExportTable,
   exportFileName,
   isRiskyText,
   plainNumber,
@@ -13,6 +17,7 @@ import {
   writeXlsx,
   xlsxCell,
 } from "../src/index.ts";
+import { result } from "./helpers.ts";
 
 const num = { kind: "number", role: "measure" } as const;
 const text = { kind: "text", role: "dimension" } as const;
@@ -247,6 +252,113 @@ describe("XLSX", () => {
       expect(name).not.toContain("externalLink");
     }
   });
+
+  test("conditional formatting: light styles, bold and comments; values untouched", async () => {
+    const rule = { id: "r1", op: "lt", values: [0], tone: "negative", icon: "down", note: "Loss" };
+    const formatted = buildBlock(
+      BlockSchema.parse({
+        id: "t",
+        type: "table",
+        title: "Margins",
+        layout: { x: 0, y: 0, w: 480, h: 240 },
+        columns: [
+          "d:cat",
+          {
+            field: "m:margin",
+            format: { kind: "number", decimals: 2, thousands: true },
+            conditional: { rules: [rule], scale: { scheme: "blue" } },
+          },
+          {
+            field: "m:text",
+            conditional: {
+              rules: [
+                {
+                  id: "r1",
+                  op: "contains",
+                  values: ["A"],
+                  tone: "accent",
+                  apply: "text",
+                  bold: true,
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      0,
+      {
+        status: "ok",
+        results: {
+          main: result(
+            [
+              ["d:cat", "dimension", "text"],
+              ["m:margin", "measure", "number"],
+              ["m:text", "measure", "text"],
+            ],
+            [
+              ["Toys", -5.5, "=a"],
+              ["Home", 7, "b"],
+              ["Pets", null, null],
+            ],
+          ),
+        },
+      },
+    );
+    const { bytes } = await writeXlsx({ ...doc, blocks: [formatted, { ...formatted, id: "t2" }] });
+    const wb = await read(bytes);
+    const light = CONDITIONAL_PALETTE.light;
+    const color = (hex: string) => ({ argb: `FF${hex.slice(1).toUpperCase()}` });
+    for (const name of ["Margins", "Margins (2)"]) {
+      const ws = wb.getWorksheet(name) as ExcelJS.Worksheet;
+      const loss = ws.getCell("B2");
+      expect(loss.type).toBe(ExcelJS.ValueType.Number);
+      expect(loss.value).toBe(-5.5);
+      expect(loss.numFmt).toBe("#,##0.00");
+      expect(loss.fill).toMatchObject({ fgColor: color(light.tones.negative.fill) });
+      expect(loss.font.color).toMatchObject(color(light.tones.negative.onFill));
+      expect(loss.font.bold).toBeFalsy();
+      expect(JSON.stringify(loss.note)).toContain("Loss");
+      const scaled = ws.getCell("B3");
+      expect(scaled.value).toBe(7);
+      expect(scaled.fill).toMatchObject({ fgColor: color(light.scales.blue[8] as string) });
+      expect(scaled.note).toBeUndefined();
+      const text = ws.getCell("C2");
+      expect(text.type).toBe(ExcelJS.ValueType.String);
+      expect(text.value).toBe("=a");
+      expect(text.font).toMatchObject({ bold: true, color: color(light.tones.accent.text) });
+      expect(JSON.stringify(text.note)).toContain("Contains A");
+      expect(ws.getCell("B4").value).toBeNull();
+      expect(ws.getCell("A2").fill?.type).not.toBe("pattern");
+    }
+    expect(writeCsv(formatted.table as ExportTable)).toBe(
+      writeCsv({ ...(formatted.table as ExportTable), styleAt: undefined }),
+    );
+    expect(writeCsv(formatted.table as ExportTable)).not.toContain("Loss");
+  });
+
+  test("many commented cells don't stall the stream", async () => {
+    const { bytes } = await writeXlsx({
+      ...doc,
+      blocks: [
+        tableBlock("big", "Big", {
+          columns: [num],
+          header: [["N"]],
+          rows: Array.from({ length: 20_000 }, (_, i) => [i]),
+          rowHeaderColumns: 0,
+          styleAt: () => ({
+            kind: "rule",
+            ruleId: "r1",
+            tone: "positive",
+            apply: "fill",
+            bold: true,
+            cue: "All",
+          }),
+        }),
+      ],
+    });
+    const ws = (await read(bytes)).getWorksheet("Big") as ExcelJS.Worksheet;
+    expect(JSON.stringify(ws.getCell("A20001").note)).toContain("All");
+  }, 60_000);
 
   test("a sheet is cut at the format's row limit and says so", async () => {
     const { XLSX_MAX_ROWS } = await import("../src/xlsx.ts");

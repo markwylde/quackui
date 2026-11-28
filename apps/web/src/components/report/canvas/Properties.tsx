@@ -3,8 +3,10 @@ import {
   BLOCK_ZONES,
   blockFields,
   chartRoleFields,
+  conditionalOf,
   dropOn,
   type FieldInfo,
+  knownKind,
   moveInZone,
   nextId,
   type Part,
@@ -13,6 +15,7 @@ import {
   removePartField,
   resolveField,
   setColumn,
+  setConditional,
   type TurnTarget,
   tableFields,
   turnInto,
@@ -54,6 +57,7 @@ import { ChartBindings } from "../charts/ChartBindings";
 import { FieldPicker } from "../DropZone";
 import { FilterZone } from "../filters";
 import { timeZones } from "../periods";
+import { ConditionalEditor } from "./ConditionalEditor";
 import { partName } from "./Outline";
 
 const ChartAdvanced = lazy(() => import("../charts/ChartAdvanced"));
@@ -845,6 +849,7 @@ export function PartProperties({
   }
   if (!field) return null;
   const info = fields.get(field);
+  const valueKind = knownKind(info);
   const col = block.type === "table" ? block.columns.find((c) => c.field === field) : undefined;
   const sort = block.sort.find((x) => x.field === field);
   const choices = aggregationChoices(block, field, fields, model);
@@ -1051,6 +1056,36 @@ export function PartProperties({
               })}
             </div>
           </fieldset>
+        </Section>
+      )}
+
+      {info && (col || (block.type === "crosstab" && part.kind === "value")) && (
+        <Section title="Conditional formatting">
+          {valueKind ? (
+            <ConditionalEditor
+              key={`${block.id}/${field}`}
+              conditional={conditionalOf(block, field)}
+              kind={valueKind}
+              format={fmt}
+              totals={block.type === "crosstab"}
+              onChange={(next) => set(setConditional(block, field, next))}
+            />
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs text-stone-500">
+                Available once the type of these values is known.
+              </p>
+              {conditionalOf(block, field) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => set(setConditional(block, field, undefined))}
+                >
+                  Remove formatting
+                </Button>
+              )}
+            </div>
+          )}
         </Section>
       )}
 

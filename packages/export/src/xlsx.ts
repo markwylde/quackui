@@ -1,4 +1,5 @@
 import { PassThrough } from "node:stream";
+import { type CellStyle, CONDITIONAL_PALETTE } from "@quackui/report";
 import type { ColumnFormat, ExportNotice, ResultValue } from "@quackui/shared";
 import ExcelJS from "exceljs";
 import type { ExportColumn, ExportDocument, ExportTable } from "./document.ts";
@@ -90,6 +91,28 @@ export function xlsxCell(v: ResultValue, column?: ExportColumn): CellOut {
     if (d) return { value: d.date, numFmt: dateFormatOf(column.format, d.hasTime) };
   }
   return { value: v };
+}
+
+const argb = (hex: string) => ({ argb: `FF${hex.slice(1).toUpperCase()}` });
+
+/** Shows a cell's conditional formatting: light theme colours, and a comment for a rule's cue. */
+function applyStyle(cell: ExcelJS.Cell, style: CellStyle) {
+  const { tones, scales, onScale } = CONDITIONAL_PALETTE.light;
+  const tone = style.kind === "rule" ? tones[style.tone] : null;
+  const fill =
+    style.kind === "scale"
+      ? scales[style.scheme][style.step]
+      : style.apply === "fill"
+        ? tone?.fill
+        : undefined;
+  const color =
+    style.kind === "scale" ? onScale : style.apply === "fill" ? tone?.onFill : tone?.text;
+  if (fill) cell.fill = { type: "pattern", pattern: "solid", fgColor: argb(fill) };
+  cell.font = {
+    ...(color ? { color: argb(color) } : {}),
+    ...(style.kind === "rule" && style.bold ? { bold: true } : {}),
+  };
+  if (style.kind === "rule") cell.note = { texts: [{ text: style.cue }] };
 }
 
 export type Plan = { table: ExportTable; rows: number; cols: number; notices: ExportNotice[] };
@@ -219,6 +242,8 @@ export async function writeXlsx(
         const row = ws.addRow(cells.map((c) => clip(c.value)));
         cells.forEach((c, i) => {
           if (c.numFmt) row.getCell(i + 1).numFmt = c.numFmt;
+          const style = table.styleAt?.(r, i);
+          if (style) applyStyle(row.getCell(i + 1), style);
         });
         row.commit();
         if (r % 5000 === 4999) {

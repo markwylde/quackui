@@ -1,3 +1,4 @@
+import { tableFormatter } from "@quackui/report";
 import {
   DEFAULT_PAGE_SIZE,
   type QueryResult,
@@ -7,9 +8,10 @@ import {
   type TableColumn,
 } from "@quackui/shared";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { memo, type ReactNode, useRef, useState } from "react";
+import { memo, type ReactNode, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { CellContent, cellColors, cellProps } from "./ConditionalCell";
 import { formatValue } from "./results";
 
 /** Rows per page for a block that doesn't set its own. */
@@ -89,19 +91,25 @@ export function DrillValue({
   row,
   text,
   drill,
+  styled = false,
 }: {
   field: string;
   value: ResultValue;
   row: Record<string, ResultValue>;
   text: string;
   drill?: DrillHandler;
+  /** The cell is conditionally formatted: the link takes its text colour. */
+  styled?: boolean;
 }) {
   if (!drill || value === null || !drill.can(field)) return <>{text}</>;
   return (
     <button
       type="button"
       onClick={() => drill.drill(field, value, row)}
-      className="text-left font-medium text-stone-900 underline decoration-duck-400 decoration-2 underline-offset-2 hover:decoration-duck-600"
+      className={cn(
+        "text-left underline decoration-duck-400 decoration-2 underline-offset-2 hover:decoration-duck-600",
+        styled ? "text-inherit" : "font-medium text-stone-900",
+      )}
       title={`Drill into ${text}`}
     >
       {text}
@@ -138,6 +146,14 @@ export const TableView = memo(function TableView({
 
   const pos = new Map(result.columns.map((c, i) => [c.id, i]));
   const settings = new Map((columns ?? block.columns).map((c) => [c.field, c]));
+  // Scale ends come from every returned row, so a value keeps its colour from page to page.
+  const shownColumns = columns ?? block.columns;
+  const formatKey = JSON.stringify(shownColumns.map((c) => [c.field, c.conditional, c.format]));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the columns' formatting is in formatKey
+  const formatters = useMemo(
+    () => new Map(shownColumns.map((c) => [c.field, tableFormatter(result, c)])),
+    [result, formatKey],
+  );
   const cols = block.columns
     .map((c) => ({ id: c.field, i: pos.get(c.field) ?? -1 }))
     .filter((c) => c.i >= 0)
@@ -150,7 +166,7 @@ export const TableView = memo(function TableView({
         s?.width !== undefined
           ? { width: s.width, minWidth: s.width, maxWidth: s.width }
           : undefined;
-      return { id, i, col, s, align, width };
+      return { id, i, col, s, align, width, styleOf: formatters.get(id) };
     });
 
   const goToPage = (next: number) => {
@@ -203,28 +219,31 @@ export const TableView = memo(function TableView({
                 : EMPTY_ROW;
               return (
                 <tr key={r}>
-                  {cols.map(({ id, i, col, s, align, width }) => {
+                  {cols.map(({ id, i, col, s, align, width, styleOf }) => {
                     const v = row[i] ?? null;
                     const text = formatValue(v, col.kind, col.role, s?.format);
+                    const style = styleOf?.(v) ?? null;
                     return (
                       <td
                         key={id}
                         data-part="column"
                         data-field={id}
-                        style={width}
+                        {...cellProps(style)}
+                        style={{ ...width, ...cellColors(style) }}
                         className={cn("px-3 py-1.5 tabular-nums", align, width && "truncate")}
                       >
-                        {col.role === "dimension" ? (
-                          <DrillValue
-                            field={id}
-                            value={v}
-                            row={byField}
-                            text={text}
-                            drill={drill}
-                          />
-                        ) : (
-                          text
-                        )}
+                        <CellContent style={style} text={text}>
+                          {col.role === "dimension" ? (
+                            <DrillValue
+                              field={id}
+                              value={v}
+                              row={byField}
+                              text={text}
+                              drill={drill}
+                              styled={!!style}
+                            />
+                          ) : undefined}
+                        </CellContent>
                       </td>
                     );
                   })}

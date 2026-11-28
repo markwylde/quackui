@@ -324,3 +324,85 @@ describe("chart blocks", () => {
     expect(out.table?.rows).toEqual([["a", 1]]);
   });
 });
+
+test("a crosstab's styles follow its cells, and totals only when included", () => {
+  const formats = (includeTotals: boolean) =>
+    block({
+      id: "x",
+      type: "crosstab",
+      rows: ["d:cat"],
+      columns: ["d:year"],
+      measures: ["m:other", "m:qty"],
+      totals: { rows: true, columns: true, grand: true },
+      measureFormats: {
+        "m:qty": {
+          rules: [{ id: "r1", op: "lt", values: [0], tone: "negative", bold: true }],
+          scale: { scheme: "green" },
+          includeTotals,
+        },
+      },
+    });
+  const results = {
+    main: result(
+      [
+        ["d:cat", "dimension"],
+        ["d:year", "dimension", "number"],
+        ["m:other", "measure"],
+        ["m:qty", "measure"],
+      ],
+      [
+        ["A", 2023, -1, -5],
+        ["B", 2024, -1, 9],
+      ],
+    ),
+    rowTotals: result(
+      [
+        ["d:cat", "dimension"],
+        ["m:other", "measure"],
+        ["m:qty", "measure"],
+      ],
+      [
+        ["A", -1, -5],
+        ["B", -1, 9],
+      ],
+    ),
+    colTotals: result(
+      [
+        ["d:year", "dimension", "number"],
+        ["m:other", "measure"],
+        ["m:qty", "measure"],
+      ],
+      [
+        [2023, -1, -5],
+        [2024, -1, 9],
+      ],
+    ),
+    grand: result(
+      [
+        ["m:other", "measure"],
+        ["m:qty", "measure"],
+      ],
+      [[-2, -4]],
+    ),
+  };
+  const styles = (includeTotals: boolean) => {
+    const t = buildBlock(formats(includeTotals), 0, { status: "ok", results }).table;
+    return t?.rows.map((row, r) =>
+      row.map((_, c) => {
+        const s = t.styleAt?.(r, c);
+        return s ? (s.kind === "rule" ? "R" : s.step) : "";
+      }),
+    );
+  };
+  // Columns: Category, then 2023, 2024 and Total, each with Other and Qty.
+  expect(styles(false)).toEqual([
+    ["", "", "R", "", "", "", ""],
+    ["", "", "", "", 8, "", ""],
+    ["", "", "", "", "", "", ""],
+  ]);
+  expect(styles(true)).toEqual([
+    ["", "", "R", "", "", "", "R"],
+    ["", "", "", "", 8, "", ""],
+    ["", "", "R", "", "", "", "R"],
+  ]);
+});

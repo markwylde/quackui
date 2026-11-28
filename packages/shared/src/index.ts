@@ -6,6 +6,7 @@ export * from "./chart-asset-safety";
 export * from "./chart-config.ts";
 export * from "./chart-option-safety";
 export * from "./chart-templates.ts";
+export * from "./conditional.ts";
 export * from "./errors.ts";
 export * from "./export.ts";
 export * from "./health.ts";

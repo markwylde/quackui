@@ -6,6 +6,8 @@ import {
   blockQueries,
   calculationEdit,
   chartRoleSlots,
+  conditionalOf,
+  conditionalProblems,
   type DrillState,
   drillInto,
   drillUp,
@@ -13,11 +15,14 @@ import {
   type FieldInfo,
   type MeasureKinds,
   moveToIndex,
+  nextId,
   type Part,
   removeChartSlot,
   samePart,
   setColumn,
+  setConditional,
   turnInto,
+  withMeasureFormats,
 } from "@quackui/report";
 import {
   AuthoredChartOptionsSchema,
@@ -34,14 +39,20 @@ import {
   CHART_TEMPLATES,
   type ChartTemplateId,
   COLUMN_ALIGNS,
+  ColorScaleSchema,
   ColumnFormatSchema,
+  type Conditional,
   defaultChartConfig,
   FilterSchema,
   FilterValueSchema,
+  type HighlightRule,
+  HighlightRuleInputSchema,
   isLegacyChartType,
   MAX_BLOCK_FIELDS,
   MAX_COLUMN_WIDTH,
   MAX_REPORT_FILTERS,
+  MAX_RULES,
+  MeasureFormatSchema,
   MIN_COLUMN_WIDTH,
   type ModelDefinition,
   newCalculationId,
@@ -73,6 +84,7 @@ import {
   draftResult,
   fieldNotes,
   fieldResults,
+  formattingNotes,
   formulaLanguageNotes,
   layoutNotes,
   periodNotes,
@@ -373,7 +385,12 @@ define(
   },
   (context, input) => {
     target(context, input.docId);
-    const { draft, addedBlockIds } = applyReportEdits(context.draft, context.model, input.edits);
+    const { draft, addedBlockIds } = applyReportEdits(
+      context.draft,
+      context.model,
+      input.edits,
+      context.kinds,
+    );
     flushSync(() => context.commit(draft));
     return { addedBlockIds };
   },
@@ -699,7 +716,11 @@ define(
       if (context.fields.get(id)?.role !== "measure")
         throw new CommandError("invalid_field", "Use measure IDs in the measures zone.");
     }
-    return replace(context, next);
+    // Formatting goes with the measures that left.
+    return replace(
+      context,
+      next.type === "crosstab" ? withMeasureFormats(next, next.measureFormats) : next,
+    );
   },
 );
 define(
@@ -891,6 +912,152 @@ define(
   { ...fieldExample, index: 0 },
   (context, input) =>
     replace(context, moveToIndex(column(context, input), "columns", input.fieldId, input.index)),
+);
+
+const formatted = {
+  description: "The field's formatting after the edit; null when it has none",
+  schema: MeasureFormatSchema.nullable(),
+  relatedCommands: [
+    "reports.fields",
+    "formatting.inspect",
+    "formatting.setRules",
+    "formatting.setScale",
+    "reports.inspectRendering",
+  ],
+  notes: formattingNotes,
+};
+
+/** A block and one of its fields that can have formatting. */
+function formattable(context: Editor, input: z.output<typeof tableField>) {
+  target(context, input.docId);
+  const selected = find(context.draft.def, input.blockId);
+  const shown =
+    selected.type === "table"
+      ? selected.columns.some(({ field }) => field === input.fieldId)
+      : selected.type === "crosstab" && selected.measures.includes(input.fieldId);
+  if (!shown)
+    throw new CommandError("not_found", "Name a table column or a crosstab measure of this block.");
+  return { selected, current: conditionalOf(selected, input.fieldId) ?? { rules: [] } };
+}
+
+/** Applies a field's formatting with the editor's validation. */
+function format(
+  context: Editor,
+  input: z.output<typeof tableField>,
+  next: Conditional | undefined,
+) {
+  const { selected } = formattable(context, input);
+  const updated = setConditional(selected, input.fieldId, next);
+  const problems = conditionalProblems(updated, context.fields).filter(
+    (p) => p.itemId === input.fieldId,
+  );
+  if (problems.length)
+    throw new CommandError("invalid_report", problems[0]?.message ?? "Invalid formatting.", {
+      problems: problems.map((p) => ({ ...p, blockId: input.blockId })),
+    });
+  if (updated !== selected) replace(context, updated);
+  const now = editing.get()?.draft.def ?? context.draft.def;
+  return conditionalOf(find(now, input.blockId), input.fieldId) ?? null;
+}
+
+define(
+  "formatting.inspect",
+  tableField,
+  "Read a field's highlight rules and colour scale",
+  { ...formatted, description: "The field's formatting; null when it has none" },
+  "Reads the live draft",
+  fieldExample,
+  (context, input) => {
+    const { selected } = formattable(context, input);
+    return conditionalOf(selected, input.fieldId) ?? null;
+  },
+);
+define(
+  "formatting.setRules",
+  tableField.extend({
+    rules: z
+      .array(HighlightRuleInputSchema)
+      .max(MAX_RULES)
+      .describe("Rules in order; leave out a rule's id to have one made"),
+    includeTotals: z.boolean().optional().describe("Crosstab measures: apply rules to totals"),
+  }),
+  "Set a field's highlight rules",
+  formatted,
+  "Replaces the rules, in order, as one undoable edit",
+  {
+    ...fieldExample,
+    rules: [
+      {
+        op: "lt",
+        values: [0],
+        tone: "negative",
+        apply: "fill",
+        bold: false,
+        icon: "down",
+        note: "Loss",
+      },
+    ],
+  },
+  (context, input) => {
+    const { selected, current } = formattable(context, input);
+    if (input.includeTotals !== undefined && selected.type !== "crosstab")
+      throw new CommandError("invalid_input", "Only crosstab measures have totals.");
+    const taken = input.rules.flatMap((r) => r.id ?? []);
+    if (new Set(taken).size !== taken.length)
+      throw new CommandError("invalid_input", "Two rules share an id.");
+    const rules = input.rules.map(({ id: given, ...rule }): HighlightRule => {
+      const id = given ?? nextId("r", taken);
+      if (!given) taken.push(id);
+      return { id, ...rule };
+    });
+    const { includeTotals: before, ...rest } = current;
+    const totals = input.includeTotals ?? before;
+    return format(context, input, { ...rest, rules, ...(totals ? { includeTotals: true } : {}) });
+  },
+);
+define(
+  "formatting.reorderRules",
+  tableField.extend({ ruleIds: z.array(z.string()).max(MAX_RULES) }),
+  "Reorder a field's highlight rules",
+  formatted,
+  "Puts the rules in the given order; name every rule once",
+  { ...fieldExample, ruleIds: ["r2", "r1"] },
+  (context, input) => {
+    const { current } = formattable(context, input);
+    const byId = new Map(current.rules.map((r) => [r.id, r]));
+    const rules = input.ruleIds.flatMap((id) => byId.get(id) ?? []);
+    if (
+      rules.length !== current.rules.length ||
+      input.ruleIds.length !== rules.length ||
+      new Set(input.ruleIds).size !== rules.length
+    )
+      throw new CommandError("invalid_input", "Name every rule of the field once.", {
+        ruleIds: current.rules.map((r) => r.id),
+      });
+    return format(context, input, { ...current, rules });
+  },
+);
+define(
+  "formatting.setScale",
+  tableField.extend({ scale: ColorScaleSchema.nullable() }),
+  "Set or clear a field's colour scale",
+  formatted,
+  "Replaces the colour scale as one undoable edit; null removes it",
+  { ...fieldExample, scale: { scheme: "red-green" } },
+  (context, input) => {
+    const { current } = formattable(context, input);
+    const { scale: _old, ...rest } = current;
+    return format(context, input, input.scale ? { ...rest, scale: input.scale } : rest);
+  },
+);
+define(
+  "formatting.clear",
+  tableField,
+  "Clear a field's highlight rules and colour scale",
+  formatted,
+  "Removes all of the field's formatting as one undoable edit",
+  fieldExample,
+  (context, input) => format(context, input, undefined),
 );
 
 for (const [id, prompts] of [
@@ -1107,10 +1274,11 @@ reading(
   block,
   "Inspect a rendered table or crosstab",
   {
-    description: "Rendered row counts and overflow",
+    description: "Rendered row counts, overflow and conditional formatting",
     schema: reportRenderingResult,
     notes: [
       "Switch to Reading and let the block render. Dimensions are CSS pixels. fullyVisibleRows counts rows that fit vertically in the current table viewport, excluding space behind the table header. Counts apply to rows rendered on the current page.",
+      "formatting lists the rendered cells that a highlight rule or colour scale styles, with the rule's ID and tone; cells left out matched nothing. row and column are zero-based positions on the current page, including a totals row.",
     ],
     relatedCommands: ["reports.results", "blocks.setGeometry", "workspace.setMode"],
   },

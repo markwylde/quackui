@@ -3,6 +3,7 @@ import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
 import { CHART_PRESETS, ChartConfigV1Schema } from "./chart-config.ts";
 import { chartOptionBytes, chartOptionLimits } from "./chart-option-safety.ts";
 import { CHART_TEMPLATE_IDS, ChartBindingsSchema } from "./chart-templates.ts";
+import { ConditionalSchema, MeasureFormatSchema } from "./conditional.ts";
 import {
   BlockLayoutSchema,
   type LEGACY_WIDTHS,
@@ -80,6 +81,8 @@ const TableColumnObject = z.object({
   width: z.number().int().min(MIN_COLUMN_WIDTH).max(MAX_COLUMN_WIDTH).optional(),
   format: ColumnFormatSchema.optional(),
   align: z.enum(COLUMN_ALIGNS).optional(),
+  /** Highlight rules and a colour scale for the column's values. */
+  conditional: ConditionalSchema.optional(),
 });
 export type TableColumn = z.infer<typeof TableColumnObject>;
 /** A bare field id, as saved before column settings existed, reads as a column with none. */
@@ -135,6 +138,8 @@ export const CrosstabBlockSchema = z.object({
   rows: Fields.default([]),
   columns: Fields.default([]),
   measures: Fields.default([]),
+  /** Conditional formatting by measure; keys are always in `measures`. */
+  measureFormats: z.record(FieldId, MeasureFormatSchema).optional(),
   totals: z
     .object({ rows: z.boolean(), columns: z.boolean(), grand: z.boolean() })
     .default({ rows: false, columns: false, grand: false }),
@@ -276,7 +281,16 @@ const WriteFeaturesSchema = z.array(z.string().min(1).max(64)).max(64).optional(
 export const CLIENT_WRITE_FEATURES: string[] = [...WRITE_FEATURES];
 
 /** Free text and values in a definition: never field references. */
-const TEXT_KEYS = new Set(["title", "label", "description", "name", "values", "prompt", "text"]);
+const TEXT_KEYS = new Set([
+  "title",
+  "label",
+  "description",
+  "name",
+  "values",
+  "prompt",
+  "text",
+  "note",
+]);
 
 /** True when any string in a field-reference position names a model calculation. */
 function refersToModelCalc(v: unknown, key?: string): boolean {
@@ -285,6 +299,17 @@ function refersToModelCalc(v: unknown, key?: string): boolean {
   if (Array.isArray(v)) return v.some((x) => refersToModelCalc(x));
   const r = record(v);
   return !!r && Object.entries(r).some(([k, x]) => refersToModelCalc(x, k));
+}
+
+/** True for a raw block with any conditional formatting. */
+function usesConditional(value: unknown): boolean {
+  const block = record(value);
+  if (!block) return false;
+  return (
+    Object.keys(record(block.measureFormats) ?? {}).length > 0 ||
+    (Array.isArray(block.columns) &&
+      block.columns.some((c) => record(record(c)?.conditional) !== undefined))
+  );
 }
 
 /** Write features a stored or submitted definition uses, read from raw JSON. */
@@ -301,6 +326,7 @@ export function writeFeaturesUsed(definition: unknown): string[] {
   return [
     ...(usesPeriod || def.timeZone !== undefined ? ["relativeDates"] : []),
     ...(usesCalcs ? ["calculations"] : []),
+    ...(blocks.some(usesConditional) ? ["conditionalFormatting"] : []),
   ];
 }
 
