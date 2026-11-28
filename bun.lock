@@ -15,6 +15,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@quackui/catalog": "workspace:*",
+        "@quackui/formula": "workspace:*",
         "@quackui/query": "workspace:*",
         "@quackui/report": "workspace:*",
         "@quackui/seed": "workspace:*",
@@ -34,6 +35,7 @@
       "dependencies": {
         "@fontsource-variable/inter": "^5.3.0",
         "@quackui/catalog": "workspace:*",
+        "@quackui/formula": "workspace:*",
         "@quackui/report": "workspace:*",
         "@quackui/shared": "workspace:*",
         "@radix-ui/react-dialog": "^1.1.0",
@@ -78,6 +80,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@duckdb/node-api": "2.0.1-r.1",
+        "@quackui/formula": "workspace:*",
         "@quackui/shared": "workspace:*",
       },
       "devDependencies": {
@@ -89,11 +92,22 @@
       "name": "@quackui/config",
       "version": "0.0.0",
     },
+    "packages/formula": {
+      "name": "@quackui/formula",
+      "version": "0.0.0",
+      "dependencies": {
+        "@quackui/shared": "workspace:*",
+      },
+      "devDependencies": {
+        "@quackui/config": "workspace:*",
+      },
+    },
     "packages/query": {
       "name": "@quackui/query",
       "version": "0.0.0",
       "dependencies": {
         "@quackui/catalog": "workspace:*",
+        "@quackui/formula": "workspace:*",
         "@quackui/shared": "workspace:*",
       },
       "devDependencies": {
@@ -106,6 +120,7 @@
       "name": "@quackui/report",
       "version": "0.0.0",
       "dependencies": {
+        "@quackui/formula": "workspace:*",
         "@quackui/shared": "workspace:*",
       },
       "devDependencies": {
@@ -308,6 +323,8 @@
     "@quackui/config": ["@quackui/config@workspace:packages/config"],
 
     "@quackui/e2e": ["@quackui/e2e@workspace:e2e"],
+
+    "@quackui/formula": ["@quackui/formula@workspace:packages/formula"],
 
     "@quackui/query": ["@quackui/query@workspace:packages/query"],
 

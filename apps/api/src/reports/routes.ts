@@ -1,4 +1,4 @@
-import { fieldIndex, validateReport } from "@quackui/report";
+import { reportFieldIndex, validateReport } from "@quackui/report";
 import { validateChartOptionPaths } from "@quackui/report/chart-option-paths";
 import { validateChartOptionsForWrite } from "@quackui/report/chart-option-write";
 import {
@@ -17,8 +17,6 @@ import {
   type ReportSummary,
   UpdateReportRequestSchema,
   unsupportedChart,
-  WRITE_FEATURES,
-  writeFeaturesUsed,
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import {
@@ -34,6 +32,7 @@ import {
 } from "../access/index.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
+import { checkWriteFeatures } from "../write-features.ts";
 
 type ReportRow = {
   id: string;
@@ -116,28 +115,6 @@ function checkChartWriteVersion(
   }
 }
 
-/**
- * Refuses a save when the stored or submitted definition uses a report feature the client
- * didn't declare it can round-trip (design D6). `previous` is the stored raw JSON.
- */
-function checkWriteFeatures(
-  declared: string[] | undefined,
-  submitted: unknown,
-  previous?: unknown,
-) {
-  const known = new Set<string>(WRITE_FEATURES);
-  const have = new Set(declared ?? []);
-  const used = new Set([...writeFeaturesUsed(submitted), ...writeFeaturesUsed(previous)]);
-  const missing = [...used].filter((f) => known.has(f) && !have.has(f)).sort();
-  if (missing.length)
-    throw new HttpError(
-      409,
-      "unsupported_write_features",
-      "Reload or upgrade the editor: this report uses features it can't save",
-      { missing },
-    );
-}
-
 function withChartDefaults(
   definition: ReportDefinition,
   version: number | undefined,
@@ -206,7 +183,7 @@ async function checkAgainstModel(tx: SQL, modelId: string, def: ReportDefinition
   const model = parseJson<ModelDefinition>(v?.definition);
   if (!model) throw new Error(`model ${modelId} has no current version`);
   const problems = validateReport(def, model);
-  const fields = fieldIndex(model);
+  const fields = reportFieldIndex(model, def);
   for (const block of def.blocks) {
     if (block.type !== "chart" || !block.chartConfig?.overrides) continue;
     const { series } = CHART_TEMPLATES[block.chart];

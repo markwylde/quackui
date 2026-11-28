@@ -24,11 +24,18 @@ export {
   type ResolvedRowFilter,
   resolveRowFilter,
 } from "./rowfilter.ts";
-export { type Kind, type NormalisedSpec, normalise } from "./spec.ts";
+export {
+  type Kind,
+  type NormalisedSpec,
+  normalise,
+  type Output,
+  type QDim,
+  type QMeasure,
+} from "./spec.ts";
 export { type Compiled, type CompiledColumn, ident, render } from "./sql.ts";
 
 /** Bump when generated SQL or result semantics change, so cached results are not reused. */
-export const ENGINE_VERSION = 3;
+export const ENGINE_VERSION = 4;
 
 export function compile(
   def: ModelDefinition,

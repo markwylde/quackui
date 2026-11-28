@@ -1,7 +1,9 @@
+import { Analyzer, type Checked, type Kind, modelEnv } from "@quackui/formula";
 import {
   type Aggregation,
   aggregationsFor,
   type Block,
+  type Calculation,
   CHART_TEMPLATES,
   type Dimension,
   dimensionAggregations,
@@ -10,7 +12,10 @@ import {
   type ModelDefinition,
   measureWithAggregation,
   parseMeasureRef,
+  type ReportDefinition,
+  refKey,
   type TableBlock,
+  type TableRef,
   type ValueKind,
 } from "@quackui/shared";
 import { chartNeeds, chartRoleFields } from "./chart-roles.ts";
@@ -30,10 +35,24 @@ export type MeasureInfo = {
   aggregations: Aggregation[];
   /** Set when this aggregates a dimension (`<dimensionId>~<aggregation>`), not a model measure. */
   dimension?: Dimension;
+  /** Set for a measure calculation; it offers no aggregation choice and isn't additive. */
+  calculation?: Calculation;
 };
 export type FieldInfo =
-  | { role: "dimension"; id: string; label: string; kind: Dimension["kind"]; item: Dimension }
+  | {
+      role: "dimension";
+      id: string;
+      label: string;
+      kind: Dimension["kind"];
+      item: Dimension;
+      /** Set for a dimension calculation (`item` then has no column). */
+      calculation?: Calculation;
+    }
   | MeasureInfo;
+
+/** Where a calculation comes from. */
+export const calculationScope = (c: Calculation): "model" | "report" =>
+  c.id.startsWith("mc:") ? "model" : "report";
 
 /** Value kinds of measure columns, by measure id; from the source catalogs when known. */
 export type MeasureKinds = Record<string, ValueKind | null>;
@@ -46,9 +65,13 @@ export type MeasureKinds = Record<string, ValueKind | null>;
 export class FieldIndex extends Map<string, FieldInfo> {
   private readonly measures: Map<string, Measure>;
   private readonly dimensions: Map<string, Dimension>;
+  private readonly analyzer: Analyzer;
+  /** Model and report calculations in scope, by id. */
+  readonly calculations: ReadonlyMap<string, Calculation>;
   constructor(
     model: ModelDefinition,
     private readonly kinds: MeasureKinds = {},
+    reportCalculations: readonly Calculation[] = [],
   ) {
     super();
     this.measures = new Map(model.measures.map((m) => [m.id, m]));
@@ -56,6 +79,70 @@ export class FieldIndex extends Map<string, FieldInfo> {
     for (const d of model.dimensions)
       super.set(d.id, { role: "dimension", id: d.id, label: d.label, kind: d.kind, item: d });
     for (const m of model.measures) super.set(m.id, this.info(m, m.aggregation, m.id));
+    const calcs = new Map<string, Calculation>();
+    for (const c of [...(model.calculations ?? []), ...reportCalculations])
+      if (!calcs.has(c.id)) calcs.set(c.id, c);
+    this.calculations = calcs;
+    const env = modelEnv(model, {
+      columnKind: (m) => (this.kinds[m.id] as Kind | null | undefined) ?? null,
+      extra: reportCalculations,
+    });
+    this.analyzer = new Analyzer(env);
+    const tables = new Map(model.tables.map((t) => [refKeyOf(t.ref), t.ref]));
+    for (const c of calcs.values()) {
+      if (super.has(c.id)) continue; // never shadows a model item
+      const checked = this.analyzer.calculation(c.id);
+      if (!checked?.ok) continue;
+      const a = checked.analysis;
+      if (a.role === "dimension") {
+        const item: Dimension = {
+          id: c.id,
+          label: c.label,
+          table: tables.get(a.base as string) as TableRef,
+          column: "",
+          kind: a.kind,
+          ...(c.folder ? { folder: c.folder } : {}),
+        };
+        this.dimensions.set(c.id, item);
+        super.set(c.id, {
+          role: "dimension",
+          id: c.id,
+          label: c.label,
+          kind: a.kind,
+          item,
+          calculation: c,
+        });
+      } else {
+        const first = [...a.leaves.values()][0];
+        const table =
+          first?.kind === "aggregate"
+            ? tables.get(first.base)
+            : first
+              ? this.measures.get(first.ref.split("~")[0] as string)?.table
+              : undefined;
+        const item: Measure = {
+          id: c.id,
+          label: c.label,
+          table: (table ?? model.tables[0]?.ref) as TableRef,
+          column: null,
+          aggregation: "count",
+          additivity: { kind: "non_additive" },
+          ...(c.folder ? { folder: c.folder } : {}),
+        };
+        super.set(c.id, {
+          role: "measure",
+          id: c.id,
+          label: c.label,
+          kind: a.kind,
+          kindKnown: true,
+          item,
+          base: item,
+          aggregation: "count",
+          aggregations: [],
+          calculation: c,
+        });
+      }
+    }
   }
   private info(
     base: Measure,
@@ -103,10 +190,29 @@ export class FieldIndex extends Map<string, FieldInfo> {
   measureMap(): ReadonlyMap<string, Measure> {
     return this.measures;
   }
+  /** A calculation's check result against this index's model and report. */
+  check(id: string): Checked | undefined {
+    return this.analyzer.calculation(id);
+  }
 }
 
-export function fieldIndex(model: ModelDefinition, kinds?: MeasureKinds): FieldIndex {
-  return new FieldIndex(model, kinds);
+const refKeyOf = refKey;
+
+export function fieldIndex(
+  model: ModelDefinition,
+  kinds?: MeasureKinds,
+  calculations?: readonly Calculation[],
+): FieldIndex {
+  return new FieldIndex(model, kinds, calculations);
+}
+
+/** The fields a report can use: the model's, its calculations and the report's own. */
+export function reportFieldIndex(
+  model: ModelDefinition,
+  report: Pick<ReportDefinition, "calculations">,
+  kinds?: MeasureKinds,
+): FieldIndex {
+  return new FieldIndex(model, kinds, report.calculations ?? []);
 }
 
 /** A table's field ids, in column order. */

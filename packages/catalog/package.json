@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@duckdb/node-api": "2.0.1-r.1",
+    "@quackui/formula": "workspace:*",
     "@quackui/shared": "workspace:*"
   },
   "devDependencies": {

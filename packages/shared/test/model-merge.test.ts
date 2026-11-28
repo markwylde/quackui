@@ -276,3 +276,31 @@ test("discarding a competing binding retains edits to an existing dependent fiel
   expect(resolved.conflicts).toEqual([]);
   expect(resolved.draft.definition.measures).toEqual([{ ...existing, label: "Revised amount" }]);
 });
+
+test("calculations merge by id: one-sided edits and additions are kept, clashes conflict", () => {
+  const base = draft();
+  const calc = (id: string, formula: string) => ({
+    id,
+    label: id,
+    role: "measure" as const,
+    formula,
+  });
+  base.definition.calculations = [calc("mc:a", "[m:x]"), calc("mc:b", "[m:y]")];
+  const local = structuredClone(base);
+  const published = structuredClone(base);
+  local.definition.calculations = [
+    calc("mc:a", "[m:x] * 2"),
+    calc("mc:b", "[m:y] + 1"),
+    calc("mc:new", "[m:z]"),
+  ];
+  published.definition.calculations = [calc("mc:a", "[m:x]"), calc("mc:b", "[m:y] - 1")];
+  const merged = mergeModelDrafts(base, local, published);
+  const byId = new Map(merged.draft.definition.calculations?.map((c) => [c.id, c.formula]));
+  expect(byId.get("mc:a")).toBe("[m:x] * 2");
+  expect(byId.get("mc:new")).toBe("[m:z]");
+  expect(merged.conflicts.map((c) => c.key)).toContain("calculation:mc:b");
+  const chosen = mergeModelDrafts(base, local, published, { "calculation:mc:b": "local" });
+  expect(chosen.draft.definition.calculations?.find((c) => c.id === "mc:b")?.formula).toBe(
+    "[m:y] + 1",
+  );
+});

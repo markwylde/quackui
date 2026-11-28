@@ -380,6 +380,28 @@ export function mergeModelDrafts(
     }
   }
 
+  // Calculations merge by id: each side's edit wins over an unchanged other side (D3).
+  const calcsOf = (draft: MergeDraft) =>
+    new Map((draft.definition.calculations ?? []).map((c) => [c.id, c]));
+  const baseCalcs = calcsOf(base);
+  const localCalcs = calcsOf(local);
+  const publishedCalcs = calcsOf(published);
+  const calculations = [
+    ...new Set([...publishedCalcs.keys(), ...localCalcs.keys(), ...baseCalcs.keys()]),
+  ]
+    .map((id) => {
+      const around = publishedCalcs.get(id) ?? localCalcs.get(id) ?? baseCalcs.get(id);
+      return pick(
+        `calculation:${id}`,
+        `Calculation ${around?.label ?? id}`,
+        baseCalcs.get(id),
+        localCalcs.get(id),
+        publishedCalcs.get(id),
+      );
+    })
+    .filter((c) => c !== undefined);
+  if (calculations.length) definition.calculations = calculations;
+
   const baseReview = base.review ?? emptyInferenceReview();
   const localReview = local.review ?? emptyInferenceReview();
   const publishedReview = published.review ?? emptyInferenceReview();

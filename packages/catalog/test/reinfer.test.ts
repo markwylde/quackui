@@ -216,3 +216,47 @@ test("a replacement in an unsaved first draft starts with fresh source-scoped fi
   expect(result.review.dismissed).toEqual([dismissed]);
   expect(result.suggestions.some((entry) => entry.key === dismissed)).toBe(false);
 });
+
+test("re-inference keeps calculations and their ids; a broken one is flagged, not removed", async () => {
+  const { retail } = await smallSamples();
+  const catalogs = { store: retail };
+  const initial = initialDraft(catalogs, [stamp]);
+  const draft = structuredClone(initial.definition);
+  const amount = requireItem(
+    draft.measures,
+    (m) => m.column === "net_amount" && m.table.table === "sales",
+  );
+  const calc = {
+    id: "mc:double",
+    label: "Double net",
+    role: "measure" as const,
+    formula: `[${amount.id}] * 2`,
+  };
+  draft.calculations = [calc];
+  const kept = reconcileInference({ draft, sources: [binding], catalogs, stamps: [stamp] });
+  expect(kept.definition.calculations).toEqual([calc]);
+  expect(kept.problems.filter((p) => p.itemId === calc.id)).toEqual([]);
+
+  // The field is renamed to a column that doesn't exist: the calculation is flagged.
+  const renamed = structuredClone(draft);
+  requireItem(renamed.measures, (m) => m.id === amount.id).column = "net_amount_old";
+  const flagged = reconcileInference({
+    draft: renamed,
+    sources: [binding],
+    catalogs,
+    stamps: [stamp],
+  });
+  expect(flagged.definition.calculations).toEqual([calc]);
+  const removed = structuredClone(draft);
+  removed.measures = removed.measures.filter((m) => m.id !== amount.id);
+  const broken = reconcileInference({
+    draft: removed,
+    sources: [binding],
+    catalogs,
+    stamps: [stamp],
+  });
+  expect(broken.definition.calculations).toEqual([calc]);
+  expect(
+    broken.problems.some((p) => p.itemId === calc.id && p.code === "invalid_calculation"),
+  ).toBe(true);
+});

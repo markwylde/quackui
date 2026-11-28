@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
 import { CHART_PRESETS, ChartConfigV1Schema } from "./chart-config.ts";
 import { chartOptionBytes, chartOptionLimits } from "./chart-option-safety.ts";
 import { CHART_TEMPLATE_IDS, ChartBindingsSchema } from "./chart-templates.ts";
@@ -160,6 +161,8 @@ const ReportDefinitionObject = z
     blocks: z.array(BlockSchema).max(MAX_REPORT_BLOCKS),
     /** IANA zone that decides period dates for every viewer; absent means UTC. */
     timeZone: TimeZoneSchema.optional(),
+    /** The report's own calculations (add-calculated-fields); absent reads as none. */
+    calculations: z.array(CalculationSchema).max(CALC_LIMITS.reportCalculations).optional(),
   })
   .superRefine(({ blocks }, ctx) => {
     let bytes = 0;
@@ -281,7 +284,20 @@ export function writeFeaturesUsed(definition: unknown): string[] {
   const usesPeriod =
     filters(def.filters).some((f) => record(f)?.op === "in_period") ||
     blocks.some((b) => filters(record(b)?.filters).some((f) => record(f)?.op === "in_period"));
-  return usesPeriod || def.timeZone !== undefined ? ["relativeDates"] : [];
+  // Report calculations, or any reference to a model calculation (`mc:` ids).
+  const usesCalcs = filters(def.calculations).length > 0 || /"mc:/.test(JSON.stringify(definition));
+  return [
+    ...(usesPeriod || def.timeZone !== undefined ? ["relativeDates"] : []),
+    ...(usesCalcs ? ["calculations"] : []),
+  ];
+}
+
+/** Write features a stored or submitted model definition uses, read from raw JSON. */
+export function modelWriteFeaturesUsed(definition: unknown): string[] {
+  const def = record(definition);
+  return def && Array.isArray(def.calculations) && def.calculations.length > 0
+    ? ["calculations"]
+    : [];
 }
 
 export const CreateReportRequestSchema = z.object({

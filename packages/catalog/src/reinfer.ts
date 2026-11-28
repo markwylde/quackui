@@ -226,6 +226,8 @@ export function reconcileInference({
     (entry) => !modelItemTables(entry, draft).some((ref) => stale.has(ref.alias)),
   );
   for (const entry of retained) appendModelItem(definition, entry);
+  // Calculations are kept as they are, ids and all: a broken one is flagged, never removed.
+  if (draft.calculations?.length) definition.calculations = [...draft.calculations];
   const reserved = new Set([
     ...modelItems(draft).map((entry) => entry.item.id),
     ...review.offered.flatMap((entry) => entry.itemId ?? []),

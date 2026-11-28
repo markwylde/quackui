@@ -1,4 +1,4 @@
-import { blockQueries, fieldIndex, reportFilters, validateAnswer } from "@quackui/report";
+import { blockQueries, reportFieldIndex, reportFilters, validateAnswer } from "@quackui/report";
 import {
   type Block,
   type FilterValue,
@@ -96,7 +96,7 @@ export function answerProblem(
   model: ModelDefinition,
   answers: RunAnswers,
 ): { code: "invalid_answer" | "prompt_required"; message: string } | null {
-  const labels = fieldIndex(model);
+  const labels = reportFieldIndex(model, def);
   const promptLabel = (id: string) => {
     const f = def.filters.find((x) => x.id === id);
     return f?.prompt?.label ?? (f ? (labels.get(f.field)?.label ?? f.field) : id);
@@ -110,7 +110,7 @@ export function answerProblem(
       continue;
     }
     if (!values.length) continue;
-    const bad = validateAnswer(filter, values, model);
+    const bad = validateAnswer(filter, values, model, def);
     if (bad) return { code: "invalid_answer", message: `${promptLabel(id)}: ${bad}` };
   }
   const { waiting } = reportFilters(def, answers);
@@ -124,7 +124,7 @@ export function answerProblem(
 
 /** Labels a run's snapshot needs, from the pinned model version. */
 export function runLabels(def: ReportDefinition, model: ModelDefinition): RunLabels {
-  const index = fieldIndex(model);
+  const index = reportFieldIndex(model, def);
   const fields: Record<string, string> = {};
   for (const [id, f] of index) fields[id] = f.label;
   const prompts: Record<string, string> = {};

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@quackui/catalog": "workspace:*",
+    "@quackui/formula": "workspace:*",
     "@quackui/query": "workspace:*",
     "@quackui/report": "workspace:*",
     "@quackui/seed": "workspace:*",

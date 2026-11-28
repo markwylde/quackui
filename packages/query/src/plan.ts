@@ -16,7 +16,14 @@ import {
   todayIn,
 } from "@quackui/shared";
 import { type ResolvedRowFilter, resolveRowFilter } from "./rowfilter.ts";
-import { type NormalisedSpec, type Resolved, resolve, sortFilters } from "./spec.ts";
+import {
+  type NormalisedSpec,
+  type QDim,
+  type QMeasure,
+  type Resolved,
+  resolve,
+  sortFilters,
+} from "./spec.ts";
 
 /** The clock and zone periods resolve against. The server supplies the instant. */
 export type PeriodClock = { asOf: Date; timeZone?: string };
@@ -28,8 +35,8 @@ export type Pass = {
   root: TableRef;
   /** Tables to join, in an order where each one's parent comes first (root excluded). */
   joins: Join[];
-  /** Measures in this pass with their index in the query. */
-  measures: { index: number; measure: Measure }[];
+  /** Measures in this pass with their index among the plan's pass measures. */
+  measures: { index: number; measure: QMeasure }[];
   /** Set for latest-period passes of semi-additive measures. */
   latestOver?: Dimension;
   /** Tree of the pass root, for table aliases. */
@@ -200,7 +207,10 @@ export function plan(
 
   const filterDims = resolved.dimFilters.map((f) => f.dim);
   const baseDims = [...resolved.dims, ...filterDims];
-  const groupingTables = [...new Set(baseDims.map((d) => refKey(d.table)))];
+  /** Every table a dimension reads: a calculation reads all the tables of its formula. */
+  const dimTables = (d: QDim) => (d.tables ?? [d.table]).map(refKey);
+  const groupingTables = [...new Set(baseDims.flatMap(dimTables))];
+  const measureTables = (m: QMeasure) => (m.exprTables ?? [m.table]).map(refKey);
   const passes: Pass[] = [];
   const trees = new Map<string, Tree>();
   const treeFor = (root: TableRef) => {
@@ -218,7 +228,8 @@ export function plan(
     const plain = detailRoot(def, groupingTables, treeFor);
     if (!plain) {
       const [first, ...rest] = baseDims;
-      const other = rest.find((d) => refKey(d.table) !== refKey(first?.table as TableRef));
+      const other =
+        rest.find((d) => refKey(d.table) !== refKey(first?.table as TableRef)) ?? rest[0];
       add(
         "incompatible",
         `"${first?.label}" and "${other?.label ?? "the other fields"}" aren't connected by any join`,
@@ -263,19 +274,18 @@ export function plan(
   const requested = new Set(resolved.dims.map((d) => d.id));
   const dimById = new Map(def.dimensions.map((d) => [d.id, d]));
   const byKey = new Map<string, Pass>();
-  spec.measures.forEach((id, index) => {
-    const measure = resolved.measures.find((m) => m.id === id) as Measure;
+  resolved.measures.forEach((measure, index) => {
     const over =
       measure.additivity.kind === "semi_additive" && !requested.has(measure.additivity.over)
         ? dimById.get(measure.additivity.over)
         : undefined;
     let root = measure.table;
-    if (measure.aggregation === "count_distinct" && resolved.dimensionMeasureIds.has(id)) {
+    if (measure.aggregation === "count_distinct" && resolved.dimensionMeasureIds.has(measure.id)) {
       const tree = treeFor(root);
       // Also when only a rule table is out of reach: count through a table that reaches it.
       if ([...groupingTables, ...ruleTables].some((key) => !tree.refs.has(key))) {
         root =
-          detailRoot(def, [...groupingTables, ...ruleTables, refKey(measure.table)], treeFor)
+          detailRoot(def, [...groupingTables, ...ruleTables, ...measureTables(measure)], treeFor)
             ?.root ?? root;
       }
     }
@@ -294,21 +304,26 @@ export function plan(
     const tree = treeFor(pass.root);
     const needed = pass.latestOver ? [...baseDims, pass.latestOver] : baseDims;
     for (const d of needed) {
-      if (!tree.refs.has(refKey(d.table))) {
-        const m = (pass.measures[0] as { measure: Measure }).measure;
-        const alts = suggestCountMeasures(def, m, refKey(d.table));
+      if (dimTables(d).some((k) => !tree.refs.has(k))) {
+        const first = pass.measures[0] as { index: number; measure: QMeasure };
+        const m = first.measure;
+        const owner = resolved.owners.get(first.index);
+        const target = dimTables(d).find((k) => !tree.refs.has(k)) as string;
+        const alts = owner ? [] : suggestCountMeasures(def, m, target);
         const hint = alts.length ? `. Try ${formatOr(alts.map((a) => `"${a.label}"`))}` : "";
+        const toTable =
+          def.tables.find((t) => refKey(t.ref) === target)?.ref.table ?? d.table.table;
         add(
           "incompatible",
-          `"${d.label}" can't be combined with "${m.label}": no join leads from ${m.table.table} to ${d.table.table}${hint}`,
+          `"${d.label}" can't be combined with "${owner ?? m.label}": no join leads from ${m.table.table} to ${toTable}${hint}`,
           d.id,
         );
       }
     }
     const joins = joinsFor(tree, [
       ...new Set([
-        ...needed.map((d) => refKey(d.table)),
-        ...pass.measures.map(({ measure }) => refKey(measure.table)),
+        ...needed.flatMap(dimTables),
+        ...pass.measures.flatMap(({ measure }) => measureTables(measure)),
         ...ruleTables.filter((k) => tree.refs.has(k)),
       ]),
     ]);
