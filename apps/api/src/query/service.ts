@@ -631,8 +631,7 @@ export class QueryService {
 }
 
 /** Results carry the row scope only when row security is on for the model. */
-const scopeOf = (loaded: Loaded) =>
-  loaded.rows.restricted ? { rowScope: loaded.rows.scope } : {};
+const scopeOf = (loaded: Loaded) => (loaded.rows.restricted ? { rowScope: loaded.rows.scope } : {});
 
 /** Results only carry `resolvedPeriods` when the query had period filters. */
 const periodsOf = (resolvedPeriods: ResolvedPeriod[]) =>

@@ -44,8 +44,8 @@ compile(definition, catalogs, spec, { maxRows, asOf, rowFilter });
      tables, so it lists values on rows the caller may see. With no such root it is answered
      unfiltered only when every table the plan would read (root, intermediates and targets) is
      an open, dimension-role table; otherwise it is refused.
-   `none` needs no reachability: each pass and the outer query get `FALSE`, so even an ungrouped
-   aggregate returns zero rows.
+     `none` needs no reachability: each pass and the outer query get `FALSE`, so even an ungrouped
+     aggregate returns zero rows.
 6. **Render** (`sql.ts`):
    - `p<i>` CTE per pass: `FROM root t0 LEFT JOIN … GROUP BY` the requested dimensions, with the
      dimension filters and the row predicate `((a IN …) AND (b IN …)) OR (…)` in `WHERE`, so it

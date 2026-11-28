@@ -1,6 +1,5 @@
 /** Admin routes for row-level security on a model (add-row-level-security). */
 import {
-  type FilterValue,
   type ModelDefinition,
   PutRowRuleRequestSchema,
   PutRowSecurityRequestSchema,
@@ -8,6 +7,7 @@ import {
   type RowPreviewResponse,
   type RowSecurityResponse,
   refKey,
+  rowValueFits,
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { type Ctx, errors, type Handler, HttpError } from "../http.ts";
@@ -18,9 +18,9 @@ import {
   guardOverlaps,
   lockRowSecurity,
   overlapsOf,
+  rowWarnings,
   ruleDto,
   rulesOf,
-  rowWarnings,
 } from "./rowsecurity.ts";
 
 function uuidParam(params: Record<string, string>, key: string, what: string): string {
@@ -34,24 +34,6 @@ async function currentDefinition(sql: SQL, modelId: string): Promise<ModelDefini
   if (!snap) throw errors.notFound("Model not found");
   return snap.definition;
 }
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const fits = (kind: RowCondition["kind"], v: FilterValue) => {
-  switch (kind) {
-    case "number":
-      return typeof v === "number" && Number.isFinite(v);
-    case "boolean":
-      return typeof v === "boolean";
-    case "date":
-      return (
-        typeof v === "string" &&
-        DATE_RE.test(v) &&
-        new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v
-      );
-    case "text":
-      return typeof v === "string";
-  }
-};
 
 export async function rowSecurityOf(sql: SQL, modelId: string): Promise<RowSecurityResponse> {
   const def = await currentDefinition(sql, modelId);
@@ -88,9 +70,13 @@ export function rowSecurityRoutes(handler: Handler) {
           if (!m) throw errors.notFound("Model not found");
           const def = await currentDefinition(tx, id);
           const before = await rowSettings(tx, id);
-          const openTables = [...new Set(body.openTables ?? before.openTables)].sort();
           const roles = new Map(def.tables.map((t) => [refKey(t.ref), t.role]));
-          const bad = openTables.filter((k) => roles.get(k) !== "dimension");
+          const isOpenable = (k: string) => roles.get(k) === "dimension";
+          // Kept tables the current version no longer has as dimensions just drop out.
+          const openTables = [
+            ...new Set(body.openTables ?? before.openTables.filter(isOpenable)),
+          ].sort();
+          const bad = openTables.filter((k) => !isOpenable(k));
           if (bad.length)
             throw new HttpError(
               400,
@@ -98,14 +84,17 @@ export function rowSecurityRoutes(handler: Handler) {
               "Only dimension tables of the model can be open reference data",
               { tables: bad },
             );
+          const enabled = body.enabled ?? before.enabled;
           const changed =
-            before.enabled !== body.enabled ||
+            before.enabled !== enabled ||
             JSON.stringify(before.openTables.slice().sort()) !== JSON.stringify(openTables);
           if (!changed) return;
           await bumpRevision(tx, id, userId(ctx));
-          await tx`UPDATE model_row_security SET enabled = ${body.enabled},
+          await tx`UPDATE model_row_security SET enabled = ${enabled},
             open_tables = ${JSON.stringify(openTables)}::jsonb WHERE model_id = ${id}`;
-          if (body.enabled) await guardOverlaps(tx, id, body.acknowledgeOverlap, userId(ctx));
+          // Both ways: turning security off makes this model an unrestricted path to tables
+          // another secured model reads.
+          await guardOverlaps(tx, id, body.acknowledgeOverlap, userId(ctx));
         });
         return rowSecurityOf(sql, id);
       }),
@@ -130,8 +119,12 @@ export function rowSecurityRoutes(handler: Handler) {
               // Only dimensions on the model's own tables, never query or report fields.
               const d = dims.get(c.dimension);
               if (!d)
-                throw new HttpError(400, "bad_rule", `"${c.dimension}" isn't a dimension of this model`);
-              const wrong = c.values.find((v) => !fits(d.kind, v));
+                throw new HttpError(
+                  400,
+                  "bad_rule",
+                  `"${c.dimension}" isn't a dimension of this model`,
+                );
+              const wrong = c.values.find((v) => !rowValueFits(d.kind, v));
               if (wrong !== undefined)
                 throw new HttpError(
                   400,
@@ -187,4 +180,3 @@ export function rowSecurityRoutes(handler: Handler) {
     },
   };
 }
-

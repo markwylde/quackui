@@ -1,5 +1,6 @@
 /** Multi-pass planning: which table each pass starts from and which joins it needs. */
 import type { SourceCatalogs } from "@quackui/catalog/validate";
+import type { RowFilter } from "@quackui/shared";
 import {
   type Dimension,
   isValidTimeZone,
@@ -16,7 +17,6 @@ import {
 } from "@quackui/shared";
 import { type ResolvedRowFilter, resolveRowFilter } from "./rowfilter.ts";
 import { type NormalisedSpec, type Resolved, resolve, sortFilters } from "./spec.ts";
-import type { RowFilter } from "@quackui/shared";
 
 /** The clock and zone periods resolve against. The server supplies the instant. */
 export type PeriodClock = { asOf: Date; timeZone?: string };
@@ -243,7 +243,15 @@ export function plan(
       tableKeys: tableKeysOf(best.root, best.joins),
     });
     return {
-      plan: { spec, resolved, passes, dimensionsOnly: true, catalogs, resolvedPeriods, row: planRow },
+      plan: {
+        spec,
+        resolved,
+        passes,
+        dimensionsOnly: true,
+        catalogs,
+        resolvedPeriods,
+        row: planRow,
+      },
     };
   }
 

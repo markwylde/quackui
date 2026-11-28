@@ -50,10 +50,7 @@ describe("canonical row filter", () => {
     );
     const b = canonicalRowFilter(
       anyOf(
-        [
-          [cond("d:cname", ["C11"])],
-          [cond("d:pname", ["A", "B"]), cond("d:gname", ["G1"])],
-        ],
+        [[cond("d:cname", ["C11"])], [cond("d:pname", ["A", "B"]), cond("d:gname", ["G1"])]],
         [key("c"), key("p")],
       ),
     );
@@ -80,7 +77,10 @@ describe("row filter in every pass", () => {
     expect(await rows({ measures: ["m:qty"] }, UNRESTRICTED)).toEqual([[36]]);
     expect(await rows({ measures: ["m:qty"] }, anyOf([[cond("d:pname", ["A"])]]))).toEqual([[5]]);
     expect(
-      await rows({ dimensions: ["d:pname"], measures: ["m:qty"] }, anyOf([[cond("d:pname", ["A", "B"])]])),
+      await rows(
+        { dimensions: ["d:pname"], measures: ["m:qty"] },
+        anyOf([[cond("d:pname", ["A", "B"])]]),
+      ),
     ).toEqual([
       ["A", 5],
       ["B", 7],
@@ -121,7 +121,11 @@ describe("row filter in every pass", () => {
     const f = anyOf([[cond("d:pname", ["A"])]]);
     expect(
       await rows(
-        { measures: ["m:qty"], dimensions: ["d:pname"], filters: [{ field: "d:pname", op: "eq", values: ["B"] }] },
+        {
+          measures: ["m:qty"],
+          dimensions: ["d:pname"],
+          filters: [{ field: "d:pname", op: "eq", values: ["B"] }],
+        },
         f,
       ),
     ).toEqual([]);
@@ -170,6 +174,9 @@ describe("refusals", () => {
     expect(await refusal({ measures: ["m:qty"] }, rebound)).toBe("row_security_invalid");
     const rekinded = anyOf([[{ ...cond("d:pname", ["A"]), kind: "number" as const }]]);
     expect(await refusal({ measures: ["m:qty"] }, rekinded)).toBe("row_security_invalid");
+    // Values that don't fit the dimension's kind can't be applied either.
+    const wrongValue = anyOf([[cond("d:pname", [1])]]);
+    expect(await refusal({ measures: ["m:qty"] }, wrongValue)).toBe("row_security_invalid");
     // A spec field id can't stand in for a rule dimension.
     const derived = anyOf([[{ ...cond("d:pname", ["A"]), dimension: "m:qty" }]]);
     expect(await refusal({ measures: ["m:qty"] }, derived)).toBe("row_security_invalid");
@@ -201,7 +208,9 @@ describe("dimension-only queries and open tables", () => {
 
   test("an unconnected value list is refused unless every table it reads is open", async () => {
     const rule = [[cond("d:evkind", ["a"])]];
-    expect(await refusal({ dimensions: ["d:pname"] }, anyOf(rule))).toBe("row_security_unreachable");
+    expect(await refusal({ dimensions: ["d:pname"] }, anyOf(rule))).toBe(
+      "row_security_unreachable",
+    );
     const open = anyOf(rule, [key("p"), key("g")]);
     expect(await rows({ dimensions: ["d:pname"] }, open)).toEqual([["A"], ["B"], ["C"], ["D"]]);
     expect((await rows({ dimensions: ["d:pname", "d:gname"] }, open)).length).toBe(4);

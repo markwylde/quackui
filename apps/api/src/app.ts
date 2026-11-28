@@ -1,5 +1,5 @@
-import { rowSecurityRoutes } from "./access/rowroutes.ts";
 import { accessRoutes } from "./access/routes.ts";
+import { rowSecurityRoutes } from "./access/rowroutes.ts";
 import { authRoutes } from "./auth/routes.ts";
 import { sessionResolver } from "./auth/session.ts";
 import { healthRoutes } from "./health.ts";

@@ -1,4 +1,5 @@
 import {
+  type AcknowledgeOverlap,
   CHART_WRITE_VERSION,
   type ChangePasswordRequest,
   CLIENT_WRITE_FEATURES,
@@ -26,6 +27,8 @@ import {
   PrivateFolderListResponseSchema,
   type Problem,
   type PutFolderGrantsRequest,
+  type PutRowRuleRequest,
+  type PutRowSecurityRequest,
   type QueryBatchRequest,
   QueryBatchResponseSchema,
   QueryResultSchema,
@@ -34,6 +37,8 @@ import {
   RefreshModelResponseSchema,
   ReportListResponseSchema,
   ReportResponseSchema,
+  RowPreviewResponseSchema,
+  RowSecurityResponseSchema,
   type RunAnswers,
   RunListResponseSchema,
   RunResponseSchema,
@@ -230,13 +235,30 @@ export const api = {
     request(`/api/folders/${id}/grants`, FolderGrantsResponseSchema, { method: "PUT", body }),
   modelGrants: async (id: string) =>
     (await request(`/api/models/${id}/grants`, ModelGrantsResponseSchema)).grants,
-  setModelGrants: async (id: string, groupIds: string[]) =>
+  setModelGrants: async (id: string, groupIds: string[], acknowledgeOverlap?: AcknowledgeOverlap) =>
     (
       await request(`/api/models/${id}/grants`, ModelGrantsResponseSchema, {
         method: "PUT",
-        body: { groupIds },
+        body: { groupIds, ...(acknowledgeOverlap ? { acknowledgeOverlap } : {}) },
       })
     ).grants,
+  rowSecurity: (id: string) => request(`/api/models/${id}/row-security`, RowSecurityResponseSchema),
+  setRowSecurity: (id: string, body: PutRowSecurityRequest) =>
+    request(`/api/models/${id}/row-security`, RowSecurityResponseSchema, { method: "PUT", body }),
+  setRowRule: (id: string, groupId: string, body: PutRowRuleRequest) =>
+    request(`/api/models/${id}/row-rules/${groupId}`, RowSecurityResponseSchema, {
+      method: "PUT",
+      body,
+    }),
+  deleteRowRule: (id: string, groupId: string) =>
+    request(`/api/models/${id}/row-rules/${groupId}`, RowSecurityResponseSchema, {
+      method: "DELETE",
+    }),
+  rowPreview: (id: string, userId: string) =>
+    request(
+      `/api/models/${id}/row-security/preview?userId=${encodeURIComponent(userId)}`,
+      RowPreviewResponseSchema,
+    ),
 
   listGroups: async () => (await request("/api/groups", GroupListResponseSchema)).groups,
   getGroup: (id: string) => request(`/api/groups/${id}`, GroupDetailResponseSchema),

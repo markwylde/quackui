@@ -24,12 +24,12 @@ Requires change 1, `add-folders-and-permissions`.
 
 ## 4. Web and documentation
 
-- [ ] 4.1 Add the Row security editor, warnings, confirmations, overlap acknowledgement, preview and schedule ownership wording; verify component tests
-- [ ] 4.2 Add limited-data, no-data, refused-block and withheld-run states; verify component tests
-- [ ] 4.3 Extend browser commands; verify the command coverage test passes
-- [ ] 4.4 Document semantics, limits and rollback caution in the README; verify it covers D2, D5, D7, that the same data in another file is not detected as overlap, and the non-goals
+- [x] 4.1 Add the Row security editor, warnings, confirmations, overlap acknowledgement, preview and schedule ownership wording; verify component tests
+- [x] 4.2 Add limited-data, no-data, refused-block and withheld-run states; verify component tests
+- [x] 4.3 Extend browser commands; verify the command coverage test passes
+- [x] 4.4 Document semantics, limits and rollback caution in the README; verify it covers D2, D5, D7, that the same data in another file is not detected as overlap, and the non-goals
 
 ## 5. Integration
 
-- [ ] 5.1 Add a sentinel-row test over every data-returning route and browser data command as restricted and ruleless users; verify no sentinel appears
+- [x] 5.1 Add a sentinel-row test over every data-returning route and browser data command as restricted and ruleless users; verify no sentinel appears
 - [ ] 5.2 Run `scripts/test.sh`, typecheck, lint, `scripts/smoke.sh` and `scripts/e2e.sh`; verify all pass

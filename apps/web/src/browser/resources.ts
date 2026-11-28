@@ -8,8 +8,12 @@ import {
   ModelSummarySchema,
   PutFolderGrantsRequestSchema,
   PutModelGrantsRequestSchema,
+  PutRowRuleRequestSchema,
+  PutRowSecurityRequestSchema,
   ReportDetailSchema,
   ReportSummarySchema,
+  RowPreviewResponseSchema,
+  RowSecurityResponseSchema,
   RunAnswersSchema,
   RunStatusSchema,
   SchedulePreviewRequestSchema,
@@ -29,6 +33,7 @@ import {
   REPORTS_KEY,
   RUNS_KEY,
   reportKey,
+  rowSecurityKey,
   SOURCES_KEY,
   schedulesKey,
 } from "@/lib/keys";
@@ -638,15 +643,93 @@ define(
   "Groups with use of the model",
   "Changes who can see and query the model and its reports",
   { modelId: exampleId, groupIds: [exampleId] },
-  async ({ qc }, { modelId, groupIds }) => {
+  async ({ qc }, { modelId, groupIds, acknowledgeOverlap }) => {
     const result = await changed(
       qc,
       modelGrantsKey(modelId),
-      api.setModelGrants(modelId, groupIds),
+      api.setModelGrants(modelId, groupIds, acknowledgeOverlap),
     );
     await qc.invalidateQueries({ queryKey: MODELS_KEY });
     return result;
   },
+  admin,
+);
+const rowSecurityResult = {
+  description: "Row security of the model: on or off, rules per group, open tables, overlaps",
+  schema: RowSecurityResponseSchema,
+  relatedCommands: ["groups.list", "models.rowSecurity"],
+};
+define(
+  "models.rowSecurity",
+  model,
+  "Read a model's row security",
+  rowSecurityResult,
+  "Reads row security settings and rules",
+  { modelId: exampleId },
+  (_, { modelId }) => api.rowSecurity(modelId),
+  admin,
+);
+define(
+  "models.setRowSecurity",
+  model.extend(PutRowSecurityRequestSchema.shape),
+  "Turn row security on or off, or set open tables",
+  {
+    ...rowSecurityResult,
+    notes: [
+      "row_security_overlap lists models that read the same tables; send that list back as acknowledgeOverlap to go ahead.",
+      "Any change hides earlier runs' data from everyone but admins.",
+    ],
+  },
+  "Changes which rows non-admins see in every query of the model",
+  { modelId: exampleId, enabled: true },
+  async ({ qc }, { modelId, ...body }) => {
+    const result = await api.setRowSecurity(modelId, body);
+    qc.setQueryData(rowSecurityKey(modelId), result);
+    await qc.invalidateQueries({ queryKey: ["model", modelId], exact: true });
+    return result;
+  },
+  admin,
+);
+define(
+  "models.setRowRule",
+  model.extend({ groupId: id, rule: PutRowRuleRequestSchema }),
+  "Give a group a row rule on a model",
+  rowSecurityResult,
+  "Sets the group's rule: unrestricted, or allowed values of model dimensions",
+  {
+    modelId: exampleId,
+    groupId: exampleId,
+    rule: { conditions: [{ dimension: "d:retail.main.dim_store.country", values: ["Germany"] }] },
+  },
+  async ({ qc }, { modelId, groupId, rule }) => {
+    const result = await api.setRowRule(modelId, groupId, rule);
+    qc.setQueryData(rowSecurityKey(modelId), result);
+    return result;
+  },
+  admin,
+);
+define(
+  "models.deleteRowRule",
+  model.extend({ groupId: id }),
+  "Remove a group's row rule",
+  rowSecurityResult,
+  "Removes the rule: members then see rows only through their other groups",
+  { modelId: exampleId, groupId: exampleId },
+  async ({ qc }, { modelId, groupId }) => {
+    const result = await api.deleteRowRule(modelId, groupId);
+    qc.setQueryData(rowSecurityKey(modelId), result);
+    return result;
+  },
+  admin,
+);
+define(
+  "models.previewRowAccess",
+  model.extend({ userId: id }),
+  "Preview a user's rows of a model",
+  { description: "The user's scope and effective row filter", schema: RowPreviewResponseSchema },
+  "Reads the user's effective row filter",
+  { modelId: exampleId, userId: exampleId },
+  (_, { modelId, userId }) => api.rowPreview(modelId, userId),
   admin,
 );
 

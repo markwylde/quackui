@@ -1,8 +1,8 @@
 /** Row-level security: rules, effective row filters and the admin API (add-row-level-security). */
 import { z } from "zod";
 import { DIMENSION_KINDS, TableRefSchema } from "./models.ts";
-import { FilterValueSchema, RowScopeSchema } from "./query.ts";
 import { AcknowledgeOverlapSchema } from "./overlap.ts";
+import { FilterValueSchema, RowScopeSchema } from "./query.ts";
 
 export { type AcknowledgeOverlap, AcknowledgeOverlapSchema } from "./overlap.ts";
 
@@ -11,6 +11,26 @@ export { type RowScope, RowScopeSchema } from "./query.ts";
 export const ROW_RULE_MAX_CONDITIONS = 10;
 export const ROW_RULE_MAX_VALUES = 1000;
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** Whether a rule value fits a dimension kind; a rule with one that doesn't can't be applied. */
+export function rowValueFits(kind: (typeof DIMENSION_KINDS)[number], v: unknown): boolean {
+  switch (kind) {
+    case "number":
+      return typeof v === "number" && Number.isFinite(v);
+    case "boolean":
+      return typeof v === "boolean";
+    case "date":
+      return (
+        typeof v === "string" &&
+        DATE_RE.test(v) &&
+        !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) &&
+        new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v
+      );
+    case "text":
+      return typeof v === "string";
+  }
+  return false;
+}
 
 /** One allow-list condition, bound to the table, column and kind of its model dimension (D9). */
 export const RowConditionSchema = z.object({
@@ -83,7 +103,6 @@ export const OverlapSchema = OverlapTableSchema.extend({
 });
 export type Overlap = z.infer<typeof OverlapSchema>;
 
-
 /** A fact that can't reach a rule dimension: its queries are refused for users with that rule. */
 export const RowWarningSchema = z.object({
   groupId: z.uuid(),
@@ -103,7 +122,8 @@ export const RowSecurityResponseSchema = z.object({
 export type RowSecurityResponse = z.infer<typeof RowSecurityResponseSchema>;
 
 export const PutRowSecurityRequestSchema = z.object({
-  enabled: z.boolean(),
+  /** Left out, it stays as it is (so saving open tables can't undo another admin's switch). */
+  enabled: z.boolean().optional(),
   openTables: z.array(z.string().min(1).max(1000)).max(500).optional(),
   acknowledgeOverlap: AcknowledgeOverlapSchema.optional(),
 });

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { QuerySpecSchema } from "@quackui/shared";
-import { UNRESTRICTED } from "@quackui/shared";
+import { QuerySpecSchema, UNRESTRICTED } from "@quackui/shared";
 import { compile } from "../src/index.ts";
 import { query, runSql, sampleModel } from "./fixtures.ts";
 

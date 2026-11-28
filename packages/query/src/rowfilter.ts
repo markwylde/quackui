@@ -6,6 +6,7 @@ import {
   type RowCondition,
   type RowFilter,
   refKey,
+  rowValueFits,
 } from "@quackui/shared";
 
 const stable = (v: unknown) => JSON.stringify(v);
@@ -74,7 +75,8 @@ export function resolveRowFilter(
         !dim ||
         refKey(dim.table) !== refKey(c.table) ||
         dim.column !== c.column ||
-        dim.kind !== c.kind
+        dim.kind !== c.kind ||
+        !c.values.every((v) => rowValueFits(dim.kind, v))
       )
         return { invalid: true };
       tables.add(refKey(dim.table));

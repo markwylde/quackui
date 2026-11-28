@@ -11,11 +11,12 @@ import {
   type RowRule,
   type RowWarning,
   refKey,
+  rowValueFits,
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { LOCKS } from "../db.ts";
 import { HttpError } from "../http.ts";
-import { conditionsOf } from "./rows.ts";
+import { conditionsOf, rowSettings } from "./rows.ts";
 
 type RuleRow = {
   group_id: string;
@@ -25,8 +26,7 @@ type RuleRow = {
 };
 
 /** Serialise enable, grant and model save so overlap checks can't race (D11). */
-export const lockRowSecurity = (tx: SQL) =>
-  tx`SELECT pg_advisory_xact_lock(${LOCKS.rowSecurity})`;
+export const lockRowSecurity = (tx: SQL) => tx`SELECT pg_advisory_xact_lock(${LOCKS.rowSecurity})`;
 
 /** Make sure the settings row exists, then bump the policy revision: every change does. */
 export async function bumpRevision(tx: SQL, modelId: string, userId: string | null) {
@@ -120,6 +120,19 @@ export async function guardRules(
       { removed: list(removed), changed: list(changed) },
     );
   }
+  // A rebind to another kind keeps the values, so they must fit the new kind.
+  for (const r of rules)
+    for (const c of conditionsOf(r.conditions)) {
+      const d = next.dimensions.find((x) => x.id === c.dimension);
+      const wrong = d && c.values.find((v) => !rowValueFits(d.kind, v));
+      if (d && wrong !== undefined)
+        throw new HttpError(
+          409,
+          "row_rule_conflict",
+          `The row rule of ${r.group_name} allows ${JSON.stringify(wrong)}, which isn't a ${d.kind} value for "${d.label}"; change the rule first`,
+          { removed: [], changed: [], kind: [{ dimension: c.dimension, groups: [r.group_name] }] },
+        );
+    }
   let rebound = false;
   for (const r of rules) {
     const conds = conditionsOf(r.conditions);
@@ -139,6 +152,22 @@ export async function guardRules(
     }
   }
   if (rebound) await bumpRevision(tx, modelId, userId);
+}
+
+/** On model save: open tables the new version no longer has as dimensions drop out (D5). */
+export async function pruneOpenTables(
+  tx: SQL,
+  modelId: string,
+  next: ModelDefinition,
+  userId: string | null,
+) {
+  const before = await rowSettings(tx, modelId);
+  const dims = new Set(next.tables.filter((t) => t.role === "dimension").map((t) => refKey(t.ref)));
+  const kept = before.openTables.filter((k) => dims.has(k));
+  if (kept.length === before.openTables.length) return;
+  await bumpRevision(tx, modelId, userId);
+  await tx`UPDATE model_row_security SET open_tables = ${JSON.stringify(kept)}::jsonb
+    WHERE model_id = ${modelId}`;
 }
 
 type OverlapRow = {

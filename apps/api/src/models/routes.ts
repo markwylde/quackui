@@ -27,7 +27,12 @@ import {
 import type { SQL } from "bun";
 import { type Actor, isAdmin, requireModel, usableModels, usableSources } from "../access/index.ts";
 import { rowAccess } from "../access/rows.ts";
-import { guardOverlaps, guardRules, lockRowSecurity } from "../access/rowsecurity.ts";
+import {
+  guardOverlaps,
+  guardRules,
+  lockRowSecurity,
+  pruneOpenTables,
+} from "../access/rowsecurity.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { catalogOf, parseJson, type SourceWithCatalogRow, UUID_RE } from "../sources/repo.ts";
 
@@ -449,7 +454,14 @@ export function modelRoutes(handler: Handler) {
             if (m.current_version !== body.expectedVersion)
               throw versionConflict(m.current_version);
             // Rules must still name this version's dimensions, with the same bindings (D9).
-            await guardRules(tx, id, body.definition, body.confirmRowRules ?? [], ctx.user?.id ?? null);
+            await guardRules(
+              tx,
+              id,
+              body.definition,
+              body.confirmRowRules ?? [],
+              ctx.user?.id ?? null,
+            );
+            await pruneOpenTables(tx, id, body.definition, ctx.user?.id ?? null);
             const history = await historyOf(tx, id);
             const previous = history[0]?.sources ?? [];
             const renamed = body.sources.flatMap((b) => {

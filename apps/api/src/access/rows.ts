@@ -13,7 +13,7 @@ import {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { parseJson } from "../sources/repo.ts";
-import { type Actor, isAdmin, loadActor, reportLevel, userGroups, VIEW } from "./index.ts";
+import { type Actor, isAdmin, loadActor, reportLevel, VIEW } from "./index.ts";
 
 export type RowAccess = {
   /** Row security is on for the model, however many rules it has. */
@@ -51,7 +51,8 @@ export async function rowSettings(sql: SQL, modelId: string): Promise<RowSecurit
   };
 }
 
-export const conditionsOf = (raw: unknown) => (parseJson<RowCondition[]>(raw) ?? []) as RowCondition[];
+export const conditionsOf = (raw: unknown) =>
+  (parseJson<RowCondition[]>(raw) ?? []) as RowCondition[];
 
 /** The key every user holds while a model's row security has never been changed. */
 export const unsecuredKey = (modelId: string) => sha256(JSON.stringify(["unsecured", modelId]));
@@ -63,13 +64,22 @@ export const unsecuredKey = (modelId: string) => sha256(JSON.stringify(["unsecur
  */
 function securityIdentity(snapshot: ModelSnapshot, rules: RuleRow[]) {
   const def = snapshot.definition;
-  const ruleDims = new Set(rules.flatMap((r) => conditionsOf(r.conditions).map((c) => c.dimension)));
+  const ruleDims = new Set(
+    rules.flatMap((r) => conditionsOf(r.conditions).map((c) => c.dimension)),
+  );
   const dims = new Map(def.dimensions.map((d) => [d.id, d]));
   return {
     bindings: sorted(snapshot.bindings.map((b) => [b.alias, b.source_id])),
-    tables: sorted(def.tables.filter((t) => t.role !== "ignored").map((t) => [refKey(t.ref), t.role])),
+    tables: sorted(
+      def.tables.filter((t) => t.role !== "ignored").map((t) => [refKey(t.ref), t.role]),
+    ),
     joins: sorted(
-      def.joins.map((j) => [refKey(j.from.table), j.from.columns, refKey(j.to.table), j.to.columns]),
+      def.joins.map((j) => [
+        refKey(j.from.table),
+        j.from.columns,
+        refKey(j.to.table),
+        j.to.columns,
+      ]),
     ),
     ruleDimensions: sorted(
       [...ruleDims].map((id) => {
@@ -87,15 +97,34 @@ export async function rowAccessFor(
   modelId: string,
   snapshot: ModelSnapshot,
 ): Promise<RowAccess> {
-  const settings = await rowSettings(sql, modelId);
-  const rules: RuleRow[] = await sql`
-    SELECT group_id, unrestricted, conditions FROM model_row_rules WHERE model_id = ${modelId}`;
+  // Settings, rules and memberships come from one statement, so one snapshot: a rule change and
+  // a membership change between separate reads can't combine into a scope the user never held.
+  const [row]: { settings: unknown; rules: unknown; groups: unknown }[] = await sql`
+    SELECT
+      (SELECT json_build_object('enabled', s.enabled, 'open_tables', s.open_tables,
+         'policy_revision', s.policy_revision)
+       FROM model_row_security s WHERE s.model_id = ${modelId}) AS settings,
+      (SELECT coalesce(json_agg(json_build_object('group_id', r.group_id,
+         'unrestricted', r.unrestricted, 'conditions', r.conditions)), '[]'::json)
+       FROM model_row_rules r WHERE r.model_id = ${modelId}) AS rules,
+      (SELECT coalesce(json_agg(g.id), '[]'::json) FROM (
+         SELECT id FROM groups WHERE builtin
+         UNION SELECT group_id FROM group_members WHERE user_id = ${user.id}) g) AS groups`;
+  const raw = parseJson<{ enabled: boolean; open_tables: unknown; policy_revision: number }>(
+    row?.settings,
+  );
+  const settings: RowSecuritySettings = {
+    enabled: raw?.enabled ?? false,
+    openTables: (parseJson<string[]>(raw?.open_tables) ?? []) as string[],
+    revision: raw?.policy_revision ?? 0,
+  };
+  const rules = (parseJson<RuleRow[]>(row?.rules) ?? []) as RuleRow[];
   let filter: RowFilter = { kind: "unrestricted" };
   if (settings.enabled && !isAdmin(user)) {
     const groups = new Set(
-      ((await userGroups(sql, user.id)) as { id: string }[]).map((g) => g.id),
+      ((parseJson<string[]>(row?.groups) ?? []) as string[]).map((g) => g.toLowerCase()),
     );
-    const mine = rules.filter((r) => groups.has(r.group_id));
+    const mine = rules.filter((r) => groups.has(String(r.group_id).toLowerCase()));
     if (!mine.some((r) => r.unrestricted))
       filter = canonicalRowFilter({
         kind: "anyOf",
@@ -109,12 +138,7 @@ export async function rowAccessFor(
     settings.revision === 0
       ? unsecuredKey(modelId)
       : sha256(
-          JSON.stringify([
-            modelId,
-            filter,
-            settings.revision,
-            securityIdentity(snapshot, rules),
-          ]),
+          JSON.stringify([modelId, filter, settings.revision, securityIdentity(snapshot, rules)]),
         );
   return { restricted: settings.enabled, scope, filter, accessKey };
 }

@@ -61,7 +61,12 @@ describe.skipIf(!hasDb)("row-level security", () => {
   async function user(role: "admin" | "editor" | "viewer"): Promise<U> {
     const email = `${role}-${crypto.randomUUID().slice(0, 8)}@x.io`;
     const r = await req("/api/users", {
-      json: { email, displayName: `${role} ${email.slice(-12, -5)}`, role, password: "password-123" },
+      json: {
+        email,
+        displayName: `${role} ${email.slice(-12, -5)}`,
+        role,
+        password: "password-123",
+      },
       cookie: admin(),
     });
     const { user: u } = await readJson(r);
@@ -74,7 +79,11 @@ describe.skipIf(!hasDb)("row-level security", () => {
     return id;
   }
   const setRule = (groupId: string, rule: unknown, modelId = model) =>
-    req(`/api/models/${modelId}/row-rules/${groupId}`, { method: "PUT", json: rule, cookie: admin() });
+    req(`/api/models/${modelId}/row-rules/${groupId}`, {
+      method: "PUT",
+      json: rule,
+      cookie: admin(),
+    });
   const security = (json: unknown, modelId = model) =>
     req(`/api/models/${modelId}/row-security`, { method: "PUT", json, cookie: admin() });
   const query = (cookie: string, spec: unknown, cache: "use" | "refresh" = "use") =>
@@ -165,26 +174,34 @@ describe.skipIf(!hasDb)("row-level security", () => {
       cookie: admin(),
     });
     report = (await readJson(r)).report.id;
-  });
-  afterAll(() => app.close());
+  }, 60_000);
+  afterAll(() => app?.close());
 
   describe("rules and settings", () => {
     test("only admins read or change rules and settings", async () => {
       for (const cookie of [uk.cookie, none.cookie]) {
         expect((await req(`/api/models/${model}/row-security`, { cookie })).status).toBe(403);
         expect(
-          (await req(`/api/models/${model}/row-security`, { method: "PUT", json: { enabled: true }, cookie }))
+          (
+            await req(`/api/models/${model}/row-security`, {
+              method: "PUT",
+              json: { enabled: true },
+              cookie,
+            })
+          ).status,
+        ).toBe(403);
+        expect(
+          (
+            await req(`/api/models/${model}/row-rules/${ukGroup}`, {
+              method: "PUT",
+              json: { unrestricted: true },
+              cookie,
+            })
+          ).status,
+        ).toBe(403);
+        expect(
+          (await req(`/api/models/${model}/row-security/preview?userId=${uk.id}`, { cookie }))
             .status,
-        ).toBe(403);
-        expect(
-          (await req(`/api/models/${model}/row-rules/${ukGroup}`, {
-            method: "PUT",
-            json: { unrestricted: true },
-            cookie,
-          })).status,
-        ).toBe(403);
-        expect(
-          (await req(`/api/models/${model}/row-security/preview?userId=${uk.id}`, { cookie })).status,
         ).toBe(403);
       }
     });
@@ -214,7 +231,9 @@ describe.skipIf(!hasDb)("row-level security", () => {
       ];
       for (const b of bad) expect((await setRule(ukGroup, b)).status).toBe(400);
       const r0 = await revision();
-      const ok = await body(setRule(ukGroup, { conditions: [{ dimension: country, values: [UK] }] }));
+      const ok = await body(
+        setRule(ukGroup, { conditions: [{ dimension: country, values: [UK] }] }),
+      );
       const rule = ok.rules.find((r: { groupId: string }) => r.groupId === ukGroup);
       expect(rule.conditions[0]).toMatchObject({
         dimension: country,
@@ -251,12 +270,18 @@ describe.skipIf(!hasDb)("row-level security", () => {
     });
 
     test("preview shows a user's effective filter", async () => {
-      const p = await body(req(`/api/models/${model}/row-security/preview?userId=${uk.id}`, { cookie: admin() }));
+      const p = await body(
+        req(`/api/models/${model}/row-security/preview?userId=${uk.id}`, { cookie: admin() }),
+      );
       expect(p.scope).toBe("limited");
       expect(p.filter.rules).toHaveLength(1);
-      const n = await body(req(`/api/models/${model}/row-security/preview?userId=${none.id}`, { cookie: admin() }));
+      const n = await body(
+        req(`/api/models/${model}/row-security/preview?userId=${none.id}`, { cookie: admin() }),
+      );
       expect([n.scope, n.filter]).toEqual(["none", { kind: "none" }]);
-      const f = await body(req(`/api/models/${model}/row-security/preview?userId=${free.id}`, { cookie: admin() }));
+      const f = await body(
+        req(`/api/models/${model}/row-security/preview?userId=${free.id}`, { cookie: admin() }),
+      );
       expect(f.scope).toBe("unrestricted");
     });
   });
@@ -288,7 +313,9 @@ describe.skipIf(!hasDb)("row-level security", () => {
 
     test("no applicable rule: zero rows, scope none; roles don't bypass", async () => {
       expect(await rows(none.cookie, { measures: [qty] })).toEqual([]);
-      const r = await readJson(await query(none.cookie, { dimensions: [category], measures: [qty] }));
+      const r = await readJson(
+        await query(none.cookie, { dimensions: [category], measures: [qty] }),
+      );
       expect([r.rows, r.rowScope]).toEqual([[], "none"]);
       const ed = await user("editor");
       expect(await rows(ed.cookie, { measures: [qty] })).toEqual([]);
@@ -315,8 +342,8 @@ describe.skipIf(!hasDb)("row-level security", () => {
       const batch = await body(
         req(`/api/models/${model}/query/batch`, {
           json: {
-            expectedModelVersion: (await body(req(`/api/models/${model}`, { cookie: admin() }))).model
-              .currentVersion,
+            expectedModelVersion: (await body(req(`/api/models/${model}`, { cookie: admin() })))
+              .model.currentVersion,
             specs: [{ measures: [qty] }, { measures: [inventoryMeasure] }],
           },
           cookie: uk.cookie,
@@ -330,7 +357,10 @@ describe.skipIf(!hasDb)("row-level security", () => {
 
     test("SQL preview carries the caller's filter only", async () => {
       const p = await body(
-        req(`/api/models/${model}/query/sql`, { json: { spec: { measures: [qty] } }, cookie: uk.cookie }),
+        req(`/api/models/${model}/query/sql`, {
+          json: { spec: { measures: [qty] } },
+          cookie: uk.cookie,
+        }),
       );
       expect(p.params).toContain(UK);
       expect(p.params).not.toContain(US);
@@ -359,8 +389,12 @@ describe.skipIf(!hasDb)("row-level security", () => {
     });
 
     test("model detail carries the caller's scope", async () => {
-      expect((await body(req(`/api/models/${model}`, { cookie: uk.cookie }))).rowScope).toBe("limited");
-      expect((await body(req(`/api/models/${model}`, { cookie: none.cookie }))).rowScope).toBe("none");
+      expect((await body(req(`/api/models/${model}`, { cookie: uk.cookie }))).rowScope).toBe(
+        "limited",
+      );
+      expect((await body(req(`/api/models/${model}`, { cookie: none.cookie }))).rowScope).toBe(
+        "none",
+      );
       expect((await body(req(`/api/models/${model}`, { cookie: admin() }))).rowScope).toBe(
         "unrestricted",
       );
@@ -391,9 +425,9 @@ describe.skipIf(!hasDb)("row-level security", () => {
       expect(ok.status).toBe(200);
       expect(await revision()).toBeGreaterThan(r0);
       const s = await body(req(`/api/models/${model}/row-security`, { cookie: admin() }));
-      expect(s.rules.find((x: { groupId: string }) => x.groupId === ukGroup).conditions[0].column).toBe(
-        "region",
-      );
+      expect(
+        s.rules.find((x: { groupId: string }) => x.groupId === ukGroup).conditions[0].column,
+      ).toBe("region");
       // Back to the country column.
       const back = await saveModel(
         model,
@@ -427,7 +461,9 @@ describe.skipIf(!hasDb)("row-level security", () => {
       expect(list.groups.find((x: { id: string }) => x.id === g).rowRuleCount).toBe(1);
       expect((await rows(temp.cookie, { measures: [qty] })).length).toBe(1);
       const r0 = await revision();
-      expect((await req(`/api/groups/${g}`, { method: "DELETE", cookie: admin() })).status).toBe(204);
+      expect((await req(`/api/groups/${g}`, { method: "DELETE", cookie: admin() })).status).toBe(
+        204,
+      );
       expect(await revision()).toBe(r0 + 1);
       expect(await rows(temp.cookie, { measures: [qty] })).toEqual([]);
     });
@@ -443,7 +479,9 @@ describe.skipIf(!hasDb)("row-level security", () => {
       expect(Object.keys(v.stats.columns).some((k) => k.endsWith(".sales"))).toBe(false);
       expect(v.withheldStats).toContain("main.sales");
       const a = await body(req(`/api/sources/${s.id}`, { cookie: admin() }));
-      expect(a.catalog.tables.find((t: { name: string }) => t.name === "sales").rowCount).toBeGreaterThan(0);
+      expect(
+        a.catalog.tables.find((t: { name: string }) => t.name === "sales").rowCount,
+      ).toBeGreaterThan(0);
       expect(a.withheldStats).toBeUndefined();
     });
   });
@@ -455,7 +493,9 @@ describe.skipIf(!hasDb)("row-level security", () => {
         ...d,
         tables: d.tables.map((t) => (t.ref.table === "returns" ? { ...t, role: "ignored" } : t)),
         measures: d.measures.filter((m) => m.table.table !== "returns"),
-        joins: d.joins.filter((j) => j.from.table.table !== "returns" && j.to.table.table !== "returns"),
+        joins: d.joins.filter(
+          (j) => j.from.table.table !== "returns" && j.to.table.table !== "returns",
+        ),
         dimensions: d.dimensions.filter((x) => x.table.table !== "returns"),
       }));
       const r = await req(`/api/models/${twin}/grants`, {
@@ -470,7 +510,9 @@ describe.skipIf(!hasDb)("row-level security", () => {
         otherModelId: string;
         table: string;
       }[];
-      expect(overlaps.every((o) => o.securedModelId === model && o.otherModelId === twin)).toBe(true);
+      expect(overlaps.every((o) => o.securedModelId === model && o.otherModelId === twin)).toBe(
+        true,
+      );
       expect(overlaps.map((o) => o.table)).toContain("sales");
       expect(overlaps.map((o) => o.table)).not.toContain("returns");
       const ok = await req(`/api/models/${twin}/grants`, {
@@ -516,7 +558,11 @@ describe.skipIf(!hasDb)("row-level security", () => {
       });
       // `other` overlaps both secured Retail (needs ack on grant) — acknowledge that first.
       const g = await readJson(
-        await req(`/api/models/${other}/grants`, { method: "PUT", json: { groupIds: [everyone] }, cookie: admin() }),
+        await req(`/api/models/${other}/grants`, {
+          method: "PUT",
+          json: { groupIds: [everyone] },
+          cookie: admin(),
+        }),
       );
       expect(g.error.code).toBe("row_security_overlap");
       await req(`/api/models/${other}/grants`, {
@@ -527,11 +573,16 @@ describe.skipIf(!hasDb)("row-level security", () => {
       const r = await security({ enabled: true }, twin);
       const b = await readJson(r);
       expect([r.status, b.error.code]).toEqual([409, "row_security_overlap"]);
-      expect(b.error.details.overlaps.every((o: { otherModelId: string }) => o.otherModelId === other)).toBe(
-        true,
+      expect(
+        b.error.details.overlaps.every((o: { otherModelId: string }) => o.otherModelId === other),
+      ).toBe(true);
+      expect(
+        (await body(req(`/api/models/${twin}/row-security`, { cookie: admin() }))).enabled,
+      ).toBe(false);
+      const ok = await security(
+        { enabled: true, acknowledgeOverlap: b.error.details.overlaps },
+        twin,
       );
-      expect((await body(req(`/api/models/${twin}/row-security`, { cookie: admin() }))).enabled).toBe(false);
-      const ok = await security({ enabled: true, acknowledgeOverlap: b.error.details.overlaps }, twin);
       expect(ok.status).toBe(200);
       await security({ enabled: false }, twin);
     });
@@ -541,7 +592,11 @@ describe.skipIf(!hasDb)("row-level security", () => {
       const b = await createModel("Race B");
       const [enable, grant] = await Promise.all([
         security({ enabled: true }, a),
-        req(`/api/models/${b}/grants`, { method: "PUT", json: { groupIds: [deGroup] }, cookie: admin() }),
+        req(`/api/models/${b}/grants`, {
+          method: "PUT",
+          json: { groupIds: [deGroup] },
+          cookie: admin(),
+        }),
       ]);
       // B also overlaps the secured Retail, so the grant is refused either way; then A's enable
       // and B's grant must not both have succeeded unacknowledged.
@@ -656,15 +711,19 @@ describe.skipIf(!hasDb)("row-level security", () => {
     });
 
     test("a scheduled run uses the owner's rows", async () => {
-      const id = await app.runs.start(report, {}, {
-        kind: "schedule",
-        scheduleId: null as unknown as string,
-        scheduleName: "Daily",
-        scheduledFor: null,
-        jobId: crypto.randomUUID(),
-        ownerId: uk.id,
-        timeZone: "UTC",
-      });
+      const id = await app.runs.start(
+        report,
+        {},
+        {
+          kind: "schedule",
+          scheduleId: null as unknown as string,
+          scheduleName: "Daily",
+          scheduledFor: null,
+          jobId: crypto.randomUUID(),
+          ownerId: uk.id,
+          timeZone: "UTC",
+        },
+      );
       const run = await finished(id);
       // The owner must be able to edit schedules: a UK editor can.
       expect(run.status).toBe("succeeded");
@@ -691,15 +750,19 @@ describe.skipIf(!hasDb)("row-level security", () => {
       });
       expect(saved.status).toBe(200);
       const [after] = await app.sql`SELECT owner_id FROM report_schedules WHERE id = ${sid}`;
-      const id = await app.runs.start(report, {}, {
-        kind: "schedule",
-        scheduleId: sid,
-        scheduleName: "Nightly",
-        scheduledFor: null,
-        jobId: crypto.randomUUID(),
-        ownerId: after.owner_id,
-        timeZone: "UTC",
-      });
+      const id = await app.runs.start(
+        report,
+        {},
+        {
+          kind: "schedule",
+          scheduleId: sid,
+          scheduleName: "Nightly",
+          scheduledFor: null,
+          jobId: crypto.randomUUID(),
+          ownerId: after.owner_id,
+          timeZone: "UTC",
+        },
+      );
       await until(async () => {
         const [r] = await app.sql`SELECT status FROM report_runs WHERE id = ${id}`;
         return r.status !== "queued" && r.status !== "running";
@@ -745,7 +808,9 @@ describe.skipIf(!hasDb)("row-level security", () => {
       await setRule(ukGroup, { conditions: [{ dimension: country, values: [UK, US] }] });
       const k1 = await key();
       expect(k1).not.toBe(k0);
-      const dimTable = def.tables.find((t) => t.role === "dimension" && t.ref.table === "dim_promotion");
+      const dimTable = def.tables.find(
+        (t) => t.role === "dimension" && t.ref.table === "dim_promotion",
+      );
       await security({ enabled: true, openTables: [`retail.main.${dimTable?.ref.table}`] });
       const k2 = await key();
       expect(k2).not.toBe(k1);
@@ -782,5 +847,207 @@ describe.skipIf(!hasDb)("row-level security", () => {
       expect([b.restricted, b.scope]).toEqual([false, "unrestricted"]);
       expect(b.accessKey).not.toBe(a.accessKey);
     });
+  });
+
+  describe("settings stay consistent", () => {
+    /** Sends `call`, and again with the overlaps it was refused for. */
+    async function acked(call: (ack?: unknown) => Promise<Response>) {
+      const r = await call();
+      if (r.status !== 409) return r;
+      const b = await readJson(r);
+      expect(b.error.code).toBe("row_security_overlap");
+      return call(b.error.details.overlaps);
+    }
+
+    test("saving only open tables keeps the switch as it is", async () => {
+      const m = await createModel("Switch kept");
+      expect(
+        (await acked((ack) => security({ enabled: true, acknowledgeOverlap: ack }, m))).status,
+      ).toBe(200);
+      const store = def.tables.find((t) => t.ref.table === "dim_store");
+      if (!store) throw new Error("no dim_store");
+      const key = `${store.ref.alias}.${store.ref.schema}.${store.ref.table}`;
+      const r = await body(security({ openTables: [key] }, m));
+      expect([r.enabled, r.openTables]).toEqual([true, [key]]);
+    });
+
+    test("turning security off is refused while it opens an unacknowledged path", async () => {
+      const m = await createModel("Twin off");
+      expect(
+        (await acked((ack) => security({ enabled: true, acknowledgeOverlap: ack }, m))).status,
+      ).toBe(200);
+      const grant = await acked((ack) =>
+        req(`/api/models/${m}/grants`, {
+          method: "PUT",
+          json: { groupIds: [everyone], ...(ack ? { acknowledgeOverlap: ack } : {}) },
+          cookie: admin(),
+        }),
+      );
+      expect(grant.status).toBe(200);
+      const off = await security({ enabled: false }, m);
+      const b = await readJson(off);
+      expect([off.status, b.error.code]).toEqual([409, "row_security_overlap"]);
+      expect(
+        b.error.details.overlaps.some(
+          (o: { securedModelId: string; otherModelId: string }) =>
+            o.securedModelId === model && o.otherModelId === m,
+        ),
+      ).toBe(true);
+      expect((await body(req(`/api/models/${m}/row-security`, { cookie: admin() }))).enabled).toBe(
+        true,
+      );
+      const ok = await security(
+        { enabled: false, acknowledgeOverlap: b.error.details.overlaps },
+        m,
+      );
+      expect(ok.status).toBe(200);
+      await req(`/api/models/${m}/grants`, {
+        method: "PUT",
+        json: { groupIds: [] },
+        cookie: admin(),
+      });
+    });
+
+    test("a model save drops open tables the new version no longer has", async () => {
+      const m = await createModel("Pruned");
+      await security({ openTables: [] }, m);
+      await app.sql`UPDATE model_row_security SET open_tables = ${JSON.stringify(["retail.main.gone"])}::jsonb
+        WHERE model_id = ${m}`;
+      // The switch still works with the stale key in place.
+      expect(
+        (await acked((ack) => security({ enabled: true, acknowledgeOverlap: ack }, m))).status,
+      ).toBe(200);
+      await app.sql`UPDATE model_row_security SET open_tables = ${JSON.stringify(["retail.main.gone"])}::jsonb
+        WHERE model_id = ${m}`;
+      const r = await acked((ack) =>
+        saveModel(m, (d) => d, ack ? { acknowledgeOverlap: ack } : {}),
+      );
+      expect(r.status).toBe(200);
+      expect(
+        (await body(req(`/api/models/${m}/row-security`, { cookie: admin() }))).openTables,
+      ).toEqual([]);
+    });
+
+    test("a confirmed rebind to another kind needs values of that kind", async () => {
+      const m = await createModel("Rekind");
+      const g = await group("Rekind group", []);
+      expect(
+        (await setRule(g, { conditions: [{ dimension: country, values: [UK] }] }, m)).status,
+      ).toBe(200);
+      const r = await saveModel(
+        m,
+        (d) => ({
+          ...d,
+          dimensions: d.dimensions.map((x) =>
+            x.id === country ? { ...x, column: "customer_id", kind: "number" as const } : x,
+          ),
+        }),
+        { confirmRowRules: [country] },
+      );
+      const b = await readJson(r);
+      expect([r.status, b.error.code]).toEqual([409, "row_rule_conflict"]);
+      expect(b.error.message).toContain("isn't a number value");
+      const rule = (await body(req(`/api/models/${m}/row-security`, { cookie: admin() }))).rules[0];
+      expect(rule.conditions[0]).toMatchObject({ column: "country", kind: "text" });
+    });
+  });
+
+  /**
+   * Sentinel: rows of the United States must never reach a UK-only member or a user with no rule,
+   * through any route that returns data. Browser data commands (runs.inspect, runs.results,
+   * runs.list, sources.inspect, models.inspect, report rendering) call these same routes.
+   */
+  describe("sentinel rows", () => {
+    test("no data-returning route shows rows outside the caller's rule", async () => {
+      // Earlier tests rebind the country dimension; put it back on its column.
+      const cur = await body(req(`/api/models/${model}`, { cookie: admin() }));
+      if (
+        cur.version.definition.dimensions.find((x: { id: string }) => x.id === country).column !==
+        "country"
+      ) {
+        const fix = await saveModel(
+          model,
+          (d) => ({
+            ...d,
+            dimensions: d.dimensions.map((x) =>
+              x.id === country ? { ...x, column: "country" } : x,
+            ),
+          }),
+          { confirmRowRules: [country] },
+        );
+        expect(fix.status).toBe(200);
+      }
+      await security({ enabled: true, openTables: [] });
+      await setRule(ukGroup, { conditions: [{ dimension: country, values: [UK] }] });
+      const s = await sourceByPath(app, "samples/retail.duckdb");
+      const current = (await body(req(`/api/models/${model}`, { cookie: admin() }))).model
+        .currentVersion;
+      const specs = [
+        { dimensions: [country], measures: [qty] },
+        { dimensions: [country] },
+        { dimensions: [country, category], measures: [qty] },
+        {
+          dimensions: [country],
+          measures: [qty],
+          filters: [{ field: country, op: "eq", values: [US] }],
+        },
+      ];
+      // An admin's run and cached queries hold US rows.
+      for (const spec of specs) expect(JSON.stringify(await rows(admin(), spec))).toContain(US);
+      const r = await req(`/api/reports/${report}/runs`, {
+        json: { answers: {} },
+        cookie: admin(),
+      });
+      const runId = (await readJson(r)).run.id as string;
+      await until(async () => {
+        const [x] = await app.sql`SELECT status FROM report_runs WHERE id = ${runId}`;
+        return x.status !== "queued" && x.status !== "running";
+      });
+      expect(
+        JSON.stringify(await body(req(`/api/runs/${runId}/results`, { cookie: admin() }))),
+      ).toContain(US);
+
+      for (const who of [uk, none]) {
+        const seen: string[] = [];
+        const grab = async (path: string, init: RequestInit & { json?: unknown } = {}) => {
+          const res = await req(path, { ...init, cookie: who.cookie });
+          // SQL text and params echo the caller's own filter and rule; data is everything else.
+          const text = JSON.stringify(await res.json(), (k, v) =>
+            k === "sql" || k === "params" ? undefined : v,
+          );
+          seen.push(`${path} ${text}`);
+        };
+        for (const spec of specs) {
+          await grab(`/api/models/${model}/query`, { json: { spec, cache: "use" } });
+          await grab(`/api/models/${model}/query`, { json: { spec, cache: "refresh" } });
+          await grab(`/api/models/${model}/query/sql`, { json: { spec } });
+        }
+        await grab(`/api/models/${model}/query/batch`, {
+          json: { expectedModelVersion: current, specs },
+        });
+        await grab(`/api/models/${model}`);
+        await grab(`/api/runs/${runId}`);
+        await grab(`/api/runs/${runId}/results`);
+        await grab(`/api/runs?reportId=${report}`);
+        await grab(`/api/runs`);
+        await grab(`/api/sources/${s.id}`);
+        await grab(`/api/sources`);
+        // A run of their own holds only their rows.
+        const own = await req(`/api/reports/${report}/runs`, {
+          json: { answers: {} },
+          cookie: who.cookie,
+        });
+        const ownId = (await readJson(own)).run.id as string;
+        await until(async () => {
+          const [x] = await app.sql`SELECT status FROM report_runs WHERE id = ${ownId}`;
+          return x.status !== "queued" && x.status !== "running";
+        });
+        await grab(`/api/runs/${ownId}`);
+        await grab(`/api/runs/${ownId}/results`);
+        const leaks = seen.filter((t) => t.includes(US) || (who === none && t.includes(UK)));
+        expect(leaks).toEqual([]);
+        if (who === uk) expect(seen.some((t) => t.includes(UK))).toBe(true);
+      }
+    }, 60_000);
   });
 });

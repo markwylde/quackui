@@ -15,7 +15,7 @@ export * from "./periods.ts";
 export * from "./query.ts";
 export * from "./query-batch.ts";
 export * from "./reports.ts";
+export * from "./row-security.ts";
 export * from "./runs.ts";
 export * from "./sources.ts";
 export * from "./users.ts";
-export * from "./row-security.ts";

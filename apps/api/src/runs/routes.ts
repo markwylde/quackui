@@ -24,7 +24,7 @@ import {
   reportLevels,
   requireReport,
 } from "../access/index.ts";
-import { runDataChecker } from "../access/rows.ts";
+import { type RunAccessRow, runDataChecker } from "../access/rows.ts";
 import { type Ctx, errors, type Handler, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 
@@ -89,12 +89,30 @@ const SELECT = (sql: SQL) => sql`
     to_char(r.queued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || r.id AS cursor
   FROM report_runs r LEFT JOIN users u ON u.id = r.requested_by`;
 
+/**
+ * A run judged readable while it had no access key may have started since the check. The key is
+ * written before any query, so once the payload is read, re-read the key: still null means the
+ * payload predates execution; otherwise decide again with the key it now has.
+ */
+async function stillReadable(
+  sql: SQL,
+  check: (run: RunAccessRow) => Promise<boolean>,
+  run: RunAccessRow,
+): Promise<boolean> {
+  if (run.access_key !== null) return true;
+  const [r]: { access_key: string | null }[] =
+    await sql`SELECT access_key FROM report_runs WHERE id = ${run.id}`;
+  if (!r || r.access_key === null) return true;
+  return check({ ...run, access_key: r.access_key });
+}
+
 async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail }> {
   const [row]: RunRow[] = await sql`${SELECT(sql)} WHERE r.id = ${id}`;
   if (!row) throw errors.notFound("Run not found");
   const lvl = await reportLevel(sql, a, row.report_id);
   if (lvl === NONE) throw errors.notFound("Run not found");
-  const withheld = !(await runDataChecker(sql, a)(row));
+  const check = runDataChecker(sql, a);
+  let withheld = !(await check(row));
   const [extra]: {
     answers: unknown;
     definition: unknown;
@@ -135,6 +153,7 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
     block_id: string | null;
   }[] = await sql`
     SELECT seq, at, level, message, block_id FROM run_logs WHERE run_id = ${id} ORDER BY seq`;
+  if (!withheld && !(await stillReadable(sql, check, row))) withheld = true;
   const e = extra as NonNullable<typeof extra>;
   return {
     run: {
@@ -276,11 +295,13 @@ export function runRoutes(handler: Handler) {
         const id = idParam(ctx.params, "Run");
         const { sql } = ctx.deps;
         const run = await requireRun(sql, actor(ctx), id);
-        if (!(await runDataChecker(sql, actor(ctx))({ id, ...run })))
-          return { results: [], dataWithheld: true };
+        const check = runDataChecker(sql, actor(ctx));
+        if (!(await check({ id, ...run }))) return { results: [], dataWithheld: true };
         const rows: { seq: number; block_id: string; part: RunPart; result: unknown }[] = await sql`
           SELECT seq, block_id, part, result FROM run_queries
           WHERE run_id = ${id} AND status = 'ok' AND result IS NOT NULL ORDER BY seq`;
+        if (!(await stillReadable(sql, check, { id, ...run })))
+          return { results: [], dataWithheld: true };
         return {
           results: rows.map((q) => ({
             seq: q.seq,

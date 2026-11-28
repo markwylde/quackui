@@ -9,6 +9,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { History } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { useFileListCommands } from "@/browser/file-list";
+import { RunDataWithheld } from "@/components/rows/notices";
 import {
   dateTime,
   formatDuration,
@@ -295,6 +296,9 @@ function RunPreview({ run }: { run: RunSummary }) {
         </Alert>
       ))}
       {run.error && failed.length === 0 && run.status !== "succeeded" && <Alert>{run.error}</Alert>}
+      {(run.dataWithheld || d?.dataWithheld) && (
+        <RunDataWithheld onRunNow={!d || again.isPending ? undefined : () => again.mutate()} />
+      )}
       <PreviewActions>
         <Button size="sm" onClick={() => shell.openDoc({ kind: "run", ref: run.id }, "read")}>
           Open run
@@ -321,8 +325,17 @@ function RunPreview({ run }: { run: RunSummary }) {
           ? answers.map((a) => <PreviewRow key={a.id} k={a.label} v={a.value} />)
           : undefined}
       </PreviewSection>
-      <PreviewSection title="Blocks" empty={detail.isPending ? "Loading…" : "No blocks."}>
-        {blocks.length
+      <PreviewSection
+        title="Blocks"
+        empty={
+          detail.isPending
+            ? "Loading…"
+            : d?.dataWithheld
+              ? "Block outcomes are hidden."
+              : "No blocks."
+        }
+      >
+        {blocks.length && !d?.dataWithheld
           ? blocks.map((b) => (
               <PreviewRow key={b.id} k={b.title} v={<RunStatusBadge status={b.status} />} />
             ))

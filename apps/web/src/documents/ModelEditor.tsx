@@ -3,6 +3,7 @@ import {
   AGGREGATIONS,
   aggregationsFor,
   type BindingStamp,
+  type Catalog,
   DIMENSION_KINDS,
   type Dimension,
   dimensionId,
@@ -13,6 +14,7 @@ import {
   mergeModelDrafts,
   modelItems,
   modelItemTables,
+  type Overlap,
   type Problem,
   type SourceChange,
   semanticItemKey,
@@ -45,6 +47,7 @@ import {
 } from "react";
 import { CommandError } from "@/browser/commands";
 import { useModelCommands } from "@/browser/model";
+import { OverlapAlert, overlapsOf } from "@/components/access/RowSecurityDialog";
 import { AddPanel, SourcesPanel } from "@/components/model/AddPanels";
 import { catalogColumns, removeAlias, removeTable } from "@/components/model/edit";
 import { Alert } from "@/components/ui/alert";
@@ -162,6 +165,16 @@ function suggestionDefinition(
   return { ...def, [suggestion.kind]: [...def[suggestion.kind], suggestion.item] };
 }
 
+/** Rule dimensions a save would rebind, when that is the only conflict (D9). */
+function ruleRebinds(e: unknown): string[] | null {
+  if (!(e instanceof ApiError) || e.code !== "row_rule_conflict") return null;
+  const d = e.details as
+    | { removed?: { dimension: string }[]; changed?: { dimension: string }[] }
+    | undefined;
+  if (d?.removed?.length || !d?.changed?.length) return null;
+  return d.changed.map((c) => c.dimension);
+}
+
 export function ModelEditor({
   initial,
   onSaved,
@@ -223,7 +236,8 @@ export function ModelEditor({
     for (const [i, b] of draft.sources.entries()) {
       const d = catalogQueries[i]?.data;
       if (!d?.catalog) return null;
-      out[b.alias] = { catalog: d.catalog, stats: d.stats };
+      // Only admins edit models, and admins always get row counts (row-level security D10).
+      out[b.alias] = { catalog: d.catalog as Catalog, stats: d.stats };
     }
     return out;
   }, [draft.sources, catalogQueries]);
@@ -693,8 +707,13 @@ export function ModelEditor({
     if (!attention.length) setFilter("all");
   }, []);
 
+  // Row security: confirmations a save may need (rebound rule dimensions, overlaps).
+  const [rowExtra, setRowExtra] = useState<{
+    confirmRowRules?: string[];
+    acknowledgeOverlap?: Overlap[];
+  }>({});
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (extra: typeof rowExtra = {}) => {
       const body = {
         name: draft.name.trim(),
         ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
@@ -704,7 +723,11 @@ export function ModelEditor({
         review: draft.review,
       };
       return draft.modelId && draft.expectedVersion
-        ? api.updateModel(draft.modelId, { ...body, expectedVersion: draft.expectedVersion })
+        ? api.updateModel(draft.modelId, {
+            ...body,
+            expectedVersion: draft.expectedVersion,
+            ...extra,
+          })
         : api.createModel(body);
     },
     onMutate: () => setServerProblems([]),
@@ -730,11 +753,12 @@ export function ModelEditor({
               : fixes.length
                 ? `Fix ${fixes.length} problem${fixes.length === 1 ? "" : "s"} first`
                 : null;
-  const saveModel = async () => {
+  const saveModel = async (extra = rowExtra) => {
     if (blockedReason) throw new CommandError("save_blocked", blockedReason, { problems });
     if (save.isPending)
       throw new CommandError("save_in_progress", "Saving is already in progress.");
-    const res = await save.mutateAsync();
+    const res = await save.mutateAsync(extra);
+    setRowExtra({});
     const saved = draftFromVersion(res);
     revision.current++;
     setSession({ base: saved, draft: saved });
@@ -1150,11 +1174,46 @@ export function ModelEditor({
             {save.error &&
               !serverProblems.length &&
               !sourceConflict.length &&
-              !needsVersionMerge && (
+              !needsVersionMerge &&
+              !overlapsOf(save.error) && (
                 <Alert>
                   {save.error instanceof ApiError ? save.error.message : "Couldn’t save the model"}
+                  {(() => {
+                    const changed = ruleRebinds(save.error);
+                    if (!changed) return null;
+                    return (
+                      <Button
+                        size="sm"
+                        className="mt-2 block"
+                        disabled={save.isPending}
+                        onClick={() => {
+                          const next = { ...rowExtra, confirmRowRules: changed };
+                          setRowExtra(next);
+                          void saveModel(next).catch(() => {});
+                        }}
+                      >
+                        Rules apply to the new column: save
+                      </Button>
+                    );
+                  })()}
                 </Alert>
               )}
+            {(() => {
+              const overlaps = save.error ? overlapsOf(save.error) : null;
+              if (!overlaps) return null;
+              return (
+                <OverlapAlert
+                  overlaps={overlaps}
+                  action="save"
+                  busy={save.isPending}
+                  onAcknowledge={() => {
+                    const next = { ...rowExtra, acknowledgeOverlap: overlaps };
+                    setRowExtra(next);
+                    void saveModel(next).catch(() => {});
+                  }}
+                />
+              );
+            })()}
             {fixes.some((p) => !p.itemId) && (
               <Alert title="Fix these before saving">
                 {fixes

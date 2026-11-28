@@ -1,4 +1,4 @@
-import type { CatalogTable } from "@quackui/shared";
+import type { WireCatalogTable as CatalogTable } from "@quackui/shared";
 import { flushSync } from "react-dom";
 import { z } from "zod";
 import { commandBinding, commandsFor } from "./binding";

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { type QuerySpecInput, QuerySpecSchema } from "@quackui/shared";
-import { UNRESTRICTED } from "@quackui/shared";
+import { type QuerySpecInput, QuerySpecSchema, UNRESTRICTED } from "@quackui/shared";
 import { compile } from "../src/index.ts";
 import { edgeModel } from "./edge.ts";
 import { runSql } from "./fixtures.ts";

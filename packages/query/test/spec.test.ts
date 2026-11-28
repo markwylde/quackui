@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
-import { type QuerySpecInput, QuerySpecSchema } from "@quackui/shared";
-import { UNRESTRICTED } from "@quackui/shared";
+import { type QuerySpecInput, QuerySpecSchema, UNRESTRICTED } from "@quackui/shared";
 import { compile, normalise } from "../src/index.ts";
 import { edgeModel } from "./edge.ts";
 
 const problems = async (input: QuerySpecInput) => {
   const f = await edgeModel();
-  const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), { maxRows: 100, rowFilter: UNRESTRICTED });
+  const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), {
+    maxRows: 100,
+    rowFilter: UNRESTRICTED,
+  });
   return "problems" in out ? out.problems.map((p) => `${p.code}@${p.itemId ?? ""}`) : [];
 };
 
