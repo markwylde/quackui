@@ -14,8 +14,13 @@ import {
 import { completeSignIn, type FlowRow, SsoRefusal } from "./sso.ts";
 import type { UserRow } from "./users-repo.ts";
 
+/**
+ * The pending sign-in's state. On HTTPS it is a `__Host-` cookie, so a sibling subdomain can't
+ * plant one for this host; that prefix requires `Path=/`.
+ */
 export const STATE_COOKIE = "quackui_oidc";
-const STATE_COOKIE_PATH = "/api/auth/oidc";
+const stateCookieName = (secure: boolean) => (secure ? `__Host-${STATE_COOKIE}` : STATE_COOKIE);
+const stateCookiePath = (secure: boolean) => (secure ? "/" : "/api/auth/oidc");
 export const FLOW_TTL_MINUTES = 10;
 export const START_LIMIT = 30;
 export const START_WINDOW_MINUTES = 15;
@@ -42,8 +47,8 @@ export function safeReturnPath(next: string | null): string {
 
 function stateCookie(state: string, secure: boolean) {
   const parts = [
-    `${STATE_COOKIE}=${state}`,
-    `Path=${STATE_COOKIE_PATH}`,
+    `${stateCookieName(secure)}=${state}`,
+    `Path=${stateCookiePath(secure)}`,
     "HttpOnly",
     "SameSite=Lax",
     `Max-Age=${FLOW_TTL_MINUTES * 60}`,
@@ -53,7 +58,7 @@ function stateCookie(state: string, secure: boolean) {
 }
 
 const clearStateCookie = (secure: boolean) =>
-  `${STATE_COOKIE}=; Path=${STATE_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`;
+  `${stateCookieName(secure)}=; Path=${stateCookiePath(secure)}; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`;
 
 function readCookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
@@ -83,16 +88,21 @@ async function startAllowed(sql: SQL, ip: string): Promise<boolean> {
   });
 }
 
+async function requireStartAllowed(sql: SQL, ip: string) {
+  if (!(await startAllowed(sql, ip))) {
+    throw errors.tooMany("Too many single sign-on attempts. Try again later.");
+  }
+}
+
 async function beginFlow(
   ctx: Ctx,
   oidc: OidcService,
   returnTo: string,
   link: { userId: string; sessionId: string } | null,
+  limitChecked = false,
 ): Promise<URL> {
   const { sql } = ctx.deps;
-  if (!(await startAllowed(sql, ctx.ip))) {
-    throw errors.tooMany("Too many single sign-on attempts. Try again later.");
-  }
+  if (!limitChecked) await requireStartAllowed(sql, ctx.ip);
   const flow = await oidc.start();
   await sql`
     INSERT INTO oidc_flows (state_hash, nonce, code_verifier, return_to, link_user_id,
@@ -102,6 +112,15 @@ async function beginFlow(
             now() + make_interval(mins => ${FLOW_TTL_MINUTES}))`;
   ctx.headers.append("set-cookie", stateCookie(flow.state, ctx.secureCookies));
   return flow.url;
+}
+
+/** A signed-in browser (e.g. an expired link flow) is told on Account, not the login page. */
+async function hasLiveSession(ctx: Ctx): Promise<boolean> {
+  const token = readSessionToken(ctx.req);
+  if (!token) return false;
+  return (
+    (await loadSession(ctx.deps.sql, token, new Date(), sessionPolicy(ctx.deps.config))) !== null
+  );
 }
 
 export function ssoRoutes(handler: Handler) {
@@ -140,16 +159,24 @@ export function ssoRoutes(handler: Handler) {
         if (!oidc) throw errors.notFound();
         const me = ctx.user;
         if (!me) throw errors.unauthorized();
+        // Counted before the password check, so wrong passwords are limited too.
+        await requireStartAllowed(ctx.deps.sql, ctx.ip);
         const [row]: UserRow[] = await ctx.deps.sql`SELECT * FROM users WHERE id = ${me.id}`;
         const ok = row?.password_hash
           ? await verifyPassword(body.currentPassword, row.password_hash)
           : await dummyVerify(body.currentPassword);
         if (!ok) throw errors.badRequest("Current password is incorrect");
         try {
-          const url = await beginFlow(ctx, oidc, "/account", {
-            userId: me.id,
-            sessionId: me.sessionId,
-          });
+          const url = await beginFlow(
+            ctx,
+            oidc,
+            "/account",
+            {
+              userId: me.id,
+              sessionId: me.sessionId,
+            },
+            true,
+          );
           return { url: url.href };
         } catch (err) {
           if (isUnreachable(err)) {
@@ -172,10 +199,10 @@ export function ssoRoutes(handler: Handler) {
         if (!oidc || !config.oidc) return fail(ctx, "failed", false);
         const url = new URL(ctx.req.url);
         const state = url.searchParams.get("state");
-        const cookieState = readCookie(ctx.req, STATE_COOKIE);
+        const cookieState = readCookie(ctx.req, stateCookieName(ctx.secureCookies));
         if (!state || !cookieState || state !== cookieState) {
           log.warn("oidc callback state mismatch");
-          return fail(ctx, "failed", false);
+          return fail(ctx, "failed", await hasLiveSession(ctx));
         }
         // Single use: the row goes before the code is exchanged.
         const [flow]: FlowRow[] = await sql`
@@ -183,7 +210,7 @@ export function ssoRoutes(handler: Handler) {
           RETURNING *`;
         if (!flow) {
           log.warn("oidc callback with unknown or expired state");
-          return fail(ctx, "failed", false);
+          return fail(ctx, "failed", await hasLiveSession(ctx));
         }
         const isLink = flow.link_user_id !== null;
         let claims: Awaited<ReturnType<OidcService["complete"]>>;

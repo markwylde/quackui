@@ -90,6 +90,14 @@ async function signInTx(tx: SQL, input: SignInInput): Promise<SignInResult> {
   if (flow.link_user_id) {
     [user] = await tx`SELECT * FROM users WHERE id = ${flow.link_user_id} FOR UPDATE`;
     if (!user || user.disabled_at) throw new SsoRefusal("failed", "link account unavailable");
+    // Re-check the starting session under the user's row lock, so a reset, disable or password
+    // change that committed after the callback's first check (and bumped the epoch or deleted
+    // the session) can't be raced into a permanent link.
+    const [live] = await tx`
+      SELECT 1 FROM sessions
+      WHERE id = ${flow.link_session_id} AND id = ${input.incomingSessionId}
+        AND user_id = ${user.id} AND auth_epoch = ${user.auth_epoch}`;
+    if (!live) throw new SsoRefusal("failed", "link session ended");
     if (identity && identity.user_id !== user.id) {
       throw new SsoRefusal("link_conflict", "identity belongs to another account");
     }

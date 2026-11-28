@@ -4,6 +4,7 @@ import {
   UpdateUserRequestSchema,
 } from "@quackui/shared";
 import { hashPassword } from "../auth/password.ts";
+import { purgeEndedSessions, sessionPolicy } from "../auth/session.ts";
 import { toUser, type UserRow, withSsoLinks } from "../auth/users-repo.ts";
 import { LOCKS } from "../db.ts";
 import { type Ctx, errors, type Handler, json } from "../http.ts";
@@ -67,6 +68,17 @@ export function userRoutes(handler: Handler) {
             const [{ n }] = await tx`SELECT count(*)::int AS n FROM users
                                      WHERE role = 'admin' AND disabled_at IS NULL AND id <> ${id}`;
             if (n === 0) throw errors.conflict("QuackUI needs at least one active admin");
+            // With admins-only password sign-in, keep an admin who can sign in when SSO is down.
+            if (ctx.deps.config.passwordLogin === "admins" && cur.password_hash !== null) {
+              const [{ p }] = await tx`SELECT count(*)::int AS p FROM users
+                WHERE role = 'admin' AND disabled_at IS NULL AND password_hash IS NOT NULL
+                  AND id <> ${id}`;
+              if (p === 0) {
+                throw errors.conflict(
+                  "QuackUI needs an active admin with a password while password sign-in is for admins only",
+                );
+              }
+            }
           }
           const disabling = nextDisabled && cur.disabled_at === null;
           const [u]: UserRow[] = await tx`
@@ -77,6 +89,11 @@ export function userRoutes(handler: Handler) {
               updated_at = now()
             WHERE id = ${id} RETURNING *`;
           if (disabling) await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+          // A demotion can end password sessions (admins-only password sign-in); delete them so
+          // a later promotion doesn't revive them.
+          else if (nextRole !== cur.role) {
+            await purgeEndedSessions(tx, sessionPolicy(ctx.deps.config), id);
+          }
           return u as UserRow;
         });
         return { user: await one(ctx, row) };

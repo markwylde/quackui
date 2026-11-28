@@ -115,6 +115,8 @@ describe("single sign-on settings", () => {
       { QUACKUI_OIDC_SCOPES: "email profile" },
       { QUACKUI_OIDC_ALLOWED_DOMAINS: "@example.com" },
       { QUACKUI_OIDC_SESSION_MAX_HOURS: "0" },
+      { QUACKUI_OIDC_ISSUER: "https://idp.example.com/.well-known/openid-configuration" },
+      { QUACKUI_OIDC_ALLOWED_DOMAINS: " , ," },
     ];
     for (const b of bad) {
       let message = "";

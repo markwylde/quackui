@@ -65,7 +65,7 @@ export function LoginPage() {
         )}
         <form
           onSubmit={onSubmit}
-          aria-label={adminsOnly ? "Admin sign-in" : "Sign in with a password"}
+          aria-label={adminsOnly ? "Admin sign-in" : undefined}
           className="space-y-3.5 border border-line bg-surface px-6 py-[22px]"
         >
           {(sso || adminsOnly) && (

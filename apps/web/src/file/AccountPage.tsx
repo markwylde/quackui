@@ -222,7 +222,7 @@ function SsoPanel({
           sign in at the provider to link it to this account.
         </p>
         {error && <Alert>{error}</Alert>}
-        <Field label="Current password" id="link-password">
+        <Field label="Your password" id="link-password">
           <Input
             id="link-password"
             type="password"

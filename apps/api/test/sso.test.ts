@@ -90,6 +90,8 @@ describe.skipIf(!hasDb)("single sign-on", () => {
     fake.state.down = false;
     fake.state.tamper = null;
     fake.state.metadata = {};
+    fake.state.basicOnly = false;
+    fake.state.userInfoForbidden = false;
     // Keep the start limit out of the way of other tests.
     await app.sql`DELETE FROM login_attempts`;
   });
@@ -188,6 +190,29 @@ describe.skipIf(!hasDb)("single sign-on", () => {
     expect(n).toBe(0);
   });
 
+  test("a provider that goes down after discovery is reported unavailable", async () => {
+    const flaky = await fakeProvider({ issuer: "https://flaky.test" });
+    const other = await startApp(flaky.env, { oidcFetch: flaky.fetch });
+    try {
+      const ok = await other.req("/api/auth/oidc/start", { redirect: "manual" });
+      expect(ok.headers.get("location")).toStartWith("https://flaky.test/authorize?");
+      flaky.state.down = true;
+      const res = await other.req("/api/auth/oidc/start", { redirect: "manual" });
+      expect(res.headers.get("location")).toBe(`${other.base}/login?error=unavailable`);
+    } finally {
+      await other.close();
+    }
+  });
+
+  test("an expired link flow reports on Account for a signed-in browser", async () => {
+    const cookie = await adminCookie(app);
+    const r = await app.req("/api/auth/oidc/callback?code=x&state=gone", {
+      redirect: "manual",
+      cookie: `quackui_oidc=gone; ${cookie}`,
+    });
+    expect(r.headers.get("location")).toBe(`${app.base}/account?sso=failed`);
+  });
+
   test("a provider that is down sends users back to the login page; passwords still work", async () => {
     const down = await fakeProvider({ issuer: "https://down.test" });
     down.state.down = true;
@@ -263,6 +288,48 @@ describe.skipIf(!hasDb)("single sign-on", () => {
     expect(rows.length).toBe(1);
     expect(new Date(rows[0].expires_at).getTime()).toBeGreaterThan(Date.now());
     expect(FLOW_TTL_MINUTES).toBe(10);
+  });
+
+  test("a provider that only accepts client_secret_basic works", async () => {
+    const basic = await fakeProvider({ issuer: "https://basic.test" });
+    basic.state.basicOnly = true;
+    basic.state.metadata = { token_endpoint_auth_methods_supported: ["client_secret_basic"] };
+    const other = await startApp(basic.env, { oidcFetch: basic.fetch });
+    try {
+      const r = await sso(other, basic, person("basic", "basic@example.com"));
+      expect(r.cookie).not.toBeNull();
+    } finally {
+      await other.close();
+    }
+  });
+
+  test("an unreadable UserInfo counts its claims as missing", async () => {
+    fake.state.userInfoForbidden = true;
+    // Linked user whose ID token lacks a name: sign-in still works.
+    const first = await sso(app, fake, person("uinf", "uinf@example.com"));
+    expect(first.cookie).not.toBeNull();
+    const again = await sso(app, fake, {
+      sub: "uinf",
+      id: { email: "uinf@example.com", email_verified: true },
+    });
+    expect(again.cookie).not.toBeNull();
+  });
+
+  test("on HTTPS the state cookie is a __Host- cookie", async () => {
+    const https = await fakeProvider({ issuer: "https://hostcookie.test" });
+    const other = await startApp(
+      { ...https.env, QUACKUI_PUBLIC_URL: "https://bi.example.com" },
+      { oidcFetch: https.fetch },
+    );
+    try {
+      const res = await other.req("/api/auth/oidc/start", { redirect: "manual" });
+      const set = res.headers.getSetCookie().find((c) => c.startsWith("__Host-quackui_oidc="));
+      expect(set).toContain("Path=/;");
+      expect(set).toContain("Secure");
+      expect(res.headers.getSetCookie().some((c) => c.startsWith("quackui_oidc="))).toBe(false);
+    } finally {
+      await other.close();
+    }
   });
 
   describe("identity requirements", () => {
@@ -459,6 +526,37 @@ describe.skipIf(!hasDb)("single sign-on", () => {
       expect((await me(app, cookie)).status).toBe(401);
       const later = await sso(app, fake, person("admin-sub", "someone-else@corp.test"));
       expect((await readJson(await me(app, later.cookie))).user.email).toBe(ADMIN.email);
+    });
+
+    test("wrong link passwords count towards the start limit", async () => {
+      await createUser(app, "limit-link@example.com", "viewer");
+      const { cookie } = await app.login("limit-link@example.com", "password-123");
+      const headers = { "x-forwarded-for": "203.0.113.77" };
+      for (let i = 0; i < START_LIMIT; i++) {
+        expect((await link(cookie ?? "", "wrong-password", headers)).status).toBe(400);
+      }
+      expect((await link(cookie ?? "", "wrong-password", headers)).status).toBe(429);
+    });
+
+    test("a link whose session ended before the callback links nothing", async () => {
+      const id = await createUser(app, "ended-link@example.com", "viewer");
+      const { cookie } = await app.login("ended-link@example.com", "password-123");
+      const res = await link(cookie ?? "", "password-123");
+      const state = cookieValue(res, "quackui_oidc");
+      const path = fake.authorize((await readJson(res)).url, person("ended-sub", "e@corp.test"));
+      const admin = await adminCookie(app);
+      await app.req(`/api/users/${id}/password`, {
+        cookie: admin,
+        json: { password: "reset-password" },
+      });
+      const cb = await app.req(path, {
+        redirect: "manual",
+        cookie: `quackui_oidc=${state}; ${cookie}`,
+      });
+      expect(cookieValue(cb, "quackui_session")).toBeNull();
+      const [{ n }] =
+        await app.sql`SELECT count(*)::int AS n FROM user_identities WHERE subject = 'ended-sub'`;
+      expect(n).toBe(0);
     });
 
     test("a link completed without the session that started it links nothing", async () => {
@@ -721,6 +819,21 @@ describe.skipIf(!hasDb)("single sign-on", () => {
           json: { role: "editor" },
         });
         expect((await me(limited, adminLogin.cookie)).status).toBe(401);
+        // Promoting again doesn't revive the ended session.
+        await limited.req(`/api/users/${adminId}`, {
+          method: "PATCH",
+          cookie: boot,
+          json: { role: "admin" },
+        });
+        expect((await me(limited, adminLogin.cookie)).status).toBe(401);
+        // The last admin with a password can't be demoted while passwords are admins-only.
+        await limited.sql`UPDATE users SET password_hash = NULL WHERE email = ${ADMIN.email}`;
+        const guard = await limited.req(`/api/users/${adminId}`, {
+          method: "PATCH",
+          cookie: boot,
+          json: { role: "editor" },
+        });
+        expect(guard.status).toBe(409);
         expect(editorId).toBeTruthy();
       } finally {
         await limited.close();

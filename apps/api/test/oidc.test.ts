@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { assertSecureMetadata, needsUserInfo, resolveClaims } from "../src/auth/oidc.ts";
+import {
+  assertSecureMetadata,
+  isUnreachable,
+  needsUserInfo,
+  resolveClaims,
+} from "../src/auth/oidc.ts";
 import { domainAllowed } from "../src/auth/sso.ts";
 import { safeReturnPath } from "../src/auth/sso-routes.ts";
 
@@ -77,6 +82,15 @@ describe("claims", () => {
     ).toMatchObject({ email: "b@x.io", emailVerified: true });
   });
 
+  test("an invalid email counts as none", () => {
+    expect(
+      resolveClaims({ sub: "s", email: "jdoe", email_verified: true }, null, "g"),
+    ).toMatchObject({
+      email: null,
+      emailVerified: false,
+    });
+  });
+
   test("name and groups fall back individually; unusable groups are null", () => {
     const c = resolveClaims({ sub: "s", roles: "one" }, { name: "U", roles: ["x"] }, "roles");
     expect(c.name).toBe("U");
@@ -116,4 +130,10 @@ test("return paths stay on QuackUI", () => {
   ]) {
     expect(safeReturnPath(bad)).toBe("/home");
   }
+});
+
+test("timeouts wrapped by openid-client count as unreachable", () => {
+  expect(isUnreachable(Object.assign(new Error("x"), { code: "OAUTH_TIMEOUT" }))).toBe(true);
+  expect(isUnreachable(Object.assign(new Error("x"), { code: "OAUTH_ABORT" }))).toBe(true);
+  expect(isUnreachable(new Error("bad token"))).toBe(false);
 });

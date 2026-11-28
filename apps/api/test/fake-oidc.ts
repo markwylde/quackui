@@ -78,6 +78,10 @@ export async function fakeProvider(
     metadata: {} as Record<string, unknown>,
     /** Tamper with the next ID tokens. */
     tamper: null as null | "signature" | "audience" | "expired" | "nonce" | "issuer",
+    /** Accept only HTTP Basic client authentication at the token endpoint. */
+    basicOnly: false,
+    /** UserInfo answers 403. */
+    userInfoForbidden: false,
     requests: [] as string[],
   };
 
@@ -114,6 +118,9 @@ export async function fakeProvider(
       let id = form.get("client_id");
       let secret = form.get("client_secret");
       const auth = req.headers.get("authorization");
+      if (state.basicOnly && !auth?.startsWith("Basic ")) {
+        return json({ error: "invalid_client" }, 401);
+      }
       if (auth?.startsWith("Basic ")) {
         const [u, p] = Buffer.from(auth.slice(6), "base64").toString().split(":");
         id = decodeURIComponent(u ?? "");
@@ -151,6 +158,9 @@ export async function fakeProvider(
         expires_in: 300,
         id_token: await signJwt(key, kid, payload),
       });
+    }
+    if (url.pathname === "/userinfo" && state.userInfoForbidden) {
+      return json({ error: "insufficient_scope" }, 403);
     }
     if (url.pathname === "/userinfo") {
       const token = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";

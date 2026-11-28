@@ -79,10 +79,7 @@ describe("account", () => {
       "section,div",
     ) as HTMLElement;
     const user = userEvent.setup();
-    await user.type(
-      screen.getByLabelText("Current password", { selector: "#link-password" }),
-      "pw-123456",
-    );
+    await user.type(screen.getByLabelText("Your password"), "pw-123456");
     await user.click(screen.getByRole("button", { name: "Link single sign-on" }));
     expect((await screen.findByText("Current password is incorrect")).textContent).toBeTruthy();
     expect(calls.find((c) => c.path === "/api/auth/oidc/link")?.body).toEqual({

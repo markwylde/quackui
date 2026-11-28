@@ -2,6 +2,7 @@ import { SQL } from "bun";
 import { createRoutes, notFound } from "../src/app.ts";
 import { ensureBootstrapAdmin } from "../src/auth/bootstrap.ts";
 import { type OidcFetch, OidcService } from "../src/auth/oidc.ts";
+import { purgeEndedSessions, sessionPolicy } from "../src/auth/session.ts";
 import { type Config, loadConfig } from "../src/config.ts";
 import type { SampleState } from "../src/http.ts";
 import { startJobs } from "../src/jobs.ts";
@@ -89,6 +90,7 @@ export async function startApp(
   const oidc = config.oidc ? new OidcService(config.oidc, opts.oidcFetch) : null;
   await migrate(db.sql);
   await ensureBootstrapAdmin(db.sql, config);
+  await purgeEndedSessions(db.sql, sessionPolicy(config));
   const samples = { state: { status: "ready" } as SampleState };
   const sources = new SourcesService(db.sql, config, { introspectTimeoutMs: 60_000 });
   const queries = new QueryService(db.sql, config.query, sources);

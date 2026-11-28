@@ -202,6 +202,11 @@ function parseOidc(c: z.infer<typeof ConfigSchema>): OidcConfig | null {
   if (!c.QUACKUI_PUBLIC_URL) fail("QUACKUI_PUBLIC_URL", "is required for single sign-on");
   const issuer = c.QUACKUI_OIDC_ISSUER as string;
   const issuerUrl = new URL(issuer);
+  // An issuer identifier, not a discovery document: openid-client skips its issuer check for
+  // the latter, and identities and sessions are keyed by this value.
+  if (issuerUrl.pathname.includes("/.well-known/") || issuerUrl.search || issuerUrl.hash) {
+    fail("QUACKUI_OIDC_ISSUER", "must be the issuer identifier, not a discovery document URL");
+  }
   if (
     issuerUrl.protocol !== "https:" &&
     !(c.QUACKUI_OIDC_ALLOW_HTTP && issuerUrl.protocol === "http:")
@@ -215,6 +220,9 @@ function parseOidc(c: z.infer<typeof ConfigSchema>): OidcConfig | null {
     .split(",")
     .map((d) => d.trim().toLowerCase())
     .filter(Boolean);
+  if (c.QUACKUI_OIDC_ALLOWED_DOMAINS !== undefined && allowedDomains.length === 0) {
+    fail("QUACKUI_OIDC_ALLOWED_DOMAINS", "lists no domains");
+  }
   for (const d of allowedDomains) {
     if (!/^[a-z0-9.-]+$/.test(d) || d.startsWith(".")) {
       fail("QUACKUI_OIDC_ALLOWED_DOMAINS", `'${d}' is not a domain`);

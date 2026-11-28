@@ -147,3 +147,25 @@ export async function cleanupSessions(sql: SQL, now = new Date()) {
   await sql`DELETE FROM login_attempts WHERE attempted_at <= ${now}::timestamptz - interval '24 hours'`;
   await sql`DELETE FROM oidc_flows WHERE expires_at <= ${now}`;
 }
+
+/**
+ * Delete sessions the policy has ended, so they stay ended if the settings or a role change
+ * back: SSO sessions of another issuer (all of them when SSO is off) or past the maximum age,
+ * and non-admin password sessions when password sign-in is limited to admins.
+ */
+export async function purgeEndedSessions(sql: SQL, policy: SessionPolicy, userId?: string) {
+  const issuer = policy.oidc?.issuer ?? null;
+  const maxHours = policy.oidc?.sessionMaxHours ?? 0;
+  const forUser = userId ?? null;
+  const rows = await sql`
+    DELETE FROM sessions s USING users u
+    WHERE s.user_id = u.id
+      AND (${forUser}::uuid IS NULL OR s.user_id = ${forUser}::uuid)
+      AND (
+        (s.auth_method = 'sso' AND (s.oidc_issuer IS DISTINCT FROM ${issuer}::text
+          OR s.created_at <= now() - make_interval(hours => ${maxHours})))
+        OR (s.auth_method = 'password' AND ${policy.passwordLogin === "admins"} AND u.role <> 'admin')
+      )
+    RETURNING s.id`;
+  return rows.length;
+}

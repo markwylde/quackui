@@ -122,9 +122,11 @@ is removed or a mapped group renamed, the memberships SSO gave are removed at th
 Group names that match no group are ignored and logged.
 
 **Sessions.** SSO sessions end after `QUACKUI_OIDC_SESSION_MAX_HOURS` (default 24) even when active,
-so someone removed at the provider loses access within that time; disable their account in File ›
-Users to end it at once. Schedules they own keep running until their account is disabled. Signing
-out of QuackUI does not sign out of the provider.
+so someone removed at the provider can't keep using an SSO session past that time. Group claims are
+only re-read at an SSO sign-in: an account that also has a password keeps its last SSO-set groups
+when it signs in with the password, so use `QUACKUI_PASSWORD_LOGIN=admins` if that matters, and
+disable an account in File › Users to end its access at once. Schedules a removed person owns keep
+running until their account is disabled. Signing out of QuackUI does not sign out of the provider.
 
 **Admins-only passwords.** `QUACKUI_PASSWORD_LOGIN=admins` lets only admins sign in with a password
 (everyone else must use SSO, and existing non-admin password sessions end). Keep at least one admin

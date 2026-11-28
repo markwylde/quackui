@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { createRoutes, notFound } from "./app.ts";
 import { ensureBootstrapAdmin } from "./auth/bootstrap.ts";
+import { purgeEndedSessions, sessionPolicy } from "./auth/session.ts";
 import { reconcileManagedMemberships, warnIfNoPasswordAdmin } from "./auth/sso.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { createSql, holdAdvisoryLock, LOCKS, waitForDatabase } from "./db.ts";
@@ -37,6 +38,8 @@ async function main() {
     await reconcileManagedMemberships(sql, config.oidc);
   }
   await warnIfNoPasswordAdmin(sql, config.passwordLogin);
+  const ended = await purgeEndedSessions(sql, sessionPolicy(config));
+  if (ended) log.info("ended sessions the sign-in settings no longer allow", { ended });
   mkdirSync(config.uploadsDir, { recursive: true });
   const swept = sweepIncoming(config.uploadsDir);
   if (swept) log.info("removed abandoned uploads", { swept });
