@@ -425,6 +425,56 @@ describe("Browser commands", () => {
   const invoke = (id: string, input: unknown) => browserCommands.facade.invoke(id, input);
   const docId = `report:${REPORT}`;
 
+  test("an agent checks, adds and uses a calculation, and may not delete it while used", async () => {
+    let spec: QuerySpec | undefined;
+    mockApi({
+      "GET /api/auth/me": { body: { user: { ...viewer, role: "editor" } } },
+      "GET /api/health": healthReady,
+      "GET /api/reports": { body: { reports: [] } },
+      [`GET /api/reports/${REPORT}`]: {
+        body: reportBody(
+          { blocks: [{ id: "t", type: "table", columns: ["d:cat", "m:qty"] }] },
+          "edit",
+        ),
+      },
+      [`GET /api/models/${MODEL}`]: { body: modelDetail },
+      "GET /api/models": { body: { models: [modelDetail.model] } },
+      [`POST /api/models/${MODEL}/query`]: ({ body }) => {
+        spec = (body as { spec: QuerySpec }).spec;
+        return { body: fakeResult(spec) };
+      },
+    });
+    renderApp(`/reports/${REPORT}/edit`);
+    await screen.findByRole("cell", { name: "Toys" });
+    expect(
+      await invoke("reports.checkFormula", { docId, role: "measure", formula: "[Quantity] / 0" }),
+    ).toMatchObject({ ok: true, value: { ok: true, kind: "number" } });
+    expect(
+      await invoke("reports.checkFormula", { docId, role: "measure", formula: "[Nope]" }),
+    ).toMatchObject({ ok: true, value: { ok: false } });
+    await act(async () => {
+      expect(
+        await invoke("reports.setCalculation", {
+          docId,
+          calculation: { label: "Double", role: "measure", formula: "[Quantity] * 2" },
+        }),
+      ).toMatchObject({ ok: true, value: { id: "rc:double", formula: "[m:qty] * 2" } });
+      expect(
+        await invoke("blocks.setFields", {
+          docId,
+          blockId: "t",
+          fields: { columns: ["d:cat", "rc:double"] },
+        }),
+      ).toMatchObject({ ok: true });
+    });
+    await waitFor(() => expect(spec?.calculations?.map((c) => c.id)).toEqual(["rc:double"]));
+    expect(
+      await invoke("reports.deleteCalculation", { docId, calculationId: "rc:double" }),
+    ).toMatchObject({ ok: false, error: { code: "calculation_refused" } });
+    const fields = await invoke("reports.fields", { docId });
+    expect(JSON.stringify(fields)).toContain("rc:double");
+  });
+
   test("an agent sets the zone and a period filter, then reads the resolved dates", async () => {
     serverNow = new Date("2026-11-28T12:00:00Z");
     mockApi({

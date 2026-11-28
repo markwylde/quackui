@@ -35,6 +35,7 @@ import {
 } from "../access/rowsecurity.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { catalogOf, parseJson, type SourceWithCatalogRow, UUID_RE } from "../sources/repo.ts";
+import { checkWriteFeatures } from "../write-features.ts";
 
 type Tx = SQL;
 
@@ -422,6 +423,7 @@ export function modelRoutes(handler: Handler) {
       POST: handler({ access: "admin", body: CreateModelRequestSchema }, async (ctx, body) => {
         const { sql } = ctx.deps;
         try {
+          checkWriteFeatures(body.writeFeatures, body.definition, undefined, "model");
           const id = await sql.begin(async (tx) => {
             const [m]: ModelRow[] = await tx`
               INSERT INTO models (name, description, current_version, created_by)
@@ -463,6 +465,12 @@ export function modelRoutes(handler: Handler) {
             );
             await pruneOpenTables(tx, id, body.definition, ctx.user?.id ?? null);
             const history = await historyOf(tx, id);
+            checkWriteFeatures(
+              body.writeFeatures,
+              body.definition,
+              history[0]?.definition,
+              "model",
+            );
             const previous = history[0]?.sources ?? [];
             const renamed = body.sources.flatMap((b) => {
               const p = previous.find((x) => x.sourceId === b.sourceId);

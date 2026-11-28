@@ -1,3 +1,4 @@
+import { calculationClosure } from "@quackui/formula";
 import {
   type Block,
   CHART_TEMPLATES,
@@ -12,7 +13,7 @@ import {
 } from "@quackui/shared";
 import { chartRoleFields, chartRoleProblems } from "./chart-roles.ts";
 import { applyDrill, type DrillState, drillFilters } from "./drill.ts";
-import { fieldIndex, readiness, tableFields } from "./fields.ts";
+import { type FieldIndex, readiness, reportFieldIndex, tableFields } from "./fields.ts";
 
 export type BlockContext = {
   /** Prompt answers by report filter id: values, null = cleared, undefined = unanswered. */
@@ -62,8 +63,25 @@ export function reportFilters(
   return { filters, waiting };
 }
 
-function split(ids: string[], model: ModelDefinition) {
-  const fields = fieldIndex(model);
+/**
+ * The report calculations, with their dependencies, that a query's fields, filters and sorts
+ * use (design D5). Every query builder goes through this so each spec carries what it needs.
+ */
+export function withCalculations(
+  spec: QuerySpec,
+  report: Pick<ReportDefinition, "calculations">,
+): QuerySpec {
+  const ids = [
+    ...spec.dimensions,
+    ...spec.measures,
+    ...spec.filters.map((f) => f.field),
+    ...spec.sort.map((s) => s.field),
+  ];
+  const calculations = calculationClosure(ids, report.calculations ?? []);
+  return calculations.length ? { ...spec, calculations } : spec;
+}
+
+function split(ids: string[], fields: FieldIndex) {
   return {
     dimensions: ids.filter((id) => fields.get(id)?.role !== "measure"),
     measures: ids.filter((id) => fields.get(id)?.role === "measure"),
@@ -84,6 +102,7 @@ export function blockQueries(
       message: "This chart requires a compatible version of QuackUI.",
     };
   const block = applyDrill(original, ctx.drill ?? null, model);
+  const fields = reportFieldIndex(model, report);
   const needs = readiness(block);
   if (needs.length) return { kind: "incomplete", block, needs };
   const { filters: rf, waiting } = reportFilters(report, ctx.answers);
@@ -101,18 +120,22 @@ export function blockQueries(
     measures: string[],
     sort: Sort[],
     limit?: number,
-  ): QuerySpec => ({
-    dimensions,
-    measures,
-    filters,
-    sort,
-    ...(limit !== undefined ? { limit } : {}),
-    ...(timeZone ? { timeZone } : {}),
-  });
+  ): QuerySpec =>
+    withCalculations(
+      {
+        dimensions,
+        measures,
+        filters,
+        sort,
+        ...(limit !== undefined ? { limit } : {}),
+        ...(timeZone ? { timeZone } : {}),
+      },
+      report,
+    );
 
   switch (block.type) {
     case "table": {
-      const { dimensions, measures } = split(tableFields(block), model);
+      const { dimensions, measures } = split(tableFields(block), fields);
       return {
         kind: "ready",
         block,
@@ -121,7 +144,7 @@ export function blockQueries(
     }
     case "chart": {
       if (!isLegacyChartType(block.chart)) {
-        const fieldProblems = chartRoleProblems(block, fieldIndex(model));
+        const fieldProblems = chartRoleProblems(block, fields);
         if (fieldProblems.length)
           return {
             kind: "invalid",
@@ -132,7 +155,7 @@ export function blockQueries(
         const refs = [
           ...new Set(template.roles.flatMap((role) => chartRoleFields(block, role.id))),
         ];
-        const { dimensions, measures } = split(refs, model);
+        const { dimensions, measures } = split(refs, fields);
         const sort: Sort[] = block.sort.length
           ? block.sort
           : dimensions.map((field) => ({ field, dir: "asc" }));

@@ -1,6 +1,8 @@
+import { reportFieldIndex } from "@quackui/report";
 import { type ModelDefinition, measureWithAggregation, parseMeasureRef } from "@quackui/shared";
 import { Plus } from "lucide-react";
 import { type DragEvent, useEffect, useRef, useState } from "react";
+import { useReportCalculations } from "./calculations-context";
 import { FIELD_MIME, type FieldRef } from "./edit";
 
 type Accept = "dimension" | "measure" | "any";
@@ -34,6 +36,9 @@ export function FieldPicker({
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
+  const reportCalcs = useReportCalculations();
+  const calcs = [...(model.calculations ?? []), ...reportCalcs];
+  const index = reportFieldIndex(model, { calculations: [...reportCalcs] });
   const measureMap = new Map(model.measures.map((m) => [m.id, m]));
   const dimMap = new Map(model.dimensions.map((d) => [d.id, d]));
   const match = (s: string) => s.toLowerCase().includes(q.trim().toLowerCase());
@@ -54,21 +59,44 @@ export function FieldPicker({
           hint: d.table.table,
         }))
       : []),
+    ...(accept !== "measure" || !only
+      ? calcs
+          .filter((c) => c.role === "dimension")
+          .map((c) => ({
+            kind: "dimension" as const,
+            id: c.id,
+            label: c.label,
+            hint: "calculated",
+          }))
+      : []),
     ...(accept !== "dimension"
       ? only
         ? // The block's own measures, including other aggregations of a model measure.
           only.flatMap((id) => {
+            const info = index.get(id);
+            if (info?.role === "measure" && (info.calculation || info.dimension?.column === ""))
+              return [{ kind: "measure" as const, id, label: info.label, hint: "calculated" }];
             const p = parseMeasureRef(id, measureMap, dimMap);
             if (!p) return [];
             const m = measureWithAggregation(p.measure, p.aggregation, id);
             return [{ kind: "measure" as const, id, label: m.label, hint: p.aggregation }];
           })
-        : model.measures.map((m) => ({
-            kind: "measure" as const,
-            id: m.id,
-            label: m.label,
-            hint: m.aggregation,
-          }))
+        : [
+            ...model.measures.map((m) => ({
+              kind: "measure" as const,
+              id: m.id,
+              label: m.label,
+              hint: m.aggregation as string,
+            })),
+            ...calcs
+              .filter((c) => c.role === "measure")
+              .map((c) => ({
+                kind: "measure" as const,
+                id: c.id,
+                label: c.label,
+                hint: "calculated",
+              })),
+          ]
       : []),
   ].filter((o) => (match(o.label) || match(o.hint)) && (!available || available(o)));
   return (

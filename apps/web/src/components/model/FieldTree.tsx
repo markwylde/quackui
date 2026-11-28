@@ -1,4 +1,5 @@
 import {
+  type Calculation,
   type Dimension,
   type Hierarchy,
   type Measure,
@@ -13,6 +14,7 @@ import {
   Hash,
   Layers,
   Sigma,
+  SquareFunction,
   ToggleLeft,
   Type,
 } from "lucide-react";
@@ -26,7 +28,8 @@ export const FIELD_DRAG_MIME = "application/x-quackui-field";
 export type FieldItem =
   | { kind: "dimension"; item: Dimension }
   | { kind: "measure"; item: Measure }
-  | { kind: "hierarchy"; item: Hierarchy };
+  | { kind: "hierarchy"; item: Hierarchy }
+  | { kind: "calculation"; item: Calculation };
 
 const AGG_LABEL: Record<Measure["aggregation"], string> = {
   sum: "Sum",
@@ -103,7 +106,7 @@ function Row({
   drag,
 }: {
   /** When set, the row can be dragged onto report drop zones. */
-  drag?: { kind: FieldItem["kind"]; id: string };
+  drag?: { kind: "dimension" | "measure" | "hierarchy"; id: string };
   icon: ReactNode;
   label: string;
   extra?: ReactNode;
@@ -166,7 +169,16 @@ export function FieldTree({
   className,
   draggable,
   stateKey,
+  calculations,
+  onCalculation,
+  addCalculation,
 }: {
+  /** The report's own calculations, listed after the model's. */
+  calculations?: readonly Calculation[];
+  /** Opens a calculation (to edit, or to read its formula). */
+  onCalculation?: (c: Calculation) => void;
+  /** Offers "New calculation" at the top of the Calculations folder. */
+  addCalculation?: () => void;
   /** Remembers which folders are collapsed on this device, under this key (the model's id). */
   stateKey?: string;
   /** Rows can be dragged onto report drop zones. */
@@ -193,8 +205,61 @@ export function FieldTree({
     }
   };
   const select = (f: FieldItem) => (onSelect ? () => onSelect(f) : undefined);
+  const calcs = [
+    ...(definition.calculations ?? []).map((c) => ({ c, scope: "Model" })),
+    ...(calculations ?? []).map((c) => ({ c, scope: "Report" })),
+  ];
+  const calcOpen = !closed.has("calculations");
   return (
     <ul aria-label="Fields" className={cn("py-1", className)}>
+      {(calcs.length > 0 || addCalculation) && (
+        <li>
+          <button
+            type="button"
+            onClick={() => toggle("calculations")}
+            aria-expanded={calcOpen}
+            className="flex h-7 w-full items-center gap-1.5 px-2 text-left text-xs font-semibold text-fg hover:bg-hover"
+          >
+            {calcOpen ? (
+              <ChevronDown className="size-3.5 text-fg-4" />
+            ) : (
+              <ChevronRight className="size-3.5 text-fg-4" />
+            )}
+            Calculations
+          </button>
+          {calcOpen && (
+            <ul className="ml-[15px] border-l border-line-soft">
+              {addCalculation && (
+                <Row icon={<SquareFunction />} label="New calculation…" onClick={addCalculation} />
+              )}
+              {calcs.map(({ c, scope }) => (
+                <Row
+                  key={c.id}
+                  icon={
+                    <SquareFunction
+                      aria-label="Calculated"
+                      className={c.role === "measure" ? "text-accent-deep" : undefined}
+                    />
+                  }
+                  label={c.label}
+                  problem={problems?.get(c.id)}
+                  onClick={
+                    onCalculation
+                      ? () => onCalculation(c)
+                      : select({ kind: "calculation", item: c })
+                  }
+                  drag={draggable ? { kind: c.role, id: c.id } : undefined}
+                  extra={
+                    <span className="text-[11px] text-fg-4">
+                      {scope} {c.role === "measure" ? "measure" : "dimension"}
+                    </span>
+                  }
+                />
+              ))}
+            </ul>
+          )}
+        </li>
+      )}
       {folders.map((f) => {
         const open = !closed.has(f.key);
         return (

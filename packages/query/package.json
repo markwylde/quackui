@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@quackui/catalog": "workspace:*",
+    "@quackui/formula": "workspace:*",
     "@quackui/shared": "workspace:*"
   },
   "devDependencies": {

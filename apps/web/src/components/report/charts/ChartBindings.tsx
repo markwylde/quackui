@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { aggregationChoices, applyAggregation } from "../aggregation";
+import { useReportCalculations } from "../calculations-context";
 import { FieldPicker } from "../DropZone";
 
 export function ChartBindings({
@@ -41,6 +42,7 @@ export function ChartBindings({
   onlyRole?: ChartRoleId;
   replaceSlot?: string;
 }) {
+  const calcs = useReportCalculations();
   const template = CHART_TEMPLATES[block.chart];
   return (
     <div className="space-y-3 text-xs">
@@ -137,11 +139,11 @@ export function ChartBindings({
                   replaceSlot ? `Replace a field in ${role.label}` : `Add a field to ${role.label}`
                 }
                 available={(candidate) => {
-                  const field = resolveField(candidate, model);
+                  const field = resolveField(candidate, model, calcs);
                   return !!field && dropChartRole(block, role.id, field, fields, replaceSlot).ok;
                 }}
                 onPick={(candidate) => {
-                  const field = resolveField(candidate, model);
+                  const field = resolveField(candidate, model, calcs);
                   if (!field) return;
                   const result = dropChartRole(block, role.id, field, fields, replaceSlot);
                   if (result.ok) set(result.block);

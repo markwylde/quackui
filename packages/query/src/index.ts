@@ -8,7 +8,7 @@ import type {
 } from "@quackui/shared";
 import { type PeriodClock, plan, type Refusal } from "./plan.ts";
 import { type NormalisedSpec, normalise } from "./spec.ts";
-import { type Compiled, render } from "./sql.ts";
+import { type Compiled, ExprTooLarge, render } from "./sql.ts";
 
 export {
   joinsFor,
@@ -24,11 +24,18 @@ export {
   type ResolvedRowFilter,
   resolveRowFilter,
 } from "./rowfilter.ts";
-export { type Kind, type NormalisedSpec, normalise } from "./spec.ts";
+export {
+  type Kind,
+  type NormalisedSpec,
+  normalise,
+  type Output,
+  type QDim,
+  type QMeasure,
+} from "./spec.ts";
 export { type Compiled, type CompiledColumn, ident, render } from "./sql.ts";
 
 /** Bump when generated SQL or result semantics change, so cached results are not reused. */
-export const ENGINE_VERSION = 3;
+export const ENGINE_VERSION = 4;
 
 export function compile(
   def: ModelDefinition,
@@ -45,8 +52,16 @@ export function compile(
   const planned = plan(def, catalogs, normalised, clock, opts.rowFilter);
   if (!("plan" in planned)) return planned;
   // The canonical spec has periods replaced by dates: it feeds both the SQL and the cache key.
+  let compiled: Compiled;
+  try {
+    compiled = render(planned.plan);
+  } catch (e) {
+    if (e instanceof ExprTooLarge)
+      return { problems: [{ code: "calculation_too_large", message: e.message }] };
+    throw e;
+  }
   return {
-    compiled: render(planned.plan),
+    compiled,
     spec: planned.plan.spec,
     resolvedPeriods: planned.plan.resolvedPeriods,
   };

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
 import { AcknowledgeOverlapSchema } from "./overlap.ts";
 import { RowScopeSchema } from "./query.ts";
 import { keyPart } from "./sources.ts";
@@ -107,6 +108,8 @@ export const ModelDefinitionSchema = z.object({
   measures: z.array(MeasureSchema),
   joins: z.array(JoinSchema),
   hierarchies: z.array(HierarchySchema),
+  /** Model calculations (add-calculated-fields); absent reads as none. */
+  calculations: z.array(CalculationSchema).max(CALC_LIMITS.modelCalculations).optional(),
 });
 export type ModelDefinition = z.infer<typeof ModelDefinitionSchema>;
 
@@ -267,6 +270,8 @@ export const CreateModelRequestSchema = z.object({
   definition: ModelDefinitionSchema,
   stamps: z.array(BindingStampSchema).max(20).optional(),
   review: InferenceReviewSchema.optional(),
+  /** Model features the saving client can round-trip (see `writeFeatures` on reports). */
+  writeFeatures: z.array(z.string().min(1).max(64)).max(64).optional(),
 });
 export type CreateModelRequest = z.infer<typeof CreateModelRequestSchema>;
 

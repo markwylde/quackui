@@ -46,7 +46,21 @@ compile(definition, catalogs, spec, { maxRows, asOf, rowFilter });
      an open, dimension-role table; otherwise it is refused.
      `none` needs no reachability: each pass and the outer query get `FALSE`, so even an ungrouped
      aggregate returns zero rows.
-6. **Render** (`sql.ts`):
+6. **Calculations** (`spec.ts`, `@quackui/formula`): the model's calculations, plus up to 30
+   report calculations carried in `spec.calculations` (sorted into the normalised spec, so the
+   cache key follows every formula). Ids are checked (`rc:`, unique, never a model item), then
+   each used calculation is expanded and type checked; any problem is `invalid_query` naming it.
+   - A dimension calculation becomes a query dimension at its base table whose expression
+     replaces the column in `SELECT`, `GROUP BY` and `WHERE`; planning targets every table its
+     formula reads, so compatibility and row-filter reachability cover them all.
+     `<calc>~<aggregation>` aggregates that expression at the base table.
+   - A measure calculation's aggregates become hidden pass measures (shared with an identical
+     requested one; at most 100 per query) planned like any other, so per-fact passes,
+     semi-additive latest dates, the row filter and totals keep their rules. The outer query
+     evaluates the formula over the `m` columns, then measure filters, sort and limit apply.
+   - Numbers are `DOUBLE`, `x / y` is `x / nullif(y, 0)`, non-finite results are empty, and every
+     literal is a parameter. Row-filter dimensions resolve only from `def.dimensions`.
+7. **Render** (`sql.ts`):
    - `p<i>` CTE per pass: `FROM root t0 LEFT JOIN … GROUP BY` the requested dimensions, with the
      dimension filters and the row predicate `((a IN …) AND (b IN …)) OR (…)` in `WHERE`, so it
      applies before aggregation and before a latest date is chosen. `IN` never matches empty
@@ -68,7 +82,8 @@ cached results from the old engine are not reused.
 `test/samples.test.ts` checks results against hand-written SQL on the small samples;
 `test/edge.test.ts` covers orphan keys, sparse multi-fact merges, snowflake and composite joins,
 snapshots with unknown dates, timestamps and null semantics on a purpose-built database;
-`test/periods.test.ts` covers period validation and rewriting; `test/rowfilter.test.ts` covers row
+`test/periods.test.ts` covers period validation and rewriting; `test/calculations.test.ts`
+covers calculations against hand-written SQL, function semantics, limits and row security; `test/rowfilter.test.ts` covers row
 filters: canonical form, unions, multi-fact, snowflake, totals, latest values, refusals, `none`,
 the distinct-count fallback, dimension-only queries and open tables.
 

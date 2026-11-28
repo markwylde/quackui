@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
 import { CHART_PRESETS, ChartConfigV1Schema } from "./chart-config.ts";
 import { chartOptionBytes, chartOptionLimits } from "./chart-option-safety.ts";
 import { CHART_TEMPLATE_IDS, ChartBindingsSchema } from "./chart-templates.ts";
@@ -160,6 +161,8 @@ const ReportDefinitionObject = z
     blocks: z.array(BlockSchema).max(MAX_REPORT_BLOCKS),
     /** IANA zone that decides period dates for every viewer; absent means UTC. */
     timeZone: TimeZoneSchema.optional(),
+    /** The report's own calculations (add-calculated-fields); absent reads as none. */
+    calculations: z.array(CalculationSchema).max(CALC_LIMITS.reportCalculations).optional(),
   })
   .superRefine(({ blocks }, ctx) => {
     let bytes = 0;
@@ -272,6 +275,18 @@ const Description = z.string().trim().max(2000).nullable().optional();
 const WriteFeaturesSchema = z.array(z.string().min(1).max(64)).max(64).optional();
 export const CLIENT_WRITE_FEATURES: string[] = [...WRITE_FEATURES];
 
+/** Free text and values in a definition: never field references. */
+const TEXT_KEYS = new Set(["title", "label", "description", "name", "values", "prompt", "text"]);
+
+/** True when any string in a field-reference position names a model calculation. */
+function refersToModelCalc(v: unknown, key?: string): boolean {
+  if (key && TEXT_KEYS.has(key)) return false;
+  if (typeof v === "string") return v.startsWith("mc:");
+  if (Array.isArray(v)) return v.some((x) => refersToModelCalc(x));
+  const r = record(v);
+  return !!r && Object.entries(r).some(([k, x]) => refersToModelCalc(x, k));
+}
+
 /** Write features a stored or submitted definition uses, read from raw JSON. */
 export function writeFeaturesUsed(definition: unknown): string[] {
   const def = record(definition);
@@ -281,7 +296,20 @@ export function writeFeaturesUsed(definition: unknown): string[] {
   const usesPeriod =
     filters(def.filters).some((f) => record(f)?.op === "in_period") ||
     blocks.some((b) => filters(record(b)?.filters).some((f) => record(f)?.op === "in_period"));
-  return usesPeriod || def.timeZone !== undefined ? ["relativeDates"] : [];
+  // Report calculations, or any field reference to a model calculation (`mc:` ids).
+  const usesCalcs = filters(def.calculations).length > 0 || refersToModelCalc(definition);
+  return [
+    ...(usesPeriod || def.timeZone !== undefined ? ["relativeDates"] : []),
+    ...(usesCalcs ? ["calculations"] : []),
+  ];
+}
+
+/** Write features a stored or submitted model definition uses, read from raw JSON. */
+export function modelWriteFeaturesUsed(definition: unknown): string[] {
+  const def = record(definition);
+  return def && Array.isArray(def.calculations) && def.calculations.length > 0
+    ? ["calculations"]
+    : [];
 }
 
 export const CreateReportRequestSchema = z.object({

@@ -1,4 +1,6 @@
 /** Browser-safe model validation: no DuckDB or Node imports. */
+
+import { calculationProblems, identityProblems, type Kind, modelEnv } from "@quackui/formula";
 import type {
   Catalog,
   CatalogStats,
@@ -224,6 +226,21 @@ export function validate(def: ModelDefinition, sources: SourceCatalogs): Problem
         break;
       }
     }
+  }
+
+  // Calculations: identity, then each formula against the model and its column types.
+  const calcs = def.calculations ?? [];
+  const idProblems = identityProblems(calcs, def, "model");
+  for (const p of idProblems) add(p.code, p.message, p.id);
+  if (!idProblems.length) {
+    const columnKind = (m: { table: ModelTable["ref"]; column: string | null }): Kind | null => {
+      if (!m.column) return null;
+      const t = catalogTables.get(refKey(m.table));
+      const type = t?.columns.find((c) => c.name === m.column)?.type;
+      return type ? ((kindOfType(type) as Kind | null) ?? null) : null;
+    };
+    for (const p of calculationProblems(calcs, modelEnv(def, { columnKind })))
+      add("invalid_calculation", `Calculation "${p.label}": ${p.message}`, p.id);
   }
 
   if (!def.measures.length) add("no_measures", "A model needs at least one measure");

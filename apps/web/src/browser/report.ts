@@ -1,14 +1,17 @@
+import { Analyzer, labelResolver, modelEnv, namedFields, toIds } from "@quackui/formula";
 import {
   type Action,
   blockFields,
   blockParts,
   blockQueries,
+  calculationEdit,
   chartRoleSlots,
   type DrillState,
   drillInto,
   drillUp,
   dropChartRole,
   type FieldInfo,
+  type MeasureKinds,
   moveToIndex,
   type Part,
   removeChartSlot,
@@ -22,6 +25,9 @@ import {
   BlockLayoutSchema,
   BlockSchema,
   type BlockType,
+  CALC_LIMITS,
+  type Calculation,
+  CalculationSchema,
   CHART_PRESETS,
   CHART_ROLE_IDS,
   CHART_TEMPLATE_IDS,
@@ -38,6 +44,7 @@ import {
   MAX_REPORT_FILTERS,
   MIN_COLUMN_WIDTH,
   type ModelDefinition,
+  newCalculationId,
   PageSizeSchema,
   QueryResultSchema,
   type ReportDefinition,
@@ -66,6 +73,7 @@ import {
   draftResult,
   fieldNotes,
   fieldResults,
+  formulaLanguageNotes,
   layoutNotes,
   periodNotes,
   reportBlockResult,
@@ -82,6 +90,7 @@ const editing = commandBinding<{
   problems: unknown[];
   fields: Map<string, FieldInfo>;
   model: ModelDefinition;
+  kinds?: MeasureKinds;
   dispatch: (action: Action) => void;
   insert: (
     type: BlockType,
@@ -207,6 +216,134 @@ define(
     return Array.from(context.fields.values());
   },
 );
+const calculationInput = z.strictObject({
+  id: z
+    .string()
+    .regex(/^rc:[^~]+$/)
+    .optional()
+    .describe("An existing report calculation to replace; omit to create one"),
+  label: z.string().trim().min(1).max(200),
+  role: z.enum(["dimension", "measure"]),
+  formula: z
+    .string()
+    .min(1)
+    .max(CALC_LIMITS.formulaChars)
+    .describe("Fields in brackets, by ID or label: [Net amount] / [Quantity]"),
+  description: z.string().max(1000).optional(),
+});
+const calculationNotes = [
+  ...formulaLanguageNotes,
+  "Formulas name fields in brackets by ID or by label (labels are stored as IDs). Model calculations (mc:) are read-only here.",
+  "Changes are one undoable edit. Deleting, or changing the role or result type of, a calculation in use is refused with its uses.",
+];
+
+function storedFormula(context: Editor, formula: string) {
+  const fields = namedFields(context.model, context.draft.def.calculations ?? []);
+  const ids = toIds(formula, fields);
+  if (ids === null) throw new CommandError("invalid_formula", "This formula can't be read.");
+  return ids;
+}
+
+define(
+  "reports.checkFormula",
+  doc.extend({
+    formula: z.string().max(CALC_LIMITS.formulaChars),
+    role: z.enum(["dimension", "measure"]),
+  }),
+  "Check a formula",
+  {
+    description: "The result type, or the problem and where it is",
+    schema: z.union([
+      z.object({ ok: z.literal(true), kind: z.enum(["text", "number", "date", "boolean"]) }),
+      z.object({
+        ok: z.literal(false),
+        message: z.string(),
+        start: z.number(),
+        end: z.number(),
+      }),
+    ]),
+    relatedCommands: ["reports.fields", "reports.setCalculation"],
+    notes: calculationNotes,
+  },
+  "Reads the draft; changes nothing",
+  { docId, formula: "[Net amount] / [Quantity]", role: "measure" },
+  (context, { docId, formula, role }) => {
+    target(context, docId);
+    const extra = context.draft.def.calculations ?? [];
+    const analyzer = new Analyzer(
+      modelEnv(context.model, { extra }),
+      labelResolver(namedFields(context.model, extra)),
+    );
+    const r = analyzer.check(formula, role);
+    return r.ok
+      ? { ok: true as const, kind: r.analysis.kind }
+      : { ok: false as const, message: r.error.message, start: r.error.start, end: r.error.end };
+  },
+);
+define(
+  "reports.setCalculation",
+  doc.extend({ calculation: calculationInput }),
+  "Create or change a report calculation",
+  {
+    description: "The calculation as stored",
+    schema: CalculationSchema,
+    relatedCommands: ["reports.checkFormula", "reports.fields", "reports.deleteCalculation"],
+    notes: calculationNotes,
+  },
+  "Makes one undoable draft edit",
+  {
+    docId,
+    calculation: { label: "Margin %", role: "measure", formula: "[Margin] / [Net amount] * 100" },
+  },
+  (context, { docId, calculation: input }) => {
+    target(context, docId);
+    const existing = context.draft.def.calculations ?? [];
+    if (input.id && !existing.some((c) => c.id === input.id))
+      throw new CommandError("not_found", "Calculation is not in this report.");
+    const taken = new Set([
+      ...context.fields.keys(),
+      ...existing.map((c) => c.id),
+      ...context.model.tables.map((t) => t.id),
+      ...context.model.joins.map((j) => j.id),
+      ...context.model.hierarchies.map((h) => h.id),
+    ]);
+    const id = input.id ?? newCalculationId("rc:", input.label, taken);
+    const next: Calculation = {
+      id,
+      label: input.label,
+      role: input.role,
+      formula: storedFormula(context, input.formula),
+      ...(input.description ? { description: input.description } : {}),
+    };
+    const r = calculationEdit(context.draft.def, context.model, id, next, context.kinds);
+    if (!r.ok) throw new CommandError("calculation_refused", r.message, { uses: r.uses });
+    apply(context, { type: "calculations", calculations: r.calculations });
+    return next;
+  },
+);
+define(
+  "reports.deleteCalculation",
+  doc.extend({ calculationId: z.string().min(1) }),
+  "Delete a report calculation",
+  {
+    description: "The deleted calculation's ID",
+    schema: z.object({ calculationId: z.string() }),
+    relatedCommands: ["reports.fields", "reports.setCalculation"],
+    notes: calculationNotes,
+  },
+  "Makes one undoable draft edit; refused while the calculation is in use",
+  { docId, calculationId: "rc:margin" },
+  (context, { docId, calculationId }) => {
+    target(context, docId);
+    if (!(context.draft.def.calculations ?? []).some((c) => c.id === calculationId))
+      throw new CommandError("not_found", "Calculation is not in this report.");
+    const r = calculationEdit(context.draft.def, context.model, calculationId, null, context.kinds);
+    if (!r.ok) throw new CommandError("calculation_refused", r.message, { uses: r.uses });
+    apply(context, { type: "calculations", calculations: r.calculations });
+    return { calculationId };
+  },
+);
+
 define(
   "reports.applyEdits",
   doc.extend({ edits: reportEdits }),

@@ -1,4 +1,4 @@
-import { type DrillState, drillUp, fieldIndex, validateAnswer } from "@quackui/report";
+import { type DrillState, drillUp, reportFieldIndex, validateAnswer } from "@quackui/report";
 import {
   type FilterValue,
   type ModelDefinition,
@@ -29,6 +29,10 @@ import { useReportViewCommands } from "@/browser/report";
 import { inspectTableRendering } from "@/browser/report-rendering";
 import { ReportFolderDialog } from "@/components/access/dialogs";
 import { BlockBody, blockTitle } from "@/components/report/BlockView";
+import {
+  ReportCalculations,
+  useReportCalculations,
+} from "@/components/report/calculations-context";
 import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { ValuesInput } from "@/components/report/filters";
 import { REPORTS_KEY, reportKey, useLabels, useReportWithModel } from "@/components/report/hooks";
@@ -95,7 +99,7 @@ export function readAnswers(
       if (v === null) {
         if (f.prompt.required) throw new Error("required");
         answers[f.id] = null;
-      } else if (validateAnswer(f, v, model)) throw new Error("bad");
+      } else if (validateAnswer(f, v, model, def)) throw new Error("bad");
       else answers[f.id] = v;
     } catch {
       ignored.push(f.prompt.label);
@@ -169,9 +173,10 @@ export function ReportDocument() {
       onTab={setBottom}
     />
   );
+  const saved = r.definition.calculations ?? [];
   if (doc.mode === "edit" && canEdit)
     return (
-      <>
+      <ReportCalculations.Provider value={saved}>
         {pane}
         {/* Keyed by report only: a newer revision never replaces the draft without asking. */}
         <ReportEditing
@@ -184,10 +189,10 @@ export function ReportDocument() {
           setPublication={setPublication}
           mode={mode}
         />
-      </>
+      </ReportCalculations.Provider>
     );
   return (
-    <>
+    <ReportCalculations.Provider value={saved}>
       {pane}
       <ReportReading
         report={r}
@@ -201,7 +206,7 @@ export function ReportDocument() {
         showSchedules={() => setBottom("schedules")}
         showHistory={() => setBottom("history")}
       />
-    </>
+    </ReportCalculations.Provider>
   );
 }
 
@@ -320,7 +325,9 @@ function ReportReading({
               const prompt = prompts.find((filter) => filter.id === id);
               if (
                 !prompt?.prompt ||
-                (answer === null ? prompt.prompt.required : !!validateAnswer(prompt, answer, model))
+                (answer === null
+                  ? prompt.prompt.required
+                  : !!validateAnswer(prompt, answer, model, def))
               )
                 throw new CommandError("invalid_input", `Invalid answer for prompt ${id}.`);
             }
@@ -587,7 +594,9 @@ function PromptBar({
   modelId: string;
   onApply: (next: Record<string, PromptAnswer | undefined>) => void;
 }) {
-  const fields = fieldIndex(model);
+  const calcs = useReportCalculations();
+  const report = { calculations: [...calcs] };
+  const fields = reportFieldIndex(model, report);
   const [draft, setDraft] = useState(answers);
   const current = (f: ReportFilter): FilterValue[] => {
     const a = draft[f.id];
@@ -595,7 +604,7 @@ function PromptBar({
   };
   const invalid = prompts.some((f) => {
     const v = draft[f.id];
-    return Array.isArray(v) && v.length > 0 && !!validateAnswer(f, v, model);
+    return Array.isArray(v) && v.length > 0 && !!validateAnswer(f, v, model, report);
   });
   const changed = JSON.stringify(draft) !== JSON.stringify(answers);
   const answered = Object.values(answers).some((v) => v !== undefined);

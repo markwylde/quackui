@@ -16,6 +16,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@quackui/formula": "workspace:*",
     "@quackui/shared": "workspace:*"
   },
   "devDependencies": {
