@@ -34,5 +34,5 @@ Requires changes 1, `add-folders-and-permissions`, and 2, `add-row-level-securit
 
 ## 6. Integration
 
-- [ ] 6.1 Add an e2e SSO sign-in against the test provider; verify `scripts/e2e.sh` passes
-- [ ] 6.2 Run `scripts/test.sh`, typecheck, lint and `scripts/smoke.sh`; verify all pass with SSO off
+- [x] 6.1 Add an e2e SSO sign-in against the test provider; verify `scripts/e2e.sh` passes
+- [x] 6.2 Run `scripts/test.sh`, typecheck, lint and `scripts/smoke.sh`; verify all pass with SSO off
