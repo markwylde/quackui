@@ -48,7 +48,17 @@ export type GuardedResponse = {
 
 const TLS_ERROR = /CERT|SSL|TLS|UNABLE_TO_(VERIFY|GET)|SELF_SIGNED|ALTNAME|certificate|handshake/i;
 
+const NETWORK_ERROR =
+  /ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|disconnected before|socket hang up|closed unexpectedly|connection (was )?closed|timed? ?out/i;
+
+/** The connection went away, which another try may solve, whatever it was doing at the time. */
+export const isNetworkFailure = (err: unknown) => {
+  const e = err as { code?: string; message?: string };
+  return NETWORK_ERROR.test(`${e?.code ?? ""} ${e?.message ?? ""}`);
+};
+
 export const isTlsFailure = (err: unknown) => {
+  if (isNetworkFailure(err)) return false;
   const e = err as { code?: string; message?: string };
   return TLS_ERROR.test(`${e?.code ?? ""} ${e?.message ?? ""}`);
 };

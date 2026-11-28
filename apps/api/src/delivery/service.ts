@@ -123,7 +123,8 @@ export class DeliveryService {
             next_attempt_at = NULL, mode = ${mode},
             mode_reason = ${dec?.kind === "link_only" ? dec.reason : null},
             omitted = ${JSON.stringify(extra.omitted ?? [])}::jsonb
-          WHERE id = ${deliveryId} AND status IN ${tx(from)}`;
+          WHERE id = ${deliveryId} AND status IN ${tx(from)}
+            AND (${outcome}::text = 'delivered' OR job_id IS NOT DISTINCT FROM ${d.job_id}::text)`;
       });
     try {
       const out = await this.attempt(d);
@@ -150,7 +151,8 @@ export class DeliveryService {
           WHERE id = ${attemptId}`;
         const [row] = await tx`
           UPDATE deliveries SET next_attempt_at = now() + ${`${wait} milliseconds`}::interval
-          WHERE id = ${deliveryId} AND status = 'pending' RETURNING id`;
+          WHERE id = ${deliveryId} AND status = 'pending'
+            AND job_id IS NOT DISTINCT FROM ${d.job_id}::text RETURNING id`;
         if (row) await queueDelivery(tx, this.boss, deliveryId, wait);
       });
     }
@@ -183,7 +185,8 @@ export class DeliveryService {
       const message = await this.build(d, decision, withFiles);
       const again = await this.gate(d);
       const [still] = await this.sql`
-        SELECT 1 FROM deliveries WHERE id = ${d.id} AND status = 'pending'`;
+        SELECT 1 FROM deliveries WHERE id = ${d.id} AND status = 'pending'
+          AND job_id IS NOT DISTINCT FROM ${d.job_id}::text`;
       if (!still) return { kind: "cancel", reason: "delivery_changed" };
       if (!sameDecision(decision, again.decision)) {
         ({ decision, destination } = again);
@@ -292,10 +295,17 @@ export class DeliveryService {
       format,
       ...(blockId ? { blockId } : {}),
     });
-    this.files.set(key, { at: now, file });
-    file.catch(() => {
-      if (this.files.get(key)?.file === file) this.files.delete(key);
-    });
+    // Kept from when it's ready, however long it takes to make.
+    const entry = { at: Number.POSITIVE_INFINITY, file };
+    this.files.set(key, entry);
+    file.then(
+      () => {
+        entry.at = Date.now();
+      },
+      () => {
+        if (this.files.get(key) === entry) this.files.delete(key);
+      },
+    );
     while (this.files.size > CACHE_FILES) {
       const oldest = this.files.keys().next().value;
       if (oldest === undefined) break;

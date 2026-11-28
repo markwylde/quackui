@@ -53,13 +53,14 @@ async function recipientAccount(
   if (!u) return "none";
   const actor = await loadActor(sql, u.id);
   if (!actor?.active) return "not_eligible";
-  if (issuer) {
-    const links: { matches: boolean | null }[] = await sql`
-      SELECT verified_email = ${address}::citext AS matches FROM user_identities
-      WHERE user_id = ${u.id} AND issuer = ${issuer}`;
-    // A linked account's address must also be the one its provider last verified.
-    if (links.some((l) => l.matches !== true)) return "not_eligible";
-  }
+  // A linked account's address must also be the one its provider last verified. With no link to
+  // the current provider (it changed, or single sign-on is off), the earlier links still count.
+  const links: { current: boolean; matches: boolean | null }[] = await sql`
+    SELECT issuer IS NOT DISTINCT FROM ${issuer}::text AS current,
+      verified_email = ${address}::citext AS matches
+    FROM user_identities WHERE user_id = ${u.id}`;
+  const current = links.filter((l) => l.current);
+  if ((current.length ? current : links).some((l) => l.matches !== true)) return "not_eligible";
   return (await canViewRunData(sql, actor, run)) ? "eligible" : "not_eligible";
 }
 

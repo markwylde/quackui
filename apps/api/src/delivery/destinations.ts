@@ -289,8 +289,7 @@ export class DestinationService {
       }
       if (r.type === "slack") {
         const token = await this.secret(r, "token");
-        await sendSlack(token, target ?? "", message, { net, timeoutMs });
-        return { omitted: [] };
+        return await sendSlack(token, target ?? "", message, { net, timeoutMs });
       }
       const [address, secret] = [
         await this.secret(r, "address"),

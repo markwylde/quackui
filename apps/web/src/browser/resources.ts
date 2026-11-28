@@ -983,7 +983,10 @@ define(
   deliveriesResult,
   "Queues the delivery again; every check runs again",
   { runId: exampleId, deliveryId: exampleId },
-  ({ qc }, { runId, deliveryId }) =>
-    changed(qc, deliveriesKey(runId), api.retryDelivery(deliveryId)),
+  async ({ qc }, { runId, deliveryId }) => {
+    if (!(await api.listDeliveries(runId)).some((d) => d.id === deliveryId))
+      throw new CommandError("not_found", "The delivery isn't one of this run's.");
+    return changed(qc, deliveriesKey(runId), api.retryDelivery(deliveryId));
+  },
   editor,
 );

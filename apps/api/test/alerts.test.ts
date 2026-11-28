@@ -541,6 +541,9 @@ describe.skipIf(!hasDb)("schedule alerts", () => {
           403,
         );
       }
+      // An outcome belongs to the alert it was judged by.
+      await x.save(s, editor.cookie, { alert: { ...s.alert, values: [99] } });
+      expect((await listed(s.id, editor.cookie, id)).lastAlert).toBeNull();
       // Recipients aren't shown to those who can't change the schedule.
       expect(await listed(s.id, viewer.cookie, id)).not.toHaveProperty("deliveries");
     });

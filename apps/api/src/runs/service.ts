@@ -702,7 +702,10 @@ export class RunService {
     return n;
   }
 
-  /** Keeps the newest finished runs of each report, deleting the rest. */
+  /**
+   * Keeps the newest finished runs of each report, deleting the rest once nothing of theirs is
+   * still being delivered.
+   */
   async purge(): Promise<number> {
     const rows = await this.sql`
       DELETE FROM report_runs WHERE id IN (
@@ -710,6 +713,8 @@ export class RunService {
           SELECT id, row_number() OVER (PARTITION BY report_id ORDER BY queued_at DESC, id DESC) AS n
           FROM report_runs WHERE status NOT IN ('queued', 'running')
         ) ranked WHERE n > ${this.config.retention}
+      ) AND NOT EXISTS (
+        SELECT 1 FROM deliveries d WHERE d.run_id = report_runs.id AND d.status = 'pending'
       ) RETURNING id`;
     return rows.length;
   }

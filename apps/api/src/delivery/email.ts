@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import type { EmailConfig } from "@quackui/shared";
 import nodemailer from "nodemailer";
-import { isTlsFailure } from "./client.ts";
+import { isNetworkFailure, isTlsFailure } from "./client.ts";
 import { DeliveryError } from "./errors.ts";
 import { type Message, messageHtml, messageText, messageTitle, oneLine } from "./message.ts";
 
@@ -15,7 +15,7 @@ export function smtpError(err: unknown): DeliveryError {
   const e = err as SmtpError;
   const code = e.responseCode;
   const temporary = code !== undefined ? code >= 400 && code < 500 : false;
-  if (e.code === "ETLS")
+  if (e.code === "ETLS" && (code !== undefined || !isNetworkFailure(e)))
     return new DeliveryError("tls", "A secure connection to the mail server couldn't be made", {
       temporary,
     });
@@ -77,11 +77,17 @@ export async function sendEmail(
     disableUrlAccess: true,
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = new AbortController();
   const late = new Promise<never>((_, reject) => {
     // Each step has its own limit; this one ends a server that trickles.
-    timer = setTimeout(() => reject({ code: "ETIMEDOUT" }), opts.timeoutMs * 4);
+    timer = setTimeout(() => {
+      reject({ code: "ETIMEDOUT" });
+      // Closes the connection: a send that went on could arrive beside its retry.
+      stop.abort();
+    }, opts.timeoutMs * 4);
   });
   const sending = transport.sendMail({
+    signal: stop.signal,
     from: { name: oneLine(config.fromName), address: config.from },
     to: { name: "", address: to },
     envelope: { from: config.from, to: [to] },

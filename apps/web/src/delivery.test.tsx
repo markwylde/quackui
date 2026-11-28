@@ -498,15 +498,34 @@ describe("Schedule deliveries and alerts", () => {
     });
     expect(ui.getByText("Ownership will change")).toBeTruthy();
     expect(ui.getByText(/So will its alert and what it delivers/)).toBeTruthy();
-    await userEvent.click(ui.getByRole("button", { name: "Save schedule" }));
-    expect(await sent(calls)).toMatchObject({
-      deliveries: [{ id: uuid(300), recipients: ["ann@corp.example"], note: "Hi" }],
-      alert: alertResult.alert,
+    // What wasn't touched stays out of the save.
+    const user = userEvent.setup();
+    await user.type(ui.getByLabelText("Note (optional)"), "!");
+    await user.click(ui.getByRole("button", { name: "Save schedule" }));
+    const body = await sent(calls);
+    expect(body).toMatchObject({
+      deliveries: [{ id: uuid(300), recipients: ["ann@corp.example"], note: "Hi!" }],
     });
+    expect(body).not.toHaveProperty("alert");
   });
 
-  test("a plain schedule sends neither, so the server keeps what it has", async () => {
-    const { calls, ui } = await open({});
+  test("what was not touched is left out, so the server keeps what it has", async () => {
+    const { calls, ui } = await open({
+      // Both no longer fit, which doesn't stop an unrelated change.
+      deliveries: [
+        {
+          id: uuid(300),
+          destination: { ...(summaries[0] as (typeof summaries)[0]), id: uuid(999) },
+          recipients: ["ann@old.example"],
+          channel: null,
+          content: { pdf: true, xlsx: false, csv: [], data: [] },
+          note: "",
+          failureNotices: false,
+        },
+      ],
+      alert: { ...alertResult.alert, blockId: "gone" },
+      alertProblem: "The block is gone",
+    });
     await userEvent.click(ui.getByRole("button", { name: "Save schedule" }));
     const body = await sent(calls);
     expect(body).not.toHaveProperty("deliveries");
@@ -754,6 +773,7 @@ describe("Browser commands", () => {
   test("editors list, send and retry; viewers do none of it", async () => {
     const calls = api(editor, {
       [`POST /api/runs/${RUN}/deliveries`]: { status: 202, body: { deliveries: [delivery()] } },
+      [`GET /api/runs/${RUN}/deliveries`]: { body: { deliveries: [delivery()] } },
       [`POST /api/deliveries/${uuid(201)}/retry`]: { body: { deliveries: [delivery()] } },
     });
     renderApp("/reports");
@@ -764,7 +784,11 @@ describe("Browser commands", () => {
     expect(
       await invoke("runs.send", { runId: RUN, delivery: { destinationId: MAIL } }),
     ).toMatchObject({ ok: true });
-    expect(await invoke("runs.deliveries", { runId: RUN })).toMatchObject({ ok: true, value: [] });
+    expect(await invoke("runs.deliveries", { runId: RUN })).toMatchObject({ ok: true });
+    // Another run's delivery is refused before anything is sent.
+    expect(await invoke("runs.retryDelivery", { runId: RUN, deliveryId: uuid(777) })).toMatchObject(
+      { ok: false, error: { code: "not_found" } },
+    );
     expect(await invoke("runs.retryDelivery", { runId: RUN, deliveryId: uuid(201) })).toMatchObject(
       { ok: true },
     );

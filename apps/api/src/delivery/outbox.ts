@@ -16,12 +16,13 @@ import {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { type BunSqlLike, fromBunSql, type PgBoss } from "pg-boss";
+import { log } from "../log.ts";
 import { parseJson } from "../sources/repo.ts";
 
 export const DELIVER_QUEUE = "reports.deliver";
 export const DELIVERIES_RECONCILE_QUEUE = "reports.deliveries.reconcile";
-/** Long enough for an export and a slow server; a job past it is queued again. */
-export const DELIVER_EXPIRE_S = 1800;
+/** A backstop only: every step of an attempt has its own limit, and a job past this is replaced. */
+export const DELIVER_EXPIRE_S = 23 * 3600;
 
 export type PlannedDelivery = {
   id: string;
@@ -93,6 +94,18 @@ export async function readPlan(
   };
 }
 
+/** Runs one part of a transaction that may fail without failing the rest. */
+async function contained(tx: SQL, name: string, what: string, part: () => Promise<void>) {
+  await tx.unsafe(`SAVEPOINT ${name}`);
+  try {
+    await part();
+    await tx.unsafe(`RELEASE SAVEPOINT ${name}`);
+  } catch (err) {
+    await tx.unsafe(`ROLLBACK TO SAVEPOINT ${name}`);
+    log.error(what, { err: String(err) });
+  }
+}
+
 /** Queues a delivery's job with the row, in the caller's transaction. */
 export async function queueDelivery(
   tx: SQL,
@@ -160,7 +173,11 @@ export async function insertDeliveries(
       RETURNING id`;
     const id = (row as { id: string }).id;
     ids.push(id);
-    if (d.status === "pending") await queueDelivery(tx, boss, id);
+    // A queue that's down leaves the row waiting: reconcile gives it a job.
+    if (d.status === "pending")
+      await contained(tx, "queue_delivery", "couldn't queue a delivery", () =>
+        queueDelivery(tx, boss, id),
+      );
   }
   return ids;
 }
@@ -185,13 +202,25 @@ const RUN_REASON: Record<string, AlertReason> = {
 
 /**
  * Call in the transaction that gave the run its final status, after `lockScheduleOf`. `evaluated`
- * is the alert outcome the run computed from its results.
+ * is the alert outcome the run computed from its results. A problem here never changes the run's
+ * status.
  */
 export async function afterRun(
   tx: SQL,
   boss: Sender | null,
   runId: string,
   evaluated: AlertResult | null = null,
+): Promise<void> {
+  await contained(tx, "after_run", "couldn't record a run's deliveries", () =>
+    recordOutcome(tx, boss, runId, evaluated),
+  );
+}
+
+async function recordOutcome(
+  tx: SQL,
+  boss: Sender | null,
+  runId: string,
+  evaluated: AlertResult | null,
 ): Promise<void> {
   const [run]: {
     trigger: string;

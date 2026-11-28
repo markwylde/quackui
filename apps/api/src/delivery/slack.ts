@@ -139,8 +139,8 @@ export async function sendSlack(
   token: string,
   channel: string,
   message: Message,
-  opts: { net: Network; timeoutMs: number },
-): Promise<void> {
+  opts: { net: Network; timeoutMs: number; pause?: (ms: number) => Promise<unknown> },
+): Promise<{ omitted: string[] }> {
   const c: Client = { token, ...opts };
   const files: { id: string; title: string }[] = [];
   // Upload first, so a file problem is found before anything is posted.
@@ -166,6 +166,25 @@ export async function sendSlack(
     files.push({ id: String(slot.file_id), title });
   }
   const posted = await call(c, "chat.postMessage", slackPayload(message, channel));
-  if (files.length)
-    await call(c, "files.completeUploadExternal", { files, channel_id: String(posted.channel) });
+  if (!files.length) return { omitted: [] };
+  // The message is out, so from here nothing may fail the attempt: a retry would post it again.
+  for (let tries = 1; ; tries++) {
+    try {
+      await call(c, "files.completeUploadExternal", { files, channel_id: String(posted.channel) });
+      return { omitted: [] };
+    } catch (err) {
+      const e = err instanceof DeliveryError ? err : null;
+      if (e?.temporary && tries < 3) {
+        await (opts.pause ?? Bun.sleep)(Math.min(e.opts.retryAfterMs ?? 2000, 15_000));
+        continue;
+      }
+      await call(c, "chat.postMessage", {
+        channel: String(posted.channel),
+        thread_ts: String(posted.ts),
+        text: "The files couldn't be added. Open the run in QuackUI to get them.",
+        mrkdwn: false,
+      }).catch(() => {});
+      return { omitted: [`The files were left out: ${e?.message ?? "they couldn't be shared"}`] };
+    }
+  }
 }

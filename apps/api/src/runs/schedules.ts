@@ -170,8 +170,12 @@ export class ScheduleService {
     };
   }
 
-  /** The newest outcome, if the caller may read that run's results. */
-  private async lastAlert(scheduleId: string, viewer: Actor): Promise<Schedule["lastAlert"]> {
+  /** The newest outcome of the alert as it is now, if the caller may read that run's results. */
+  private async lastAlert(
+    scheduleId: string,
+    alert: Alert,
+    viewer: Actor,
+  ): Promise<Schedule["lastAlert"]> {
     const [run]: {
       id: string;
       report_id: string;
@@ -184,7 +188,8 @@ export class ScheduleService {
       WHERE schedule_id = ${scheduleId} AND alert_result IS NOT NULL
       ORDER BY queued_at DESC, id DESC LIMIT 1`;
     const result = parseJson<AlertResult>(run?.alert_result);
-    if (!run || !result || !(await canViewRunData(this.sql, viewer, run))) return null;
+    if (!run || !result || !Bun.deepEquals(result.alert, alert)) return null;
+    if (!(await canViewRunData(this.sql, viewer, run))) return null;
     return {
       runId: run.id,
       outcome: result.outcome,
@@ -232,7 +237,7 @@ export class ScheduleService {
       alert,
       alertText: words?.text ?? null,
       alertProblem: words?.problem ?? null,
-      lastAlert: alert ? await this.lastAlert(r.id, viewer) : null,
+      lastAlert: alert ? await this.lastAlert(r.id, alert, viewer) : null,
       restricted: (await rowSettings(this.sql, r.model_id)).enabled,
       createdAt: r.created_at.toISOString(),
       updatedAt: r.updated_at.toISOString(),

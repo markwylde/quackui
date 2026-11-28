@@ -107,12 +107,16 @@ export function ScheduleDialog({
   const [timezone, setTimezone] = useState(start?.timezone ?? zones.current);
   const [enabled, setEnabled] = useState(start?.enabled ?? true);
   const [answers, setAnswers] = useState<RunAnswers>(start?.answers ?? {});
-  const [deliveries, setDeliveries] = useState<DeliveryDraft[]>(
+  const [storedDeliveries] = useState<DeliveryDraft[]>(() =>
     (start?.deliveries ?? []).map(draftOf),
   );
-  const [alert, setAlert] = useState<AlertDraft | null>(
+  const [deliveries, setDeliveries] = useState(storedDeliveries);
+  const [storedAlert] = useState<AlertDraft | null>(() =>
     start?.alert ? alertDraftOf(start.alert) : null,
   );
+  const [alert, setAlert] = useState(storedAlert);
+  const newDeliveries = deliveries !== storedDeliveries;
+  const newAlert = alert !== storedAlert;
   const destinations = useDestinations().data?.destinations ?? [];
   const destinationOf = (d: DeliveryDraft) => destinations.find((x) => x.id === d.destinationId);
   const cron = toCron(freq);
@@ -122,13 +126,13 @@ export function ScheduleDialog({
     mutationFn: () => {
       const body: ScheduleRequest = { name, cron, timezone, enabled, answers };
       // What wasn't touched is left out, so the stored deliveries and alert stay as they are.
-      if (deliveries.length || start?.deliveries?.length)
+      if (newDeliveries)
         body.deliveries = deliveries.map((d) => ({
           ...(d.id ? { id: d.id } : {}),
           ...deliveryRequest(d, destinationOf(d)?.type ?? "webhook"),
           failureNotices: d.failureNotices,
         }));
-      if (alert || start?.alert) body.alert = alert ? alertOf(alert) : null;
+      if (newAlert) body.alert = alert ? alertOf(alert) : null;
       return start ? api.updateSchedule(start.id, body) : api.createSchedule(reportId, body);
     },
     onSuccess: async () => {
@@ -145,8 +149,8 @@ export function ScheduleDialog({
 
   const label = (id: string) => fields.get(id)?.label ?? id;
   const badDelivery =
-    deliveries.some((d) => deliveryProblem(d, destinationOf(d))) ||
-    (!!alert && (!alertOf(alert) || !deliveries.length));
+    (newDeliveries && deliveries.some((d) => deliveryProblem(d, destinationOf(d)))) ||
+    ((newAlert || newDeliveries) && !!alert && (!alertOf(alert) || !deliveries.length));
 
   return (
     <Dialog

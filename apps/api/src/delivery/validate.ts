@@ -25,7 +25,8 @@ type Requested =
 
 /**
  * A delivery as it would be stored, or a refusal. `kept` is the stored delivery it edits: what
- * it already has (a destination since disabled, a block since removed) may stay.
+ * it already has (a destination since disabled, a recipient no longer allowed, a block since
+ * removed) may stay: every attempt is checked again before it sends.
  */
 export async function checkDelivery(
   tx: SQL,
@@ -34,7 +35,7 @@ export async function checkDelivery(
   req: Requested,
   kept: CheckedDelivery | null,
 ): Promise<{ destination: DestinationRow; delivery: CheckedDelivery }> {
-  if (!publicUrl)
+  if (!publicUrl && !kept)
     throw invalid("Deliveries need QUACKUI_PUBLIC_URL, so that messages can link to QuackUI");
   const [d]: DestinationRow[] = await tx`
     SELECT id, type, name::text AS name, enabled, config, secrets, revision, created_at, updated_at
@@ -48,7 +49,8 @@ export async function checkDelivery(
   if (d.type === "email") {
     if (!recipients.length) throw invalid("Enter at least one email address");
     const config = emailConfigOf(d);
-    const refused = recipients.filter((r) => !domainAllowed(config, r));
+    const known = kept?.destinationId === d.id ? kept.recipients : [];
+    const refused = recipients.filter((r) => !known.includes(r) && !domainAllowed(config, r));
     if (refused.length) throw invalid(`"${d.name}" doesn't allow sending to ${refused.join(", ")}`);
   } else if (recipients.length) throw invalid("Only email deliveries have recipients");
   if (d.type === "slack" ? !req.channel : req.channel)

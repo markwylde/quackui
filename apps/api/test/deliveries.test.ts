@@ -97,6 +97,30 @@ describe.skipIf(!hasDb)("scheduled deliveries", () => {
       expect((await make(Array.from({ length: 10 }, () => hook()))).deliveries).toHaveLength(10);
     });
 
+    test("a recipient whose domain is no longer allowed may stay, and gets nothing", async () => {
+      const to = { type: "email", name: `Narrowed ${uid()}`, config: x.emailConfig() };
+      const id = await x.destination(to);
+      const s = await make([{ destinationId: id, recipients: ["a@old.example"] }]);
+      const narrowed = await x.req(`/api/destinations/${id}`, {
+        method: "PUT",
+        json: { ...to, enabled: true, config: x.emailConfig({ allowedDomains: ["corp.example"] }) },
+        cookie: x.admin(),
+      });
+      expect(narrowed.status).toBe(200);
+      const keep = { id: s.deliveries[0].id, destinationId: id };
+      const off = await x.save(s, editor.cookie, {
+        deliveries: [{ ...keep, recipients: ["a@old.example"] }],
+      });
+      expect(off.status).toBe(200);
+      const more = await x.save(s, editor.cookie, {
+        deliveries: [{ ...keep, recipients: ["a@old.example", "b@old.example"] }],
+      });
+      expect(more.status).toBe(400);
+      expect((await readJson(more)).error.message).not.toContain("a@old.example");
+      const [row] = await x.attempt(await x.run(s.id));
+      expect([row.status, row.reason]).toEqual(["cancelled", "domain_not_allowed"]);
+    });
+
     test("recipients are lower-cased and repeated ones count once", async () => {
       const s = await make([mail(["Ann@X.io", "ann@x.io"])]);
       expect(s.deliveries[0].recipients).toEqual(["ann@x.io"]);
@@ -331,7 +355,7 @@ describe.skipIf(!hasDb)("scheduled deliveries", () => {
       ]);
     });
 
-    test("a finished run and its queued deliveries are one transaction", async () => {
+    test("a queue that is down leaves the run as it ended and the delivery waiting", async () => {
       const s = await make([hook()]);
       const boss = x.app.runs.boss as Any;
       const id = await x.fire(s.id);
@@ -348,8 +372,13 @@ describe.skipIf(!hasDb)("scheduled deliveries", () => {
         x.app.runs.boss = boss;
       }
       const [run] = await x.app.sql`SELECT status FROM report_runs WHERE id = ${id}`;
-      expect(run.status).not.toBe("succeeded");
-      expect((await x.rows(id)).filter((d) => d.status === "pending")).toEqual([]);
+      expect(run.status).toBe("succeeded");
+      expect((await x.rows(id)).map((d) => [d.status, d.job_id])).toEqual([["pending", null]]);
+      await x.app.sql`UPDATE deliveries SET created_at = now() - interval '1 minute'
+        WHERE run_id = ${id}`;
+      await x.app.deliveries.reconcile();
+      expect((await x.rows(id))[0].job_id).toBeTruthy();
+      expect((await x.attempt(id))[0].status).toBe("delivered");
     });
 
     test("deliveries edited or removed since the run was queued are recorded, never sent", async () => {
@@ -812,6 +841,12 @@ describe.skipIf(!hasDb)("scheduled deliveries", () => {
         expect(await mode(u.email.toUpperCase())).toBe("data");
         expect(await mode("old@x.io")).toBe("link_only");
         expect(await mode(null)).toBe("link_only");
+        // Single sign-on switched off or moved: the last verified address still counts.
+        for (const now of [before, { ...(before ?? {}), issuer: "https://new.example" }]) {
+          config.oidc = now;
+          expect(await mode("old@x.io")).toBe("link_only");
+          expect(await mode(u.email)).toBe("data");
+        }
         // Not linked: the account's own address is enough.
         await x.app.sql`DELETE FROM user_identities WHERE user_id = ${u.id}`;
         expect((await x.attempt(await x.run(s.id)))[0].mode).toBe("data");
@@ -1240,6 +1275,44 @@ describe.skipIf(!hasDb)("scheduled deliveries", () => {
         expect(text).not.toContain(secret);
       await x.app.sql`DELETE FROM report_runs WHERE id = ${id}`;
       expect(await x.rows(id)).toEqual([]);
+    });
+
+    test("retention waits for what is still being delivered", async () => {
+      const id = await x.createReport(editor.cookie);
+      const s = await make([hook()], {}, editor.cookie, id);
+      const old = await x.run(s.id);
+      await x.run(s.id);
+      const config = x.app.runs.config as Any;
+      const before = config.retention;
+      config.retention = 1;
+      try {
+        await x.app.runs.purge();
+        expect(await x.rows(old)).toHaveLength(1);
+        await x.attempt(old);
+        await x.app.runs.purge();
+        expect(await x.rows(old)).toEqual([]);
+      } finally {
+        config.retention = before;
+      }
+    });
+
+    test("a job that was replaced meanwhile sends nothing and changes nothing", async () => {
+      const s = await make([chat({ content: { csv: ["t"] } })]);
+      const id = await x.run(s.id);
+      const [row] = await x.rows(id);
+      const exports = (x.app.deliveries as Any).exports;
+      const real = exports.fromRun;
+      exports.fromRun = async (...a: Any[]) => {
+        await x.app.sql`UPDATE deliveries SET job_id = 'another' WHERE id = ${row.id}`;
+        return real.apply(exports, a);
+      };
+      try {
+        await x.app.deliveries.process(row.id);
+      } finally {
+        exports.fromRun = real;
+      }
+      expect(x.net.received).toEqual([]);
+      expect((await x.rows(id))[0]).toMatchObject({ status: "pending", job_id: "another" });
     });
   });
 });

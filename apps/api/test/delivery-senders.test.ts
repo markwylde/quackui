@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
+import net from "node:net";
 import type { EmailConfig } from "@quackui/shared";
 import { isPublicAddress } from "../src/delivery/addresses.ts";
 import { guardedRequest, MAX_RESPONSE_BYTES, systemNetwork } from "../src/delivery/client.ts";
@@ -406,6 +407,65 @@ describe("message content", () => {
   });
 });
 
+/** A plain socket server on loopback. */
+async function rawServer(onSocket: (s: net.Socket) => void) {
+  const open = new Set<net.Socket>();
+  const server = net.createServer((s) => {
+    open.add(s);
+    s.on("error", () => {});
+    s.on("close", () => open.delete(s));
+    onSocket(s);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return {
+    port: (server.address() as net.AddressInfo).port,
+    open,
+    close: () => {
+      for (const s of open) s.destroy();
+      server.close();
+    },
+  };
+}
+
+test("a connection dropped during the TLS handshake is temporary", async () => {
+  const s = await rawServer((sock) => sock.once("data", () => sock.resetAndDestroy()));
+  try {
+    const web = guardedRequest(
+      { url: new URL("https://hooks.test/in"), body: "{}", timeoutMs: 2000 },
+      {
+        resolve: async () => [PUBLIC],
+        dial: () => ({ address: { address: "127.0.0.1", family: 4 }, port: s.port }),
+        ca: CA,
+      },
+    );
+    expect(await failure(web)).toMatchObject({ temporary: true });
+    const mail = sendEmail(
+      {
+        host: "localhost",
+        port: s.port,
+        tls: "implicit",
+        username: null,
+        from: "bi@corp.example",
+        fromName: "",
+        allowedDomains: [],
+      },
+      null,
+      "a@x.io",
+      message(),
+      { timeoutMs: 2000, ca: CA },
+    );
+    expect(await failure(mail)).toMatchObject({ temporary: true });
+  } finally {
+    s.close();
+  }
+  expect(smtpError({ code: "ETLS", message: "Connection closed unexpectedly" }).temporary).toBe(
+    true,
+  );
+  expect(
+    smtpError({ code: "ETLS", message: "Error initiating TLS - certificate has expired" }),
+  ).toMatchObject({ category: "tls", temporary: false });
+});
+
 describe("email", () => {
   const config = (c: Partial<EmailConfig>): EmailConfig => ({
     host: "localhost",
@@ -540,6 +600,26 @@ describe("email", () => {
     });
   });
 
+  test("a server that trickles past the limit is disconnected, so the send can't go on", async () => {
+    const s = await rawServer((sock) => {
+      sock.write("220 hi\r\n");
+      sock.once("data", () => {
+        const timer = setInterval(() => sock.write("250-more\r\n"), 50);
+        sock.on("close", () => clearInterval(timer));
+      });
+    });
+    try {
+      const e = await failure(
+        sendEmail(config({ port: s.port }), null, "a@x.io", message(), { timeoutMs: 250 }),
+      );
+      expect(e).toMatchObject({ category: "timeout", temporary: true });
+      await Bun.sleep(300);
+      expect(s.open.size).toBe(0);
+    } finally {
+      s.close();
+    }
+  });
+
   test("no category carries a banner", () => {
     for (const err of [
       { code: "ECONNECTION", message: "banner host-7" },
@@ -635,6 +715,35 @@ describe("Slack", () => {
   test("a message without files is one post", async () => {
     await send(message());
     expect(paths()).toEqual(["/api/chat.postMessage"]);
+  });
+
+  test("a message already posted isn't posted again when its files can't be shared", async () => {
+    let refusals = 1;
+    net.handle(
+      fakeSlack({
+        reply: (m) =>
+          m === "files.completeUploadExternal" && refusals-- > 0
+            ? new Response("{}", { status: 429, headers: { "retry-after": "1" } })
+            : null,
+      }),
+    );
+    const waits: number[] = [];
+    const go = () =>
+      sendSlack("xoxb-token", "#sales", message({ data: data({ files: [file] }) }), {
+        net: net.network,
+        timeoutMs: 2000,
+        pause: async (ms) => waits.push(ms),
+      });
+    const posts = () => net.received.filter((r) => r.path === "/api/chat.postMessage");
+    expect(await go()).toEqual({ omitted: [] });
+    expect(posts()).toHaveLength(1);
+    expect(waits).toEqual([1000]);
+
+    net.received.length = 0;
+    refusals = 10;
+    expect((await go()).omitted[0]).toStartWith("The files were left out: ");
+    // The message itself, and a reply under it saying the files are missing.
+    expect(posts().map((r) => JSON.parse(r.body).thread_ts)).toEqual([undefined, "1"]);
   });
 
   const refuse = (error: string, extra: ResponseInit = {}) =>

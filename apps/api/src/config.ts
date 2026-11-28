@@ -55,7 +55,7 @@ const ConfigSchema = z.object({
   QUACKUI_DELIVERY_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   QUACKUI_DELIVERY_TIMEOUT_S: z.coerce.number().int().min(1).max(600).default(30),
   QUACKUI_DELIVERY_MAX_ATTACHMENT_MB: z.coerce.number().int().min(1).max(100).default(10),
-  QUACKUI_DELIVERY_WEBHOOK_MAX_KB: z.coerce.number().int().min(1).max(102_400).default(1024),
+  QUACKUI_DELIVERY_WEBHOOK_MAX_KB: z.coerce.number().int().min(16).max(102_400).default(1024),
   QUACKUI_DELIVERY_ALLOWED_HOSTS: z.string().optional(),
   QUACKUI_OIDC_ISSUER: z.url().optional(),
   QUACKUI_OIDC_CLIENT_ID: z.string().min(1).optional(),
