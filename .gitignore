@@ -19,3 +19,6 @@ e2e/.shots/
 # API crash dump
 /apps/api/core.1
 .claude/worktrees/
+
+# Impeccable hook state
+/.impeccable/hook.cache.json
