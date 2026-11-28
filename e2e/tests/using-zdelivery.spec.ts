@@ -22,6 +22,8 @@ const dialog = (page: Page) => page.getByRole("dialog");
 async function shots(page: Page, name: string) {
   await shot(page, name);
   await page.evaluate(() => document.documentElement.classList.add("dark"));
+  // Colours fade between themes.
+  await page.waitForTimeout(400);
   await shot(page, `${name}-dark`);
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
 }

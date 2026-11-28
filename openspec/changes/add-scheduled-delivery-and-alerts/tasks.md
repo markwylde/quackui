@@ -41,7 +41,7 @@ Requires changes 1–4 (folders and permissions, row-level security, OIDC SSO, r
 ## 7. Documentation and integration
 
 - [x] 7.1 Document destinations, Slack scopes, webhook signature verification, the secret key and its backup, ownership, recipient protection, alert re-arming when a report is saved, internal CA trust for allowlisted webhooks and new settings in README, `.env.example` and Compose, and verify names match `config.ts`
-- [ ] 7.2 Add a Playwright flow that configures an email destination, schedules a delivery with an alert and checks the captured message and history, and verify `scripts/test.sh`, `scripts/e2e.sh`, `scripts/smoke.sh`, typecheck and lint pass
+- [x] 7.2 Add a Playwright flow that configures an email destination, schedules a delivery with an alert and checks the captured message and history, and verify `scripts/test.sh`, `scripts/e2e.sh`, `scripts/smoke.sh`, typecheck and lint pass
 
 ## 8. Relative date periods
 
