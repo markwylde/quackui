@@ -68,6 +68,11 @@ import { moveInZone, removeField } from "@/components/report/edit";
 import { FilterZone } from "@/components/report/filters";
 import { REPORTS_KEY, reportKey, useLabels, useMeasureKinds } from "@/components/report/hooks";
 import {
+  activePeriodKeys,
+  publishedPeriods as publishedDates,
+  ViewPeriodsProvider,
+} from "@/components/report/periods";
+import {
   type RefreshPublication,
   ReportRefreshView,
   useReportRefresh,
@@ -181,6 +186,9 @@ export function ReportEditing({
     flushPreview: () => setShownDef(def),
     blockName: (block) => blockTitle(block, label),
   });
+  // Blocks on the canvas never show one period resolved to different dates (design D2).
+  const activePeriods = useMemo(() => activePeriodKeys(def), [def]);
+  const publishedPeriods = useMemo(() => publishedDates(publication), [publication]);
   const kinds = useMeasureKinds(model, sources);
   const fields = useMemo(() => fieldIndex(model, kinds), [model, kinds]);
   const problems = useMemo(() => validateReport(def, model), [def, model]);
@@ -991,6 +999,7 @@ export function ReportEditing({
         <div className="mx-auto max-w-full" style={{ width: Math.round(PAGE_WIDTH * scale) }}>
           <FilterZone
             name="Report filters"
+            timeZone={def.timeZone}
             filters={def.filters}
             model={model}
             modelId={initial.model.id}
@@ -1005,7 +1014,14 @@ export function ReportEditing({
       <div ref={page} className="min-h-0 min-w-0 flex-1 overflow-auto bg-canvas px-6 py-5">
         <div className="mx-auto w-fit">
           <ReportRefreshView.Provider value={refresh.view}>
-            <Canvas api={canvasApi} />
+            <ViewPeriodsProvider
+              generation={publication?.generation ?? null}
+              published={publishedPeriods}
+              active={activePeriods}
+              recalculate={refresh.run}
+            >
+              <Canvas api={canvasApi} />
+            </ViewPeriodsProvider>
           </ReportRefreshView.Provider>
         </div>
       </div>

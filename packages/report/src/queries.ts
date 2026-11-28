@@ -18,6 +18,8 @@ export type BlockContext = {
   /** Prompt answers by report filter id: values, null = cleared, undefined = unanswered. */
   answers?: Record<string, PromptAnswer | undefined>;
   drill?: DrillState | null;
+  /** Zone for period filters; a scheduled run passes the schedule's. Default: the report's. */
+  timeZone?: string;
 };
 
 export type BlockSpecs = {
@@ -93,6 +95,7 @@ export function blockQueries(
       block,
       message: `This block would need ${filters.length} filters; the limit is ${MAX_QUERY_FILTERS}`,
     };
+  const timeZone = ctx.timeZone ?? report.timeZone;
   const spec = (
     dimensions: string[],
     measures: string[],
@@ -104,6 +107,7 @@ export function blockQueries(
     filters,
     sort,
     ...(limit !== undefined ? { limit } : {}),
+    ...(timeZone ? { timeZone } : {}),
   });
 
   switch (block.type) {

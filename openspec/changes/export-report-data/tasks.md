@@ -38,3 +38,7 @@ Requires `add-folders-and-permissions`, `add-row-level-security` and `add-oidc-s
 - [ ] 5.1 Document export, print, the renderer and the new settings in README and `.env.example`, and verify the settings match `config.ts` and `docker-compose.yml`
 - [ ] 5.2 Replace the stale README "Status" paragraph (it says sources, models, the report builder and runs are "next") with an accurate one, and verify no other README text contradicts it
 - [ ] 5.3 Add `packages/export` and `apps/renderer` to the AGENTS.md layout and the Dockerfile package lists, and verify `scripts/bun.sh run typecheck`, `scripts/bun.sh run lint`, `scripts/test.sh` and `scripts/smoke.sh` pass
+
+## 6. Relative date periods
+
+- [ ] 6.1 (from add-relative-date-filters 4.1) Use one instant per live export, add the screen-date notice and period details to XLSX, PDF payload and Print, and use recorded dates for run exports; verify export tests across midnight and for an old run

@@ -109,6 +109,9 @@ const detail = (over: Partial<RunDetail> = {}): RunDetail => ({
   reportRevision: 3,
   modelId: MODEL,
   modelVersion: 1,
+  periodZone: over.periodZone ?? null,
+  asOf: over.asOf ?? null,
+  resolvedPeriods: over.resolvedPeriods ?? null,
   queries: [
     {
       seq: 1,
@@ -294,6 +297,55 @@ describe("Runs", () => {
     // The run is a document tab.
     const tabs = screen.getByRole("tablist", { name: "Documents" });
     expect(within(tabs).getAllByRole("tab")).toHaveLength(1);
+  });
+
+  test("a run shows the zone and dates its periods resolved to; an older run shows none", async () => {
+    api(viewer, {
+      [`GET /api/runs/${RUN}`]: {
+        body: {
+          run: detail({
+            answers: { p1: ["previous:month"] },
+            definition: {
+              ...definition,
+              filters: [
+                {
+                  id: "p1",
+                  field: "d:year",
+                  op: "in_period",
+                  values: [],
+                  prompt: { label: "Year", required: false },
+                },
+              ],
+            },
+            periodZone: "America/New_York",
+            asOf: "2026-11-02T02:00:00.000Z",
+            resolvedPeriods: [
+              {
+                field: "d:year",
+                period: "previous:month",
+                timeZone: "America/New_York",
+                start: "2026-10-01",
+                end: "2026-10-31",
+              },
+            ],
+          }),
+        },
+      },
+    });
+    renderApp(`/runs/${RUN}`);
+    const dates = await screen.findByRole("list", { name: "Period dates" });
+    expect(dates.textContent).toBe(
+      "Year: Previous month, 2026-10-01 to 2026-10-31 (America/New_York)",
+    );
+    expect(
+      within(screen.getByLabelText("Prompt answers")).getByText("Previous month"),
+    ).toBeTruthy();
+    cleanup();
+
+    api(viewer);
+    renderApp(`/runs/${RUN}`);
+    await screen.findByRole("region", { name: "By category" });
+    expect(screen.queryByRole("list", { name: "Period dates" })).toBeNull();
   });
 
   test("history opens a frozen chart and its recorded rows without querying the model", async () => {
@@ -543,6 +595,7 @@ describe("Schedules", () => {
     await userEvent.click(screen.getByRole("button", { name: /Add schedule/ }));
     const dialog = await screen.findByRole("dialog");
     await userEvent.type(within(dialog).getByLabelText("Name"), "Morning");
+    expect(within(dialog).getByText(/This zone also decides period dates/)).toBeTruthy();
     expect(within(dialog).getByText("(0 7 * * *)")).toBeTruthy();
     const next = within(dialog).getByRole("region", { name: "Next runs" });
     await waitFor(() => expect(within(next).getAllByRole("listitem")).toHaveLength(2), {

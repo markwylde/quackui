@@ -7,6 +7,7 @@ import {
   type ModelDefinition,
   OP_ARITY,
   PROMPT_OPS,
+  periodLabel,
   type ReportFilter,
 } from "@quackui/shared";
 import { useQuery } from "@tanstack/react-query";
@@ -20,6 +21,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { FieldPicker, readDrag, useFlash } from "./DropZone";
 import { type FieldRef, resolveField } from "./edit";
+import { PeriodInput } from "./periods";
 
 export const OP_LABEL: Record<FilterOp, string> = {
   eq: "is",
@@ -35,13 +37,19 @@ export const OP_LABEL: Record<FilterOp, string> = {
   starts_with: "starts with",
   is_null: "is empty",
   not_null: "is not empty",
+  in_period: "in period",
 };
 
 const ORDER = new Set(["lt", "lte", "gt", "gte", "between"]);
 
-/** Operators that fit a field's kind. */
-export function opsFor(kind: FieldInfo["kind"], prompt = false): FilterOp[] {
+/** Operators that fit a field's kind; "in period" only on date dimensions. */
+export function opsFor(
+  kind: FieldInfo["kind"],
+  prompt = false,
+  role: FieldInfo["role"] = "dimension",
+): FilterOp[] {
   return (prompt ? PROMPT_OPS : FILTER_OPS).filter((op) => {
+    if (op === "in_period") return kind === "date" && role === "dimension";
     if ((op === "contains" || op === "starts_with") && kind !== "text") return false;
     if (ORDER.has(op) && kind === "boolean") return false;
     return true;
@@ -49,6 +57,10 @@ export function opsFor(kind: FieldInfo["kind"], prompt = false): FilterOp[] {
 }
 
 export function describeFilter(f: Filter, label: (id: string) => string): string {
+  if (f.op === "in_period") {
+    const token = f.values?.[0];
+    return `${label(f.field)} in ${typeof token === "string" ? periodLabel(token).replace(/^(\w)/, (c) => c.toLowerCase()) : "a period"}`;
+  }
   const vals = (f.values ?? []).map((v) => valueLabel(v));
   const shown =
     vals.length > 3
@@ -95,12 +107,15 @@ export function ValuesInput({
   op,
   values,
   onChange,
+  timeZone,
 }: {
   modelId: string;
   field: FieldInfo;
   op: FilterOp;
   values: FilterValue[];
   onChange: (v: FilterValue[]) => void;
+  /** Zone the period preview resolves in: the report's. */
+  timeZone?: string;
 }) {
   const [min, max] = OP_ARITY[op];
   const listOps = op === "eq" || op === "ne" || op === "in" || op === "not_in";
@@ -109,6 +124,15 @@ export function ValuesInput({
   const opts = useDimensionValues(modelId, field.id, fromList);
   const [search, setSearch] = useState("");
   if (max === 0) return null;
+  if (op === "in_period")
+    return (
+      <PeriodInput
+        label={field.label}
+        value={typeof values[0] === "string" ? values[0] : undefined}
+        timeZone={timeZone}
+        onChange={(token) => onChange(token ? [token] : [])}
+      />
+    );
   if (fromList) {
     const all = field.kind === "boolean" ? [true, false] : (opts.data?.values ?? []);
     if (max === 1)
@@ -229,9 +253,11 @@ export function FilterDialog({
   allowPrompt,
   onSave,
   fields,
+  timeZone,
 }: {
   /** The editor's field index, with measure column kinds when known. */
   fields?: Map<string, FieldInfo>;
+  timeZone?: string;
   open: boolean;
   onClose: () => void;
   initial: ReportFilter;
@@ -244,7 +270,7 @@ export function FilterDialog({
   const [f, setF] = useState<ReportFilter>(initial);
   if (!field) return null;
   const isPrompt = !!f.prompt;
-  const ops = opsFor(field.kind, isPrompt);
+  const ops = opsFor(field.kind, isPrompt, field.role);
   const bad = checkFilter(f, field, isPrompt);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()} title={`Filter on ${field.label}`}>
@@ -263,7 +289,11 @@ export function FilterDialog({
             onChange={(e) => {
               const op = e.target.value as FilterOp;
               const [, max] = OP_ARITY[op];
-              setF({ ...f, op, values: (f.values ?? []).slice(0, max) });
+              // Periods and plain values don't share a shape.
+              const keep = (op === "in_period") === (f.op === "in_period");
+              // A new period filter starts as the picker's default, Last 30 days.
+              const fresh = op === "in_period" ? ["last:30:day"] : [];
+              setF({ ...f, op, values: keep ? (f.values ?? []).slice(0, max) : fresh });
             }}
           >
             {ops.map((op) => (
@@ -283,7 +313,14 @@ export function FilterDialog({
             op={f.op}
             values={f.values ?? []}
             onChange={(values) => setF({ ...f, values })}
+            timeZone={timeZone}
           />
+          {f.op === "in_period" && (
+            <p className="mt-1 text-[11px] text-fg-3">
+              Dates use the report’s time zone ({timeZone ?? "UTC"}). Timestamps are compared by
+              their UTC day.
+            </p>
+          )}
         </div>
         {allowPrompt && (
           <div className="space-y-2 rounded-md bg-stone-50 p-2">
@@ -368,8 +405,10 @@ export function FilterZone({
   problems,
   measureRefusal = "Report filters take dimensions",
   fields,
+  timeZone,
 }: {
   fields?: Map<string, FieldInfo>;
+  timeZone?: string;
   name: string;
   /** Why a measure can't be dropped here. */
   measureRefusal?: string;
@@ -463,6 +502,7 @@ export function FilterZone({
       {editing && (
         <FilterDialog
           fields={fields}
+          timeZone={timeZone}
           open
           onClose={() => setEditing(null)}
           initial={editing.filter}

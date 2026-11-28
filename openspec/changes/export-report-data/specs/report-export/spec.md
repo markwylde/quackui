@@ -206,3 +206,14 @@ The report document in Reading and a finished run document SHALL offer **Print**
 #### Scenario: Print a paged report
 - **WHEN** a user prints a report whose table is paged
 - **THEN** the printout has no ribbon or panes and includes all the table's returned rows
+
+### Requirement: Period dates in exports (from add-relative-date-filters)
+A live export SHALL resolve all its periods from one instant in the report's time zone. XLSX and PDF SHALL state each period with its zone and dates; CSV SHALL hold data only. If the dates differ from those on the requester's screen, the requester SHALL be told. Run exports SHALL use the run's recorded dates, and Print the dates on screen, without resolving again.
+
+#### Scenario: Export after midnight
+- **WHEN** a view showing yesterday's `today` is exported after midnight
+- **THEN** the file uses and states the new date, and the user is told it differs from the screen
+
+#### Scenario: Old run
+- **WHEN** a run with a "previous month" filter is exported two months later
+- **THEN** the file holds the stored rows and states the recorded dates

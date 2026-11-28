@@ -275,6 +275,106 @@ describe.skipIf(!hasDb)("reports API", () => {
     expect(JSON.parse(row.definition)).toEqual(stored);
   });
 
+  test("relative dates need the relativeDates write feature; older editors can't save over them", async () => {
+    const orderDate = "d:retail.main.dim_date.full_date";
+    const periodDef = {
+      timeZone: "Europe/London",
+      filters: [{ id: "p", field: orderDate, op: "in_period", values: ["last:30:day"] }],
+      blocks: [],
+    };
+    const refused = await create({ name: "Undeclared period", modelId, definition: periodDef });
+    expect(refused.status).toBe(409);
+    expect((await readJson(refused)).error).toMatchObject({
+      code: "unsupported_write_features",
+      details: { missing: ["relativeDates"] },
+    });
+    const zoneOnly = await create({
+      name: "Undeclared zone",
+      modelId,
+      definition: { timeZone: "UTC", blocks: [] },
+    });
+    expect(zoneOnly.status).toBe(409);
+    const blockPeriod = await create({
+      name: "Undeclared block period",
+      modelId,
+      definition: {
+        blocks: [
+          {
+            id: "t",
+            type: "table",
+            columns: [orderDate],
+            filters: [{ field: orderDate, op: "in_period", values: ["today"] }],
+          },
+        ],
+      },
+    });
+    expect(blockPeriod.status).toBe(409);
+
+    const saved = await create({
+      name: "Declared period",
+      modelId,
+      writeFeatures: ["relativeDates", "somethingNewer"],
+      definition: periodDef,
+    });
+    expect(saved.status).toBe(201);
+    const report = (await readJson(saved)).report;
+    expect(report.definition.timeZone).toBe("Europe/London");
+    expect(report.definition.filters[0]).toMatchObject({
+      op: "in_period",
+      values: ["last:30:day"],
+    });
+
+    // An outdated editor strips what it doesn't know; its save over the report is refused.
+    const old = await put(report.id, {
+      name: report.name,
+      revision: report.revision,
+      definition: { filters: [], blocks: [] },
+    });
+    expect(old.status).toBe(409);
+    expect((await readJson(old)).error.code).toBe("unsupported_write_features");
+    // Even with an older revision, the editor learns it can't save this report at all.
+    const older = await put(report.id, {
+      name: report.name,
+      revision: report.revision - 1 || 99,
+      definition: { filters: [], blocks: [] },
+    });
+    expect((await readJson(older)).error.code).toBe("unsupported_write_features");
+    const read = await readJson(await app.req(`/api/reports/${report.id}`, { cookie: viewer }));
+    expect(read.report.revision).toBe(report.revision);
+    expect(read.report.definition.filters).toHaveLength(1);
+
+    const declared = await put(report.id, {
+      name: report.name,
+      revision: report.revision,
+      writeFeatures: ["relativeDates"],
+      definition: { ...periodDef, filters: [] },
+    });
+    expect(declared.status).toBe(200);
+
+    // Reports without the feature save as before, with or without a declaration.
+    const legacy = await create({ name: "Legacy dates", modelId, definition: { blocks: [] } });
+    expect(legacy.status).toBe(201);
+    expect((await readJson(legacy)).report.definition.timeZone).toBeUndefined();
+
+    const bad = await create({
+      name: "Bad period",
+      modelId,
+      writeFeatures: ["relativeDates"],
+      definition: {
+        blocks: [],
+        filters: [{ id: "p", field: orderDate, op: "in_period", values: ["last:0:day"] }],
+      },
+    });
+    expect(bad.status).toBe(400);
+    const badZone = await create({
+      name: "Bad zone",
+      modelId,
+      writeFeatures: ["relativeDates"],
+      definition: { blocks: [], timeZone: "Mars/Olympus" },
+    });
+    expect(badZone.status).toBe(400);
+  });
+
   test("layouts round-trip; stored legacy definitions read back laid out; bounds are checked", async () => {
     const r = (await readJson(await create({ name: "Layouts", modelId }))).report;
     const grid = {
