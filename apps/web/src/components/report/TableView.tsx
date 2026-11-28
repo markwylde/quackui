@@ -192,7 +192,7 @@ export const TableView = memo(function TableView({
             {result.rows.length === 0 && (
               <tr>
                 <td colSpan={cols.length} className="px-3 py-6 text-center text-stone-400">
-                  No data
+                  {result.rowScope === "none" ? "No data is available to you" : "No data"}
                 </td>
               </tr>
             )}

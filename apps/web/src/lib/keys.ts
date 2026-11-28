@@ -12,6 +12,7 @@ export const folderGrantsKey = (id: string) => ["folders", id, "grants"] as cons
 export const GROUPS_KEY = ["groups"] as const;
 export const groupKey = (id: string) => ["groups", id] as const;
 export const modelGrantsKey = (id: string) => ["model", id, "grants"] as const;
+export const rowSecurityKey = (id: string) => ["model", id, "row-security"] as const;
 export const schedulesKey = (reportId: string) => ["schedules", reportId] as const;
 
 export const POLL_MS = 2000;

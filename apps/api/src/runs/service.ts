@@ -15,7 +15,7 @@ import {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { type BunSqlLike, fromBunSql, type PgBoss } from "pg-boss";
-import { canEditSchedules, canViewReport } from "../access/index.ts";
+import { type Actor, canEditSchedules, canViewReport, loadActor } from "../access/index.ts";
 import type { RunConfig } from "../config.ts";
 import { errors, HttpError } from "../http.ts";
 import { log } from "../log.ts";
@@ -35,7 +35,8 @@ export type Boss = Pick<
 
 /** What a run needs from the query service: one pinned model version, queries prepared on it. */
 export type QueryRunner = {
-  load(modelId: string): Promise<Loaded>;
+  /** Loads the version and the row access of `as`, the user the run executes as. */
+  load(as: Actor, modelId: string): Promise<Loaded>;
   prepare(
     loaded: Loaded,
     spec: QuerySpec,
@@ -302,6 +303,7 @@ export class RunService {
   private async runBlocks(
     runId: string,
     run: {
+      run_as: string | null;
       model_id: string;
       definition: unknown;
       answers: unknown;
@@ -329,7 +331,11 @@ export class RunService {
     };
     let loaded: Loaded;
     try {
-      loaded = await this.queries.load(run.model_id);
+      // The row filter of run_as, evaluated now and used for the whole run (D8).
+      const as = await loadActor(this.sql, run.run_as);
+      if (!as)
+        return { status: "failed", code: "access_denied", error: "The run has no user to act as" };
+      loaded = await this.queries.load(as, run.model_id);
     } catch (err) {
       const e = err instanceof HttpError ? err : null;
       return { status: "failed", code: e?.code ?? "internal", error: e?.message ?? String(err) };
@@ -338,7 +344,8 @@ export class RunService {
     const answers = (parseJson<RunAnswers>(run.answers) ?? {}) as RunAnswers;
     await this.sql`
       UPDATE report_runs SET model_version = ${loaded.version},
-        labels = ${JSON.stringify(runLabels(def, loaded.definition))}::jsonb
+        labels = ${JSON.stringify(runLabels(def, loaded.definition))}::jsonb,
+        access_key = ${loaded.rows.accessKey}
       WHERE id = ${runId}`;
     await this.log(runId, "info", `Using model version ${loaded.version}`);
 

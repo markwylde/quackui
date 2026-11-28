@@ -45,7 +45,7 @@ function changeKind(f: Frequency, kind: Frequency["kind"]): Frequency {
 
 /** What saving someone else's schedule does. */
 export const ownershipNote = (s: Schedule) =>
-  `Saving makes you its owner: it will run as you, with your access, instead of as ${s.owner?.displayName ?? "its previous owner"}.`;
+  `Saving makes you its owner: it will run as you, with your access, instead of as ${s.owner?.displayName ?? "its previous owner"}. Its runs will use your data access, including your row security, so they may show different rows.`;
 
 /** The next turns of a cron, asked of the server as the editor types. */
 function useNextRuns(cron: string, timezone: string) {

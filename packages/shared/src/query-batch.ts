@@ -22,7 +22,12 @@ export const QueryBatchOutcomeSchema = z.union([
   z.object({ result: QueryResultSchema }),
   z.object({
     error: z.object({
-      code: z.enum(["invalid_query", "query_too_large"]),
+      code: z.enum([
+        "invalid_query",
+        "query_too_large",
+        "row_security_unreachable",
+        "row_security_invalid",
+      ]),
       message: z.string(),
       details: z.unknown().optional(),
     }),

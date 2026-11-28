@@ -70,7 +70,12 @@
     "workspace.setMode",
     "workspace.openFile",
     "models.grants",
-    "models.setGrants"
+    "models.setGrants",
+    "models.rowSecurity",
+    "models.setRowSecurity",
+    "models.setRowRule",
+    "models.deleteRowRule",
+    "models.previewRowAccess"
   ],
   "File / Reports and report document": [
     "reports.list",

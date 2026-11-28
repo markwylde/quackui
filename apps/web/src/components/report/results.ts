@@ -188,6 +188,16 @@ export function describeError(err: unknown, label: (id: string) => string): Bloc
       return { message: "The server is busy. Try again in a moment.", retry: true };
     case "query_too_large":
       return { message: "The result is too large. Add filters or a top N." };
+    case "row_security_unreachable":
+      return {
+        message:
+          "Your data access can’t be applied to this block’s fields, so it isn’t shown. Ask an admin about row security on this model.",
+      };
+    case "row_security_invalid":
+      return {
+        message:
+          "Your data access rules no longer match this model, so this block isn’t shown. An admin needs to update row security.",
+      };
     default:
       return { message: err.message || "The block could not load its data.", retry: true };
   }

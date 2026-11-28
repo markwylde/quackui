@@ -45,6 +45,7 @@ import {
   ReportRefreshView,
   useReportRefresh,
 } from "@/components/report/refresh";
+import { ModelRowScopeNotice } from "@/components/rows/notices";
 import { plural } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -497,6 +498,7 @@ function ReportReading({
             </Alert>
           )}
           {refresh.error && <Alert>{refresh.error}</Alert>}
+          <ModelRowScopeNotice modelId={r.model.id} />
           <ViewDates label={label} active={activePeriods} />
           {ignored.length > 0 && (
             <p role="status" className="text-xs text-warn-fg">

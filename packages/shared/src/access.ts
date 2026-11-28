@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AcknowledgeOverlapSchema } from "./overlap.ts";
 
 /** A caller's effective access to a folder or report. */
 export const PERMISSIONS = ["view", "edit"] as const;
@@ -29,6 +30,8 @@ export const GroupSchema = z.object({
   builtin: z.boolean(),
   /** Explicit members; Everyone has none and matches every user. */
   memberCount: z.number().int(),
+  /** How many models give this group a row rule (deleting the group removes them). */
+  rowRuleCount: z.number().int().optional(),
   createdAt: z.string(),
 });
 export type Group = z.infer<typeof GroupSchema>;
@@ -162,6 +165,7 @@ export const PutModelGrantsRequestSchema = z.object({
     .refine((ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length, {
       message: "A group can be listed only once",
     }),
+  acknowledgeOverlap: AcknowledgeOverlapSchema.optional(),
 });
 export type PutModelGrantsRequest = z.infer<typeof PutModelGrantsRequestSchema>;
 

@@ -728,7 +728,8 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       (await app.sql`SELECT status, error_code FROM report_runs WHERE id = ${id}`)[0];
 
     beforeAll(async () => {
-      real = await app.queries.load(modelId);
+      const [admin] = await app.sql`SELECT id FROM users WHERE role = 'admin' LIMIT 1`;
+      real = await app.queries.load({ id: admin.id, role: "admin" }, modelId);
     });
 
     test("one failing block makes the run partial and keeps the others", async () => {
@@ -1180,7 +1181,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       let calls = 0;
       // Each query takes long enough that, without a fixed instant, later ones would see a new day.
       const runner: QueryRunner = {
-        load: (m) => app.queries.load(m),
+        load: (as, m) => app.queries.load(as, m),
         prepare: (loaded, spec, asOf) => {
           asOfs.push(asOf?.getTime() ?? Number.NaN);
           calls++;

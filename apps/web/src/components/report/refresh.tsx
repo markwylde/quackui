@@ -90,7 +90,9 @@ function publish(plan: Plan, response: QueryBatchResponse): RefreshPublication {
       if (!outcome) throw new Error("Missing query outcome");
       if ("error" in outcome) {
         const { code, message, details } = outcome.error;
-        error = new ApiError(code === "invalid_query" ? 400 : 422, code, message, details);
+        const status =
+          code === "invalid_query" ? 400 : code.startsWith("row_security_") ? 403 : 422;
+        error = new ApiError(status, code, message, details);
         break;
       }
       results[name] = outcome.result;

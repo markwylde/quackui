@@ -26,6 +26,13 @@ import {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { type Actor, isAdmin, requireModel, usableModels, usableSources } from "../access/index.ts";
+import { rowAccess } from "../access/rows.ts";
+import {
+  guardOverlaps,
+  guardRules,
+  lockRowSecurity,
+  pruneOpenTables,
+} from "../access/rowsecurity.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { catalogOf, parseJson, type SourceWithCatalogRow, UUID_RE } from "../sources/repo.ts";
 
@@ -331,7 +338,14 @@ async function detail(q: Tx, a: Actor, id: string) {
     }
     problems = validate(v.version.definition, catalogs).filter((p) => p.code !== "unreviewed");
   }
-  return { model: summary(m, v.bindings), version: v.version, changes, problems };
+  const access = await rowAccess(q, a.id, id);
+  return {
+    model: summary(m, v.bindings),
+    version: v.version,
+    changes,
+    problems,
+    ...(access.restricted ? { rowScope: access.scope } : {}),
+  };
 }
 
 export function modelRoutes(handler: Handler) {
@@ -434,10 +448,20 @@ export function modelRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         try {
           await sql.begin(async (tx) => {
+            await lockRowSecurity(tx);
             const [m]: ModelRow[] = await tx`SELECT * FROM models WHERE id = ${id} FOR UPDATE`;
             if (!m) throw errors.notFound("Model not found");
             if (m.current_version !== body.expectedVersion)
               throw versionConflict(m.current_version);
+            // Rules must still name this version's dimensions, with the same bindings (D9).
+            await guardRules(
+              tx,
+              id,
+              body.definition,
+              body.confirmRowRules ?? [],
+              ctx.user?.id ?? null,
+            );
+            await pruneOpenTables(tx, id, body.definition, ctx.user?.id ?? null);
             const history = await historyOf(tx, id);
             const previous = history[0]?.sources ?? [];
             const renamed = body.sources.flatMap((b) => {
@@ -456,6 +480,7 @@ export function modelRoutes(handler: Handler) {
             await insertVersion(tx, id, next, body, ctx.user?.id ?? null, history);
             await tx`UPDATE models SET name = ${body.name}, description = ${body.description ?? null},
                      current_version = ${next}, updated_at = now() WHERE id = ${id}`;
+            await guardOverlaps(tx, id, body.acknowledgeOverlap, ctx.user?.id ?? null);
           });
         } catch (err) {
           if (isUniqueViolation(err))

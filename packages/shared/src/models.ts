@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { AcknowledgeOverlapSchema } from "./overlap.ts";
+import { RowScopeSchema } from "./query.ts";
 import { keyPart } from "./sources.ts";
 
 export const ALIAS_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
@@ -210,6 +212,8 @@ export const ModelDetailResponseSchema = z.object({
   version: ModelVersionSchema,
   changes: z.array(SourceChangeSchema),
   problems: z.array(ProblemSchema),
+  /** The caller's row scope, present when row security is on for the model. */
+  rowScope: RowScopeSchema.optional(),
 });
 export type ModelDetailResponse = z.infer<typeof ModelDetailResponseSchema>;
 
@@ -268,6 +272,9 @@ export type CreateModelRequest = z.infer<typeof CreateModelRequestSchema>;
 
 export const UpdateModelRequestSchema = CreateModelRequestSchema.extend({
   expectedVersion: z.number().int().min(1),
+  /** Rule dimensions whose table, column or kind changed: the rules apply to the new column. */
+  confirmRowRules: z.array(z.string().min(1).max(300)).max(100).optional(),
+  acknowledgeOverlap: AcknowledgeOverlapSchema.optional(),
 });
 export type UpdateModelRequest = z.infer<typeof UpdateModelRequestSchema>;
 

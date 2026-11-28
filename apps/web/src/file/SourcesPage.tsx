@@ -438,7 +438,7 @@ function SourcePreview({
                   key={`${t.schema}.${t.name}`}
                   mono
                   k={t.schema === "main" ? t.name : `${t.schema}.${t.name}`}
-                  v={`${formatCount(t.rowCount)} rows · ${t.columns.length} cols`}
+                  v={`${t.rowCount === undefined ? "rows hidden" : `${formatCount(t.rowCount)} rows`} · ${t.columns.length} cols`}
                 />
               ))
             : undefined}
