@@ -86,7 +86,9 @@ function removeReferences(
 ): ModelDefinition {
   const dims = def.dimensions.filter((d) => !removedRef(d.table));
   const keptDims = new Set(dims.map((d) => d.id));
+  // Calculations stay: one left broken is flagged for repair, never removed silently.
   return {
+    ...def,
     tables: def.tables.filter((t) => !removedTable(t)),
     dimensions: dims,
     measures: def.measures

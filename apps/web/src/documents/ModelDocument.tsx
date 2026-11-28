@@ -1,4 +1,4 @@
-import type { Measure } from "@quackui/shared";
+import type { Calculation, Measure } from "@quackui/shared";
 import { useQuery } from "@tanstack/react-query";
 import { FilePlus2, PanelLeft, PanelRight, Pencil, Rows3, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -6,6 +6,7 @@ import { hasRole } from "@/auth";
 import { useDocumentReady } from "@/browser/document-ready";
 import { ModelPermissionsDialog } from "@/components/access/dialogs";
 import { RowSecurityDialog } from "@/components/access/RowSecurityDialog";
+import { CalculationEditor } from "@/components/model/CalculationEditor";
 import { FieldTree } from "@/components/model/FieldTree";
 import { RowScopeNotice } from "@/components/rows/notices";
 import { ModelStatusBadge, plural, shortDate } from "@/components/status";
@@ -97,6 +98,7 @@ function ModelReading({ mode }: { mode: ModeControl }) {
   const isAdmin = hasRole(shell.user, "admin");
   const isEditor = hasRole(shell.user, "editor");
   const [permissions, setPermissions] = useState(false);
+  const [viewing, setViewing] = useState<Calculation | null>(null);
   const [rowSecurity, setRowSecurity] = useState(false);
   if (!q.data) return null;
   const { model, version, changes, problems } = q.data;
@@ -175,6 +177,16 @@ function ModelReading({ mode }: { mode: ModeControl }) {
 
   return (
     <>
+      {viewing && (
+        <CalculationEditor
+          model={def}
+          scope="model"
+          initial={viewing}
+          readOnly
+          onSave={() => undefined}
+          onClose={() => setViewing(null)}
+        />
+      )}
       <DocRibbon tabs={tabs} mode={mode} />
       <PaneSlot
         side="left"
@@ -182,8 +194,10 @@ function ModelReading({ mode }: { mode: ModeControl }) {
           {
             id: "fields",
             label: "Fields",
-            count: def.dimensions.length + def.measures.length,
-            content: <FieldTree definition={def} problems={problemMap} />,
+            count: def.dimensions.length + def.measures.length + (def.calculations?.length ?? 0),
+            content: (
+              <FieldTree definition={def} problems={problemMap} onCalculation={setViewing} />
+            ),
           },
         ]}
       />

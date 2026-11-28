@@ -12,7 +12,7 @@ Report authors can only use columns as the model exposes them. Common business v
 - The query engine compiles calculations itself, so per-fact aggregation, semi-additive measures, totals and filters keep their rules, and any restriction applied to a query's source rows also applies to every calculation.
 - Add a formula editor with field insertion, live problems and a result type, plus matching browser commands.
 
-Calculations also work in value pickers, exports, deliveries and alerts.
+Calculations also work in value pickers, schedules and runs. Exports, deliveries and alerts are not built yet, so `export-report-data` and `add-scheduled-delivery-and-alerts` carry the calculation requirements for them.
 
 ## Capabilities
 
@@ -25,7 +25,6 @@ Calculations also work in value pickers, exports, deliveries and alerts.
 - `query-engine`: queries use model and report calculations.
 - `semantic-models`: models store, validate and version calculations.
 - `reports`: editors manage and use report calculations.
-- `report-export` (introduced by `export-report-data`): calculations in files.
 - `browser-commands`: commands manage calculations (the capability introduced by `add-browser-command-api`).
 
 ## Impact

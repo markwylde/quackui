@@ -1,4 +1,4 @@
-import { fieldIndex, validateAnswer } from "@quackui/report";
+import { reportFieldIndex, validateAnswer } from "@quackui/report";
 import type {
   FilterValue,
   ModelDefinition,
@@ -103,11 +103,11 @@ export function ScheduleDialog({
       onClose();
     },
   });
-  const fields = fieldIndex(model);
+  const fields = reportFieldIndex(model, def);
   const prompts = def.filters.filter((f) => f.prompt);
   const badAnswer = prompts.some((f) => {
     const v = answers[f.id];
-    return Array.isArray(v) && v.length > 0 && !!validateAnswer(f, v, model);
+    return Array.isArray(v) && v.length > 0 && !!validateAnswer(f, v, model, def);
   });
 
   return (

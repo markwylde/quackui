@@ -1,8 +1,16 @@
 /** Render a plan to DuckDB SQL. Identifiers are quoted; every value is a parameter. */
 import { kindOfType } from "@quackui/catalog/validate";
-import { type Dimension, type FilterValue, type Measure, refKey } from "@quackui/shared";
+import type { Expr } from "@quackui/formula";
+import { type Dimension, type FilterValue, refKey } from "@quackui/shared";
 import type { Pass, Plan } from "./plan.ts";
-import { columnType, type Kind, measureKind, type NormalisedSpec } from "./spec.ts";
+import {
+  columnType,
+  type Kind,
+  measureKind,
+  type NormalisedSpec,
+  type QDim,
+  type QMeasure,
+} from "./spec.ts";
 
 export const ident = (s: string) => `"${s.replaceAll('"', '""')}"`;
 
@@ -22,7 +30,7 @@ export type Compiled = {
 
 const isTimestamp = (type: string | null) => !!type && /^(TIMESTAMP|DATETIME)/i.test(type.trim());
 
-class Params {
+export class Params {
   values: FilterValue[] = [];
   private index = new Map<string, number>();
   add(v: FilterValue): string {
@@ -81,7 +89,170 @@ function filterSql(
   }
 }
 
-function aggregate(m: Measure, arg: string): string {
+/** Longest SQL one calculation may render to; repeated arguments can't grow past it. */
+export const MAX_EXPR_SQL = 200_000;
+
+/** A calculation whose SQL would be too large; `compile` reports it as a problem. */
+export class ExprTooLarge extends Error {
+  constructor() {
+    super("This calculation is too large to run; simplify its formula");
+  }
+}
+
+/**
+ * Renders a formula expression. `leaf` gives the SQL of an expanded reference: a column on a
+ * row, or a pass measure in the outer query. Numbers are DOUBLE, division by zero is empty, and
+ * every literal is a parameter.
+ */
+export function exprSql(
+  e: Expr,
+  p: Params,
+  leaf: (e: Extract<Expr, { t: "dim" | "rowcol" | "leaf" }>) => string,
+): string {
+  const go = (x: Expr): string => {
+    const sql = node(x);
+    // Checked per node, so a nested repeat aborts before it can grow large.
+    if (sql.length > MAX_EXPR_SQL) throw new ExprTooLarge();
+    return sql;
+  };
+  const node = (x: Expr): string => {
+    switch (x.t) {
+      case "lit":
+        if (x.value === null) return "NULL";
+        if (x.kind === "number") return `CAST(${p.add(x.value as number)} AS DOUBLE)`;
+        if (x.kind === "date") return `CAST(${p.add(x.value as string)} AS DATE)`;
+        if (x.kind === "boolean") return `CAST(${p.add(x.value as boolean)} AS BOOLEAN)`;
+        return `CAST(${p.add(x.value as string)} AS VARCHAR)`;
+      case "dim":
+      case "rowcol":
+      case "leaf":
+        return leaf(x);
+      case "neg":
+        return `(- ${go(x.arg)})`;
+      case "not":
+        return `(NOT ${go(x.arg)})`;
+      case "bin": {
+        const l = go(x.left);
+        const r = go(x.right);
+        switch (x.op) {
+          case "/":
+            return `(${l} / nullif(${r}, 0))`;
+          case "!=":
+            return `(${l} <> ${r})`;
+          case "and":
+            return `(${l} AND ${r})`;
+          case "or":
+            return `(${l} OR ${r})`;
+          default:
+            return `(${l} ${x.op} ${r})`;
+        }
+      }
+      case "fn": {
+        const a = x.args.map(go);
+        const [a0, a1, a2] = a as [string, string, string];
+        switch (x.name) {
+          case "if":
+            return `(CASE WHEN ${a0} THEN ${a1} ELSE ${a.length > 2 ? a2 : "NULL"} END)`;
+          case "coalesce":
+            return `coalesce(${a.join(", ")})`;
+          case "nullif":
+            return `nullif(${a0}, ${a1})`;
+          case "is_null":
+            return `(${a0} IS NULL)`;
+          case "abs":
+          case "floor":
+          case "ceil":
+            return `${x.name}(${a0})`;
+          case "round":
+            // Halves round away from zero.
+            return a.length > 1
+              ? `round(${a0}, CAST(${a1} AS INTEGER))`
+              : `CAST(round(${a0}) AS DOUBLE)`;
+          case "concat":
+            return `concat(${a.map((s, i) => (exprKind(x.args[i] as Expr) === "text" ? s : `CAST(${s} AS VARCHAR)`)).join(", ")})`;
+          case "upper":
+          case "lower":
+          case "trim":
+            return `${x.name}(${a0})`;
+          case "length":
+            return `CAST(length(${a0}) AS DOUBLE)`;
+          case "substring": {
+            const start = `(CASE WHEN ${a1} >= 1 AND ${a1} = floor(${a1}) THEN CAST(${a1} AS BIGINT) END)`;
+            if (a.length < 3) return `substring(${a0}, ${start})`;
+            const len = `(CASE WHEN ${a2} >= 0 AND ${a2} = floor(${a2}) THEN CAST(${a2} AS BIGINT) END)`;
+            return `substring(${a0}, ${start}, ${len})`;
+          }
+          case "contains":
+            return `contains(${a0}, ${a1})`;
+          case "year":
+          case "quarter":
+          case "month":
+          case "day":
+            return `CAST(${x.name}(${a0}) AS DOUBLE)`;
+          case "days_between":
+            return `CAST(date_diff('day', ${a0}, ${a1}) AS DOUBLE)`;
+        }
+        throw new Error(`Unknown function ${x.name}`);
+      }
+    }
+  };
+  return go(e);
+}
+
+/** The value kind of an expression node, as far as rendering needs it. */
+function exprKind(e: Expr): Kind | "null" {
+  switch (e.t) {
+    case "lit":
+      return e.kind;
+    case "dim":
+    case "rowcol":
+    case "leaf":
+      return e.kind;
+    case "neg":
+      return "number";
+    case "not":
+      return "boolean";
+    case "bin":
+      return ["+", "-", "*", "/"].includes(e.op) ? "number" : "boolean";
+    case "fn":
+      return FN_KIND[e.name] ?? exprKind(e.args[e.name === "if" ? 1 : 0] as Expr);
+  }
+}
+const FN_KIND: Record<string, Kind> = {
+  is_null: "boolean",
+  contains: "boolean",
+  concat: "text",
+  upper: "text",
+  lower: "text",
+  trim: "text",
+  substring: "text",
+  abs: "number",
+  round: "number",
+  floor: "number",
+  ceil: "number",
+  length: "number",
+  year: "number",
+  quarter: "number",
+  month: "number",
+  day: "number",
+  days_between: "number",
+};
+
+/** A calculation's result: non-finite numbers become empty. */
+const finite = (sql: string, kind: Kind) =>
+  kind === "number" ? `(CASE WHEN isfinite(${sql}) THEN ${sql} END)` : sql;
+
+/** A value of a kind as formulas see it: numbers DOUBLE, dates DATE. */
+const asKind = (sql: string, kind: Kind) =>
+  kind === "number"
+    ? `CAST(${sql} AS DOUBLE)`
+    : kind === "date"
+      ? `CAST(${sql} AS DATE)`
+      : kind === "text"
+        ? `CAST(${sql} AS VARCHAR)`
+        : sql;
+
+function aggregate(m: QMeasure, arg: string): string {
   switch (m.aggregation) {
     case "count":
       return m.column === null ? "count(*)" : `count(${arg})`;
@@ -97,11 +268,29 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
   const table = (r: { alias: string; schema: string; table: string }) =>
     `${ident(r.alias)}.${ident(r.schema)}.${ident(r.table)}`;
   const col = (r: Dimension["table"], c: string) => `${alias.get(refKey(r))}.${ident(c)}`;
-  const dimExpr = (d: Dimension) => {
+  const physical = (d: Dimension) => {
     const raw = col(d.table, d.column);
     const type = columnType(plan.catalogs, d.table, d.column);
     return d.kind === "text" && kindOfType(type ?? "") !== "text" ? `CAST(${raw} AS VARCHAR)` : raw;
   };
+  /** A row-level formula over this pass's tables. */
+  const rowExpr = (e: Expr, kind: Kind) =>
+    finite(
+      exprSql(e, p, (x) => {
+        if (x.t === "dim") {
+          const d = plan.resolved.lookup.dims.get(x.id) as Dimension;
+          return asKind(physical(d), x.kind);
+        }
+        if (x.t === "rowcol") {
+          const m = plan.resolved.lookup.measures.get(x.measure);
+          if (!m?.column) throw new Error(`row() of ${x.measure} has no column`);
+          return asKind(col(m.table, m.column), x.kind);
+        }
+        throw new Error("An aggregate leaf can't appear in a row expression");
+      }),
+      kind,
+    );
+  const dimExpr = (d: QDim) => (d.expr ? rowExpr(d.expr, d.kind) : physical(d));
   const from = [`FROM ${table(pass.root)} t0`];
   for (const j of pass.joins) {
     const on = j.from.columns
@@ -109,11 +298,13 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
       .join(" AND ");
     from.push(`LEFT JOIN ${table(j.to.table)} ${alias.get(refKey(j.to.table))} ON ${on}`);
   }
-  const dimFilter = (dim: Dimension, filter: NormalisedSpec["filters"][number]) =>
+  const dimFilter = (dim: QDim, filter: NormalisedSpec["filters"][number]) =>
     filterSql(
       dimExpr(dim),
       dim.kind,
-      dim.kind === "date" && isTimestamp(columnType(plan.catalogs, dim.table, dim.column)),
+      !dim.expr &&
+        dim.kind === "date" &&
+        isTimestamp(columnType(plan.catalogs, dim.table, dim.column)),
       filter,
       p,
     );
@@ -136,10 +327,15 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
   if (plan.dimensionsOnly)
     return `SELECT ${dims.join(", ")}\n  ${from.join("\n  ")}${whereSql}${groupBy}`;
 
+  const argOf = (measure: QMeasure) =>
+    measure.expr
+      ? rowExpr(measure.expr, measure.exprKind as Kind)
+      : measure.column
+        ? col(measure.table, measure.column)
+        : "*";
   if (!pass.latestOver) {
     const aggs = pass.measures.map(
-      ({ index, measure }) =>
-        `${aggregate(measure, measure.column ? col(measure.table, measure.column) : "*")} AS m${index}`,
+      ({ index, measure }) => `${aggregate(measure, argOf(measure))} AS m${index}`,
     );
     return `SELECT ${[...dims, ...aggs].join(", ")}\n  ${from.join("\n  ")}${whereSql}${groupBy}`;
   }
@@ -147,8 +343,8 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
   // Latest period: keep rows at the latest known `over` value within each group.
   const partition = plan.resolved.dims.map((_, i) => `d${i}`).join(", ");
   const args = pass.measures
-    .filter(({ measure }) => measure.column)
-    .map(({ index, measure }) => `${col(measure.table, measure.column as string)} AS a${index}`);
+    .filter(({ measure }) => measure.column || measure.expr)
+    .map(({ index, measure }) => `${argOf(measure)} AS a${index}`);
   const over = col(pass.latestOver.table, pass.latestOver.column);
   const inner = [
     `SELECT ${[...dims, ...args, `${over} AS o`].join(", ")}`,
@@ -157,7 +353,7 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
   const keep = "o IS NOT NULL AND o = lo";
   const outerDims = plan.resolved.dims.map((_, i) => `d${i}`);
   const aggs = pass.measures.map(({ index, measure }) => {
-    const agg = aggregate(measure, measure.column ? `a${index}` : "*");
+    const agg = aggregate(measure, measure.column || measure.expr ? `a${index}` : "*");
     return `CASE WHEN count(*) FILTER (WHERE ${keep}) > 0 THEN ${agg} FILTER (WHERE ${keep}) END AS m${index}`;
   });
   const windowed = `SELECT *, max(o) OVER (${partition ? `PARTITION BY ${partition}` : ""}) AS lo FROM (\n  ${inner.replaceAll("\n", "\n  ")}\n  ) s`;
@@ -195,22 +391,23 @@ export function render(plan: Plan): Compiled {
       ),
     ].join("\n  ");
   }
+  const passCol = (k: number) => `p${passOf.get(k)}.m${k}`;
+  const outputSql = plan.resolved.outputs.map((o) => {
+    if (o.kind === "plain") return passCol(o.leaf);
+    const sql = exprSql(o.expr, p, (x) => {
+      if (x.t !== "leaf") throw new Error("A row reference can't appear in a measure expression");
+      return asKind(passCol(o.leaves.get(x.key) as number), x.kind);
+    });
+    return finite(sql, o.calcKind);
+  });
   const select = [
     ...dimCols.map((c, i) => `${c} AS c${i}`),
-    ...measures.map((_, k) => `p${passOf.get(k)}.m${k} AS c${dims.length + k}`),
+    ...outputSql.map((sql, k) => `${sql} AS c${dims.length + k}`),
   ];
 
-  const where = plan.resolved.measureFilters.map(({ measure, index, filter }) => {
-    const kind = measureKind(measure, plan.catalogs);
-    const type = measure.column ? columnType(plan.catalogs, measure.table, measure.column) : null;
-    return filterSql(
-      `c${dims.length + index}`,
-      kind,
-      kind === "date" && isTimestamp(type),
-      filter,
-      p,
-    );
-  });
+  const where = plan.resolved.measureFilters.map(({ index, kind, timestamp, filter }) =>
+    filterSql(`c${dims.length + index}`, kind, timestamp, filter, p),
+  );
   // No applicable rule: an ungrouped aggregate would still return one row (D3).
   if (plan.row.kind === "none") where.unshift("FALSE");
   const fieldIndex = new Map<string, number>([
@@ -237,12 +434,19 @@ export function render(plan: Plan): Compiled {
 
   const columns: CompiledColumn[] = [
     ...dims.map((d) => ({ id: d.id, label: d.label, role: "dimension" as const, kind: d.kind })),
-    ...measures.map((m) => ({
-      id: m.id,
-      label: m.label,
-      role: "measure" as const,
-      kind: measureKind(m, plan.catalogs),
-    })),
+    ...plan.resolved.outputs.map((o, k) => {
+      const id = plan.spec.measures[k] as string;
+      if (o.kind === "calc")
+        return { id, label: o.label, role: "measure" as const, kind: o.calcKind };
+      const m = measures[o.leaf] as QMeasure;
+      const ordered = m.aggregation === "min" || m.aggregation === "max";
+      return {
+        id,
+        label: m.label,
+        role: "measure" as const,
+        kind: m.exprKind ? (ordered ? m.exprKind : "number") : measureKind(m, plan.catalogs),
+      };
+    }),
   ];
   return { sql, params: p.values, columns, limit: plan.spec.limit };
 }

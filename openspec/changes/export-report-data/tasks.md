@@ -42,3 +42,7 @@ Requires `add-folders-and-permissions`, `add-row-level-security` and `add-oidc-s
 ## 6. Relative date periods
 
 - [ ] 6.1 (from add-relative-date-filters 4.1) Use one instant per live export, add the screen-date notice and period details to XLSX, PDF payload and Print, and use recorded dates for run exports; verify export tests across midnight and for an old run
+
+## 7. Calculated fields
+
+- [ ] 7.1 (from add-calculated-fields 5.1) Carry calculation labels and values through live export, run export and the PDF payload, never as spreadsheet formulas; verify CSV, XLSX and PDF tests, including a formula-like label

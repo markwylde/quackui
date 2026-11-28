@@ -152,6 +152,8 @@ test("resolves competing source aliases before fields and rewrites only local re
     semanticItemKey({ kind: "dimensions", item: lookupMonth }, local.definition, local.sources),
   );
 
+  const kept = { id: "mc:kept", label: "Kept", role: "measure" as const, formula: "1" };
+  for (const d of [base, local, published]) d.definition.calculations = [kept];
   const first = mergeModelDrafts(base, local, published);
   const conflict = first.conflicts[0];
   if (!conflict) throw new Error("Expected a source alias collision");
@@ -163,11 +165,14 @@ test("resolves competing source aliases before fields and rewrites only local re
   expect(discarded.draft.review?.offered).toEqual([]);
   expect(discarded.draft.review?.dismissed).toEqual([]);
   expect(discarded.conflicts).toEqual([]);
+  // Remapping aliases never drops calculations.
+  expect(discarded.draft.definition.calculations).toEqual([kept]);
 
   const restored = mergeModelDrafts(base, local, published, {
     [conflict.key]: { alias: "local_lookup" },
   });
   expect(restored.conflicts).toEqual([]);
+  expect(restored.draft.definition.calculations).toEqual([kept]);
   expect(restored.draft.definition.joins[0]?.to.table.alias).toBe("local_lookup");
   expect(restored.draft.definition.dimensions).toContainEqual(lookupDay);
   expect(restored.draft.definition.dimensions).toContainEqual(
@@ -275,4 +280,32 @@ test("discarding a competing binding retains edits to an existing dependent fiel
   const resolved = mergeModelDrafts(base, local, published, { [conflict.key]: "published" });
   expect(resolved.conflicts).toEqual([]);
   expect(resolved.draft.definition.measures).toEqual([{ ...existing, label: "Revised amount" }]);
+});
+
+test("calculations merge by id: one-sided edits and additions are kept, clashes conflict", () => {
+  const base = draft();
+  const calc = (id: string, formula: string) => ({
+    id,
+    label: id,
+    role: "measure" as const,
+    formula,
+  });
+  base.definition.calculations = [calc("mc:a", "[m:x]"), calc("mc:b", "[m:y]")];
+  const local = structuredClone(base);
+  const published = structuredClone(base);
+  local.definition.calculations = [
+    calc("mc:a", "[m:x] * 2"),
+    calc("mc:b", "[m:y] + 1"),
+    calc("mc:new", "[m:z]"),
+  ];
+  published.definition.calculations = [calc("mc:a", "[m:x]"), calc("mc:b", "[m:y] - 1")];
+  const merged = mergeModelDrafts(base, local, published);
+  const byId = new Map(merged.draft.definition.calculations?.map((c) => [c.id, c.formula]));
+  expect(byId.get("mc:a")).toBe("[m:x] * 2");
+  expect(byId.get("mc:new")).toBe("[m:z]");
+  expect(merged.conflicts.map((c) => c.key)).toContain("calculation:mc:b");
+  const chosen = mergeModelDrafts(base, local, published, { "calculation:mc:b": "local" });
+  expect(chosen.draft.definition.calculations?.find((c) => c.id === "mc:b")?.formula).toBe(
+    "[m:y] + 1",
+  );
 });

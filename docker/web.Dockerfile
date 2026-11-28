@@ -10,11 +10,13 @@ COPY packages/report/package.json packages/report/
 COPY packages/config/package.json packages/config/
 COPY packages/seed/package.json packages/seed/
 COPY packages/shared/package.json packages/shared/
+COPY packages/formula/package.json packages/formula/
 RUN bun install --frozen-lockfile --filter '@quackui/web'
 
 FROM deps AS build
 COPY packages/config packages/config
 COPY packages/shared packages/shared
+COPY packages/formula packages/formula
 COPY packages/catalog packages/catalog
 COPY packages/query packages/query
 COPY packages/report packages/report

@@ -1,3 +1,4 @@
+import { identityProblems, referencedIds } from "@quackui/formula";
 import {
   type Block,
   type Filter,
@@ -16,8 +17,10 @@ import { chartRoleProblems } from "./chart-roles.ts";
 import {
   blockFields,
   blockZones,
+  type FieldIndex,
   type FieldInfo,
-  fieldIndex,
+  type MeasureKinds,
+  reportFieldIndex,
   ZONE_LABEL,
   ZONE_ROLE,
 } from "./fields.ts";
@@ -107,15 +110,88 @@ export function validateAnswer(
   filter: ReportFilter,
   values: FilterValue[],
   model: ModelDefinition,
+  report: Pick<ReportDefinition, "calculations"> = {},
 ): string | null {
-  const field = fieldIndex(model).get(filter.field);
+  const field = reportFieldIndex(model, report).get(filter.field);
   if (!field || field.role !== "dimension") return "This prompt's field is no longer in the model";
   return checkFilter({ op: filter.op, values }, field)?.message ?? null;
 }
 
-export function validateReport(def: ReportDefinition, model: ModelDefinition): ReportProblem[] {
-  const fields = fieldIndex(model);
-  const problems: ReportProblem[] = [];
+/** Problems with a report's own calculations: identity, labels and formulas. */
+export function calculationProblems(
+  def: Pick<ReportDefinition, "calculations">,
+  model: ModelDefinition,
+  fields: FieldIndex = reportFieldIndex(model, def),
+): ReportProblem[] {
+  const calcs = def.calculations ?? [];
+  const problems: ReportProblem[] = identityProblems(calcs, model, "report").map((p) => ({
+    code: p.code,
+    message: p.message,
+    itemId: p.id,
+  }));
+  const fold = (s: string) => s.trim().toLowerCase();
+  const modelLabels = new Set(
+    [...model.dimensions, ...model.measures, ...(model.calculations ?? [])].map((f) =>
+      fold(f.label),
+    ),
+  );
+  const labels = new Set<string>();
+  for (const c of calcs) {
+    if (labels.has(fold(c.label)))
+      problems.push({
+        code: "duplicate_label",
+        message: `Two calculations are called "${c.label}"`,
+        itemId: c.id,
+      });
+    else if (modelLabels.has(fold(c.label)))
+      problems.push({
+        code: "duplicate_label",
+        message: `"${c.label}" is already a model field; give the calculation another name`,
+        itemId: c.id,
+      });
+    labels.add(fold(c.label));
+    if (problems.some((p) => p.itemId === c.id && p.code === "calculation_id")) continue;
+    const checked = fields.check(c.id);
+    if (checked && !checked.ok)
+      problems.push({
+        code: "invalid_calculation",
+        message: `Calculation "${c.label}": ${checked.error.message}`,
+        itemId: c.id,
+      });
+  }
+  return problems;
+}
+
+/** Where a field is used in a report: blocks, filters and other calculations. */
+export function fieldUses(def: ReportDefinition, id: string, label: (id: string) => string) {
+  const uses: string[] = [];
+  const base = (ref: string) =>
+    ref.lastIndexOf("~") > 0 ? ref.slice(0, ref.lastIndexOf("~")) : ref;
+  for (const block of def.blocks) {
+    const ids = [
+      ...blockFields(block),
+      ...block.filters.map((f) => f.field),
+      ...block.sort.map((s) => s.field),
+    ];
+    if (ids.some((x) => base(x) === id))
+      uses.push(block.title?.trim() || `${block.type} ${block.id}`);
+  }
+  for (const f of def.filters)
+    if (f.field === id) uses.push(f.prompt ? `prompt "${f.prompt.label}"` : "a report filter");
+  for (const c of def.calculations ?? [])
+    if (c.id !== id && referencedIds(c.formula).some((r) => base(r) === id))
+      uses.push(`calculation "${label(c.id)}"`);
+  return uses;
+}
+
+export function validateReport(
+  def: ReportDefinition,
+  model: ModelDefinition,
+  /** Measure column kinds from the source catalogs, when known (formulas type-check by them). */
+  kinds?: MeasureKinds,
+): ReportProblem[] {
+  const fields = reportFieldIndex(model, def, kinds);
+  const problems: ReportProblem[] = calculationProblems(def, model, fields);
   const add = (p: ReportProblem) => problems.push(p);
 
   const filterIds = new Set<string>();
@@ -282,4 +358,34 @@ export function validateBlock(block: Block, fields: Map<string, FieldInfo>): Rep
     if (bad) add({ ...bad, itemId: f.field });
   }
   return problems;
+}
+
+/**
+ * Report calculations kept under the same id whose role or result type changed while the new
+ * definition still uses them: refused on save, as the editor refuses them (with the uses).
+ */
+export function calculationChangeProblems(
+  previous: Pick<ReportDefinition, "calculations"> | undefined,
+  next: ReportDefinition,
+  model: ModelDefinition,
+  kinds?: MeasureKinds,
+): ReportProblem[] {
+  const before = new Map((previous?.calculations ?? []).map((c) => [c.id, c]));
+  if (!before.size || !next.calculations?.length) return [];
+  const old = reportFieldIndex(model, previous ?? {}, kinds);
+  const now = reportFieldIndex(model, next, kinds);
+  const out: ReportProblem[] = [];
+  for (const c of next.calculations) {
+    const was = before.get(c.id) && old.get(c.id);
+    const is = now.get(c.id);
+    if (!was || !is || (was.role === is.role && was.kind === is.kind)) continue;
+    const uses = fieldUses(next, c.id, (id) => now.get(id)?.label ?? id);
+    if (!uses.length) continue;
+    out.push({
+      code: "calculation_in_use",
+      itemId: c.id,
+      message: `"${c.label}" is used by ${uses.join(", ")}, so its role and result type can't change`,
+    });
+  }
+  return out;
 }

@@ -1,19 +1,22 @@
 import {
   BLOCK_LIMIT_MESSAGE,
   blockFields,
-  fieldIndex,
+  calculationEdit,
+  calculationScope,
   newBlock,
   nextId,
   type Part,
   partField,
   partKey,
   placeNew,
+  reportFieldIndex,
   tableFields,
   validateReport,
 } from "@quackui/report";
 import {
   type Block,
   type BlockType,
+  type Calculation,
   type ChartTemplateId,
   defaultChartConfig,
   MAX_REPORT_BLOCKS,
@@ -46,9 +49,11 @@ import { flushSync } from "react-dom";
 import { CommandError } from "@/browser/commands";
 import { useDecisions } from "@/browser/decisions";
 import { useReportEditorCommands, useReportViewCommands } from "@/browser/report";
+import { CalculationEditor } from "@/components/model/CalculationEditor";
 import { FieldTree } from "@/components/model/FieldTree";
 import { aggregationChoices, applyAggregation } from "@/components/report/aggregation";
 import { BLOCK_TYPE_LABEL, blockTitle } from "@/components/report/BlockView";
+import { ReportCalculations } from "@/components/report/calculations-context";
 import { Canvas, type CanvasApi } from "@/components/report/canvas/Canvas";
 import { ContextMenu, type MenuState } from "@/components/report/canvas/ContextMenu";
 import { type Doc, useHistory } from "@/components/report/canvas/history";
@@ -191,8 +196,24 @@ export function ReportEditing({
   const activePeriods = useMemo(() => activePeriodKeys(def), [def]);
   const publishedPeriods = useMemo(() => publishedDates(publication), [publication]);
   const kinds = useMeasureKinds(model, sources);
-  const fields = useMemo(() => fieldIndex(model, kinds), [model, kinds]);
-  const problems = useMemo(() => validateReport(def, model), [def, model]);
+  const calcs = def.calculations;
+  const fields = useMemo(
+    () => reportFieldIndex(model, { calculations: calcs }, kinds),
+    [model, calcs, kinds],
+  );
+  const [editingCalc, setEditingCalc] = useState<Calculation | "new" | null>(null);
+  const editCalculation = (id: string, next: Calculation | null) => {
+    const r = calculationEdit(def, model, id, next, kinds);
+    if (!r.ok) return r.message;
+    dispatch({ type: "calculations", calculations: r.calculations });
+    notify(next ? `Saved ${next.label}` : "Calculation deleted");
+    return undefined;
+  };
+  const problems = useMemo(() => validateReport(def, model, kinds), [def, model, kinds]);
+  const calcProblems = useMemo(
+    () => new Map(problems.filter((p) => p.itemId).map((p) => [p.itemId as string, p.message])),
+    [problems],
+  );
   const dirty =
     JSON.stringify(def) !== JSON.stringify(saved.def) ||
     name !== saved.name ||
@@ -421,6 +442,7 @@ export function ReportEditing({
           problems,
           fields,
           model,
+          kinds,
           dispatch,
           insert,
           duplicate,
@@ -837,8 +859,27 @@ export function ReportEditing({
       }
     : null;
 
+  const editingModelCalc =
+    editingCalc !== null && editingCalc !== "new" && calculationScope(editingCalc) === "model";
   return (
-    <>
+    <ReportCalculations.Provider value={calcs ?? []}>
+      {editingCalc && (
+        <CalculationEditor
+          model={model}
+          scope="report"
+          others={calcs}
+          kinds={kinds}
+          initial={editingCalc === "new" ? undefined : editingCalc}
+          readOnly={editingModelCalc}
+          onSave={(c) => editCalculation(c.id, c)}
+          onDelete={
+            editingCalc === "new" || editingModelCalc
+              ? undefined
+              : () => editCalculation(editingCalc.id, null)
+          }
+          onClose={() => setEditingCalc(null)}
+        />
+      )}
       <DocRibbon tabs={tabs} contextual={contextual} mode={mode} extra={fieldCommands} />
       <DocSlot to="qat">
         <QatButton
@@ -863,7 +904,17 @@ export function ReportEditing({
             id: "fields",
             label: "Fields",
             count: fields.size,
-            content: <FieldTree definition={model} draggable stateKey={initial.model.id} />,
+            content: (
+              <FieldTree
+                definition={model}
+                draggable
+                stateKey={initial.model.id}
+                calculations={calcs}
+                problems={calcProblems}
+                addCalculation={() => setEditingCalc("new")}
+                onCalculation={(c) => setEditingCalc(c)}
+              />
+            ),
           },
           {
             id: "outline",
@@ -1057,6 +1108,6 @@ export function ReportEditing({
           onClose={() => setChartPicker(null)}
         />
       )}
-    </>
+    </ReportCalculations.Provider>
   );
 }

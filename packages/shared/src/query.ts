@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
 import { isValidTimeZone } from "./periods.ts";
 
 export const FILTER_OPS = [
@@ -78,6 +79,8 @@ export const QuerySpecSchema = z
     limit: z.number().int().min(1).optional(),
     /** IANA zone deciding which date is "today" for `in_period` filters; UTC when absent. */
     timeZone: TimeZoneSchema.optional(),
+    /** Report calculations the query's fields use, with their dependencies. */
+    calculations: z.array(CalculationSchema).max(CALC_LIMITS.reportCalculations).optional(),
   })
   .refine((s) => s.dimensions.length + s.measures.length <= MAX_QUERY_FIELDS, {
     message: `A query can have at most ${MAX_QUERY_FIELDS} fields`,

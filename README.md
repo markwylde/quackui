@@ -78,6 +78,19 @@ Row security adds a database migration. Rolling QuackUI back to a version withou
 every row to everyone who can use a secured model: before any rollback, remove model use from
 restricted groups, and back up Postgres before upgrading.
 
+## Calculated fields
+
+A calculation is a field defined by a formula over other fields, such as
+`[Net amount] / [Quantity] * 100` or `if([List price] >= 100, "Premium", "Standard")`.
+Admins add model calculations in the model editor (everyone who can use the model sees them);
+report editors add their own from the Fields pane of a report. A measure calculation combines
+aggregated values after grouping; a dimension calculation works row by row and can be grouped
+and filtered. Formulas are checked as you type, division by zero gives an empty value, and
+nothing a formula says reaches DuckDB as SQL. See `packages/formula/README.md` for the language.
+
+Older QuackUI clients can't save a model or report that has calculations; the server refuses
+the save instead of dropping them.
+
 ## Single sign-on
 
 QuackUI can sign people in through one OpenID Connect provider (Entra ID, Okta, Google, Keycloak,

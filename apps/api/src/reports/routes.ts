@@ -1,7 +1,14 @@
-import { fieldIndex, validateReport } from "@quackui/report";
+import { kindOfType } from "@quackui/catalog/validate";
+import {
+  calculationChangeProblems,
+  type MeasureKinds,
+  reportFieldIndex,
+  validateReport,
+} from "@quackui/report";
 import { validateChartOptionPaths } from "@quackui/report/chart-option-paths";
 import { validateChartOptionsForWrite } from "@quackui/report/chart-option-write";
 import {
+  type Catalog,
   CHART_TEMPLATES,
   CHART_TYPES,
   CHART_WRITE_VERSION,
@@ -17,8 +24,6 @@ import {
   type ReportSummary,
   UpdateReportRequestSchema,
   unsupportedChart,
-  WRITE_FEATURES,
-  writeFeaturesUsed,
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import {
@@ -34,6 +39,7 @@ import {
 } from "../access/index.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
+import { checkWriteFeatures } from "../write-features.ts";
 
 type ReportRow = {
   id: string;
@@ -116,28 +122,6 @@ function checkChartWriteVersion(
   }
 }
 
-/**
- * Refuses a save when the stored or submitted definition uses a report feature the client
- * didn't declare it can round-trip (design D6). `previous` is the stored raw JSON.
- */
-function checkWriteFeatures(
-  declared: string[] | undefined,
-  submitted: unknown,
-  previous?: unknown,
-) {
-  const known = new Set<string>(WRITE_FEATURES);
-  const have = new Set(declared ?? []);
-  const used = new Set([...writeFeaturesUsed(submitted), ...writeFeaturesUsed(previous)]);
-  const missing = [...used].filter((f) => known.has(f) && !have.has(f)).sort();
-  if (missing.length)
-    throw new HttpError(
-      409,
-      "unsupported_write_features",
-      "Reload or upgrade the editor: this report uses features it can't save",
-      { missing },
-    );
-}
-
 function withChartDefaults(
   definition: ReportDefinition,
   version: number | undefined,
@@ -194,10 +178,43 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ report: ReportD
 }
 
 /**
+ * Measure column kinds from the version's source catalogs, so formulas over Min or Max of a
+ * text or date column type-check as they will run. Sources without a catalog are left out.
+ */
+async function measureKinds(
+  tx: SQL,
+  modelId: string,
+  version: number,
+  model: ModelDefinition,
+): Promise<MeasureKinds> {
+  const rows: { alias: string; catalog: unknown }[] = await tx`
+    SELECT b.alias, c.catalog FROM model_version_sources b
+    LEFT JOIN source_catalogs c ON c.source_id = b.source_id
+    WHERE b.model_id = ${modelId} AND b.version = ${version}`;
+  const byAlias = new Map(rows.map((r) => [r.alias, parseJson<Catalog>(r.catalog)]));
+  const kinds: MeasureKinds = {};
+  for (const ms of model.measures) {
+    if (ms.column === null) continue;
+    const table = byAlias
+      .get(ms.table.alias)
+      ?.tables.find((t) => t.schema === ms.table.schema && t.name === ms.table.table);
+    const col = table?.columns.find((c) => c.name === ms.column);
+    if (col) kinds[ms.id] = kindOfType(col.type);
+  }
+  return kinds;
+}
+
+/**
  * Lock the model row (FOR SHARE, so model saves and deletes wait for us) and validate the
  * definition against its current version.
  */
-async function checkAgainstModel(tx: SQL, modelId: string, def: ReportDefinition) {
+async function checkAgainstModel(
+  tx: SQL,
+  modelId: string,
+  def: ReportDefinition,
+  /** The stored definition on update: in-use calculations keep their role and type. */
+  previous?: Pick<ReportDefinition, "calculations">,
+) {
   const [m]: { current_version: number }[] = await tx`
     SELECT current_version FROM models WHERE id = ${modelId} FOR SHARE`;
   if (!m) throw errors.notFound("Model not found");
@@ -205,8 +222,12 @@ async function checkAgainstModel(tx: SQL, modelId: string, def: ReportDefinition
     SELECT definition FROM model_versions WHERE model_id = ${modelId} AND version = ${m.current_version}`;
   const model = parseJson<ModelDefinition>(v?.definition);
   if (!model) throw new Error(`model ${modelId} has no current version`);
-  const problems = validateReport(def, model);
-  const fields = fieldIndex(model);
+  const kinds = await measureKinds(tx, modelId, m.current_version, model);
+  const problems = [
+    ...validateReport(def, model, kinds),
+    ...calculationChangeProblems(previous, def, model, kinds),
+  ];
+  const fields = reportFieldIndex(model, def, kinds);
   for (const block of def.blocks) {
     if (block.type !== "chart" || !block.chartConfig?.overrides) continue;
     const { series } = CHART_TEMPLATES[block.chart];
@@ -313,7 +334,12 @@ export function reportRoutes(handler: Handler) {
             checkStoredChartCompatibility(previous);
             checkChartWriteVersion(body.chartWriteVersion, body.definition, previous);
             const definition = withChartDefaults(body.definition, body.chartWriteVersion, previous);
-            await checkAgainstModel(tx, r.model_id, definition);
+            await checkAgainstModel(
+              tx,
+              r.model_id,
+              definition,
+              (previous ?? undefined) as Pick<ReportDefinition, "calculations"> | undefined,
+            );
             await tx`
               UPDATE reports SET name = ${body.name}, description = ${body.description ?? null},
                 definition = ${JSON.stringify(definition)}::jsonb, revision = revision + 1,
