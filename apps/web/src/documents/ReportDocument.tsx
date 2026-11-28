@@ -1,4 +1,10 @@
-import { type DrillState, drillUp, fieldIndex, validateAnswer } from "@quackui/report";
+import {
+  type DrillState,
+  drillUp,
+  fieldIndex,
+  reportFilters,
+  validateAnswer,
+} from "@quackui/report";
 import {
   type FilterValue,
   type ModelDefinition,
@@ -390,6 +396,16 @@ function ReportReading({
     },
   ];
 
+  // Periods in effect now, so a changed answer's old dates aren't listed.
+  const activePeriods = useMemo(() => {
+    const keys = new Set<string>();
+    const add = (f: { field: string; op: string; values?: unknown[] }) => {
+      if (f.op === "in_period") keys.add(JSON.stringify([f.field, String(f.values?.[0])]));
+    };
+    for (const f of reportFilters(def, answers).filters) add(f);
+    for (const b of def.blocks) for (const f of b.filters) add(f);
+    return keys;
+  }, [def, answers]);
   const published = useMemo(
     () =>
       publication
@@ -460,7 +476,7 @@ function ReportReading({
                 : "Couldn’t duplicate the report"}
             </Alert>
           )}
-          <ViewDates label={label} />
+          <ViewDates label={label} active={activePeriods} />
           {ignored.length > 0 && (
             <p role="status" className="text-xs text-warn-fg">
               Ignored answers that don’t fit: {ignored.join(", ")}.
@@ -614,12 +630,13 @@ function PromptBar({
 }
 
 /** The resolved dates and zone of the data on screen. */
-function ViewDates({ label }: { label: (id: string) => string }) {
+function ViewDates({ label, active }: { label: (id: string) => string; active: Set<string> }) {
   const view = useViewPeriods();
   if (!view) return null;
+  const dates = view.dates.filter((p) => active.has(JSON.stringify([p.field, p.period])));
   return (
     <>
-      <PeriodDates dates={view.dates} label={label} />
+      <PeriodDates dates={dates} label={label} />
       {view.failed && (
         <p role="status" className="text-xs text-warn-fg">
           The day has changed, but the report couldn’t be recalculated for the new dates. Showing

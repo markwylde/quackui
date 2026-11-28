@@ -257,6 +257,11 @@ describe("Report periods in Reading", () => {
     await waitFor(() =>
       expect(new URLSearchParams(router.state.location.search).get("p.when")).toBe('["this:year"]'),
     );
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Period dates" }).textContent).toBe(
+        "Order date: This year, 2026-01-01 to 2026-12-31 (Europe/London)",
+      ),
+    );
     cleanup();
 
     api(periodReport);
