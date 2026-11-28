@@ -162,8 +162,7 @@ const roles: { zone: Zone; name: string }[] = [
   ...(!isPie && !isMap ? [{ zone: "series" as const, name: "Legend" }] : []),
   { zone: "measures", name: "Values" },
 ];
-const empty = newBlock("chart", "fixture", { x: 61, y: 38, w: 390, h: 350 });
-if (empty.type !== "chart") throw new Error("Expected chart fixture");
+const empty = newBlock("chart", "fixture", { x: 61, y: 38, w: 390, h: 350 }, "tab1");
 // The map proof needs one dimension and one value. Reuse the legacy pie cardinality here
 // until the shared template catalogue defines map roles.
 let block: ChartBlock = { ...empty, chart: isMap ? "pie" : chartType };

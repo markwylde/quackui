@@ -1,5 +1,10 @@
 /** The selectable parts of a block: table columns, chart roles, crosstab fields. */
-import { type Block, CHART_TEMPLATES, type ChartRoleId, isLegacyChartType } from "@quackui/shared";
+import {
+  CHART_TEMPLATES,
+  type ChartRoleId,
+  type DataBlock,
+  isLegacyChartType,
+} from "@quackui/shared";
 import { chartRoleSlots, moveChartSlot, removeChartSlot } from "./chart-edit.ts";
 import { moveInZone, removeFromZone, zoneIds } from "./edit.ts";
 import type { Zone } from "./fields.ts";
@@ -34,7 +39,7 @@ export function partZone(part: Exclude<Part, { kind: "chartRole" }>): Zone {
 }
 
 /** The field a part shows, or null when its role is empty. */
-export function partField(block: Block, part: Part): string | null {
+export function partField(block: DataBlock, part: Part): string | null {
   if (part.kind === "chartRole")
     return block.type === "chart"
       ? (chartRoleSlots(block, part.role).find((slot) => slot.id === part.slot)?.field ?? null)
@@ -63,7 +68,7 @@ export function partFor(zone: Zone, field: string): Part {
 }
 
 /** A block's filled parts in display order. */
-export function blockParts(block: Block): Part[] {
+export function blockParts(block: DataBlock): Part[] {
   switch (block.type) {
     case "table":
       return block.columns.map((c) => ({ kind: "column", field: c.field }));
@@ -111,7 +116,7 @@ export function canReorder(part: Part): boolean {
   );
 }
 
-export function movePartField(block: Block, part: Part, delta: -1 | 1): Block {
+export function movePartField(block: DataBlock, part: Part, delta: -1 | 1): DataBlock {
   if (part.kind === "chartRole")
     return block.type === "chart" && part.slot
       ? moveChartSlot(block, part.role, part.slot, delta)
@@ -120,7 +125,7 @@ export function movePartField(block: Block, part: Part, delta: -1 | 1): Block {
   return field ? moveInZone(block, partZone(part), field, delta) : block;
 }
 
-export function removePartField(block: Block, part: Part, isMeasure: boolean): Block {
+export function removePartField(block: DataBlock, part: Part, isMeasure: boolean): DataBlock {
   if (part.kind === "chartRole")
     return block.type === "chart" && part.slot
       ? removeChartSlot(block, part.role, part.slot, isMeasure)

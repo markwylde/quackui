@@ -68,10 +68,13 @@ export function ReportLayoutView({
   render,
   actual,
   onFit,
+  pageOf = blocks,
 }: {
   blocks: Block[];
   layout: Layout;
   render: (b: Block) => ReactNode;
+  /** The blocks that size a free-form page, when not all of them are drawn. */
+  pageOf?: Block[];
   /** When given, the page size is controlled from outside (the status bar) and no toggle shows. */
   actual?: boolean;
   /** Reports the fit scale of a free-form page as the available width changes. */
@@ -80,7 +83,14 @@ export function ReportLayoutView({
   const narrow = useNarrow();
   if (layout.mode === "free")
     return (
-      <FreeFormView blocks={blocks} layout={layout} render={render} actual={actual} onFit={onFit} />
+      <FreeFormView
+        blocks={blocks}
+        pageOf={pageOf}
+        layout={layout}
+        render={render}
+        actual={actual}
+        onFit={onFit}
+      />
     );
   if (narrow) {
     const order = readingOrder(blocks.map((b) => b.layout));
@@ -132,8 +142,10 @@ function FreeFormView({
   render,
   actual: controlled,
   onFit,
+  pageOf,
 }: {
   blocks: Block[];
+  pageOf: Block[];
   layout: Layout;
   render: (b: Block) => ReactNode;
   actual?: boolean;
@@ -147,7 +159,7 @@ function FreeFormView({
   useEffect(() => {
     if (width) onFit?.(fit);
   }, [fit, width, onFit]);
-  const height = pageHeight(blocks, layout);
+  const height = pageHeight(pageOf, layout);
   return (
     <div ref={ref} className="min-w-0">
       {controlled === undefined && fit < 1 && (

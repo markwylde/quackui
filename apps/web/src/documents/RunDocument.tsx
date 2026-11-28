@@ -1,10 +1,15 @@
+import { type PartResults, tabBlocks, tabOrFirst, tabSections } from "@quackui/report";
 import {
   type Block,
+  type DataBlock,
   type ExportFormat,
   isActiveRun,
+  isDataBlock,
   periodLabel,
   type QueryResult,
   type RenderBlockData,
+  type ReportTab,
+  type ResultValue,
   type RunDetail,
   type RunPart,
   type RunQueryInfo,
@@ -28,18 +33,21 @@ import {
   Send,
   XCircle,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useExportCommands } from "@/browser/export";
 import { RunAlert } from "@/components/delivery/AlertState";
 import { DeliveryHistory, SendDialog } from "@/components/delivery/RunDelivery";
 import { useExports } from "@/components/export/exports";
-import { runPrintPayload } from "@/components/print/payloads";
+import { onlyTab, runPrintPayload } from "@/components/print/payloads";
 import { usePrint } from "@/components/print/print";
 import { BlockResultView, blockTitle } from "@/components/report/BlockView";
+import { ContentFrame, ContentView, ImageReport } from "@/components/report/ContentView";
 import { ContextMenu, type MenuState } from "@/components/report/canvas/ContextMenu";
-import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
+import { pageHeight, ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { PeriodDates } from "@/components/report/periods";
 import { formatValue } from "@/components/report/results";
+import { SectionList } from "@/components/report/Sections";
+import { TabBar } from "@/components/report/TabBar";
 import { RunDataWithheld } from "@/components/rows/notices";
 import {
   dateTime,
@@ -59,6 +67,7 @@ import {
   DocHeader,
   DocLoading,
   GONE,
+  useDocSearch,
   useDocTitle,
   useForgetWhenGone,
 } from "@/shell/DocFrame";
@@ -102,6 +111,7 @@ export function runBlockReason(
   block: Block,
   queries: RunQueryInfo[],
 ): string | null {
+  if (!isDataBlock(block)) return "Text and images have no data to export";
   if (!queries.length)
     return (
       run.logs.find((l) => l.blockId === block.id)?.message ??
@@ -118,6 +128,25 @@ export function runBlockReason(
   return null;
 }
 
+/** A block's recorded results by part. */
+function recordedParts(
+  block: Block,
+  queries: RunQueryInfo[],
+  results: ReadonlyMap<number, RecordedResult>,
+): PartResults {
+  const parts: PartResults = {};
+  for (const q of queries) {
+    const r = results.get(q.seq);
+    if (r?.blockId !== block.id || r.part !== q.part) continue;
+    // Which sections Max rows cut is kept beside the rows.
+    parts[q.part] =
+      q.limitedPartitions && !r.result.limitedPartitions
+        ? { ...r.result, limitedPartitions: q.limitedPartitions }
+        : r.result;
+  }
+  return parts;
+}
+
 /** A run block's recorded results for the print layout, or why it has none. */
 export function runBlockData(
   run: RunDetail,
@@ -127,12 +156,13 @@ export function runBlockData(
 ): RenderBlockData {
   const why =
     block.type === "chart" && block.unavailableChart ? null : runBlockReason(run, block, queries);
-  if (why) return { status: "unavailable", message: `${why}.` };
-  const byPart: Partial<Record<RunPart, QueryResult>> = {};
-  for (const q of queries) {
-    const r = results.get(q.seq);
-    if (r?.blockId === block.id && r.part === q.part) byPart[q.part] = r.result;
-  }
+  if (why)
+    return {
+      status: "unavailable",
+      message: `${why}.`,
+      ...(queries.some((q) => q.resultOmitted) ? { omitted: true } : {}),
+    };
+  const byPart = recordedParts(block, queries, results);
   if (!byPart.main)
     return { status: "unavailable", message: "Recorded results are unavailable for this block." };
   return { status: "ok", results: byPart };
@@ -146,13 +176,16 @@ function SnapshotBody({
   results,
   resultState,
   label,
+  section,
 }: {
   run: RunDetail;
-  block: Block;
+  block: DataBlock;
   queries: RunQueryInfo[];
   results: ReadonlyMap<number, RecordedResult>;
   resultState: "loading" | "error" | "settled";
   label: (id: string) => string;
+  /** The section drawn: the block's part of its results, and the rows that set colour scales. */
+  section?: { results: PartResults | undefined; scale: QueryResult | undefined };
 }) {
   const active = isActiveRun(run.status);
   if (!queries.length) {
@@ -183,11 +216,7 @@ function SnapshotBody({
         run reached its storage limit. The SQL pane still shows what ran.
       </Note>
     );
-  const byPart: Partial<Record<RunPart, QueryResult>> = {};
-  for (const q of queries) {
-    const r = results.get(q.seq);
-    if (r?.blockId === block.id && r.part === q.part) byPart[q.part] = r.result;
-  }
+  const byPart = section?.results ?? recordedParts(block, queries, results);
   if (!byPart.main && resultState === "error")
     return <Note tone="error">Couldn’t load the recorded results for this block.</Note>;
   if (!byPart.main && (active || resultState === "loading"))
@@ -222,6 +251,134 @@ function SnapshotBody({
       title={blockTitle(block, label)}
       results={{ ...byPart, main: byPart.main }}
       label={label}
+      scale={section?.scale}
+    />
+  );
+}
+
+/** One tab of a run, its sections as recorded. */
+function RunTab({
+  run,
+  tab,
+  results,
+  resultState,
+  label,
+  actual,
+  onFit,
+  openMenu,
+}: {
+  run: RunDetail;
+  tab: ReportTab;
+  results: ReadonlyMap<number, RecordedResult>;
+  resultState: "loading" | "error" | "settled";
+  label: (id: string) => string;
+  actual: boolean;
+  onFit: (fit: number) => void;
+  openMenu: (b: Block, at: { x: number; y: number }) => void;
+}) {
+  const blocks = useMemo(() => tabBlocks(run.definition, tab.id), [run.definition, tab.id]);
+  const byBlock = useMemo(() => {
+    const map = new Map<string, RunQueryInfo[]>();
+    for (const q of run.queries) map.set(q.blockId, [...(map.get(q.blockId) ?? []), q]);
+    return map;
+  }, [run.queries]);
+  const sections = useMemo(() => {
+    if (!tab.section) return null;
+    const data = blocks.filter(isDataBlock);
+    return tabSections(
+      tab.section,
+      data.map((block) => {
+        const queries = byBlock.get(block.id) ?? [];
+        const parts = recordedParts(block, queries, results);
+        return {
+          block,
+          results: parts.main && !runBlockReason(run, block, queries) ? parts : undefined,
+          omitted: queries.some((q) => q.resultOmitted),
+        };
+      }),
+    );
+  }, [blocks, byBlock, results, run, tab.section]);
+  const frame = (b: Block, section?: ResultValue) => {
+    if (!isDataBlock(b))
+      return (
+        <ContentFrame block={b}>
+          <ContentView block={b} />
+        </ContentFrame>
+      );
+    return (
+      <section
+        aria-label={blockTitle(b, label)}
+        className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          openMenu(b, { x: e.clientX, y: e.clientY });
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          openMenu(b, { x: rect.left + 12, y: rect.top + 32 });
+        }}
+      >
+        <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">{blockTitle(b, label)}</h2>
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
+          <SnapshotBody
+            run={run}
+            block={b}
+            queries={byBlock.get(b.id) ?? []}
+            results={results}
+            resultState={resultState}
+            label={label}
+            section={
+              sections && section !== undefined
+                ? { results: sections.results(b.id, section), scale: sections.scale(b.id) }
+                : undefined
+            }
+          />
+        </div>
+      </section>
+    );
+  };
+  if (!blocks.length) return <Note>This tab has no blocks.</Note>;
+  if (!sections)
+    return (
+      <ReportLayoutView
+        blocks={blocks}
+        layout={run.definition.layout}
+        actual={actual}
+        onFit={onFit}
+        render={(b) => frame(b)}
+      />
+    );
+  // A block with nothing to split says why once.
+  const reasons = blocks.filter((b) => isDataBlock(b) && !sections.scale(b.id));
+  return (
+    <SectionList
+      sections={sections}
+      label={label}
+      height={pageHeight(blocks, run.definition.layout)}
+      loading={isActiveRun(run.status) || resultState === "loading"}
+      render={(value, i) => (
+        <ReportLayoutView
+          blocks={i === 0 ? blocks : blocks.filter((b) => !reasons.includes(b))}
+          pageOf={blocks}
+          layout={run.definition.layout}
+          actual={actual}
+          onFit={i === 0 ? onFit : undefined}
+          render={(b) => frame(b, value)}
+        />
+      )}
+      empty={
+        reasons.length > 0 && (
+          <ul className="flex flex-col gap-3">
+            {reasons.map((b) => (
+              <li key={b.id} className="min-h-32">
+                {frame(b)}
+              </li>
+            ))}
+          </ul>
+        )
+      }
     />
   );
 }
@@ -344,6 +501,20 @@ export function RunDocument() {
   const r = run.data;
   useDocTitle(r ? `Run of ${r.report.name}` : undefined);
 
+  const [params, setParams] = useDocSearch();
+  const tab = r ? tabOrFirst(r.definition, params.get("tab")) : undefined;
+  const setTab = (id: string) => {
+    const p = new URLSearchParams(params);
+    p.set("tab", id);
+    setParams(p);
+  };
+  const panelId = `${useId()}-page`;
+  const tabErrors = new Set(
+    r?.definition.blocks.flatMap((b) =>
+      r.queries.some((q) => q.blockId === b.id && q.status === "error") ? [b.tabId] : [],
+    ),
+  );
+
   const active = r ? isActiveRun(r.status) : false;
   const canCancel = !!r && active && !r.cancelRequested && r.canCancel;
   const fields = r?.labels?.fields ?? {};
@@ -369,7 +540,12 @@ export function RunDocument() {
     if (runReason) return runReason;
     if (!r) return "Loading…";
     if (!blockId)
-      return r.definition.blocks.some((b) => !blockReason(b)) ? null : "No block has stored data";
+      return r.definition.blocks.some((b) => !blockReason(b)) ||
+        (format === "pdf" &&
+          r.definition.blocks.length > 0 &&
+          !r.definition.blocks.some(isDataBlock))
+        ? null
+        : "No block has stored data";
     const block = r.definition.blocks.find((b) => b.id === blockId);
     if (!block) return "That block isn’t in this run";
     if (format === "pdf") return "PDF export is whole-report only";
@@ -405,12 +581,20 @@ export function RunDocument() {
             : b;
         }),
       };
-      return runPrintPayload(
-        { ...r, definition },
-        Object.fromEntries(
-          r.definition.blocks.map((b) => [b.id, runBlockData(r, b, byBlock(b.id), resultMap)]),
+      const shown = onlyTab(definition, tab?.id ?? "");
+      return {
+        ...runPrintPayload(
+          { ...r, definition: shown },
+          Object.fromEntries(
+            r.definition.blocks.flatMap((b) =>
+              isDataBlock(b) && b.tabId === tab?.id
+                ? [[b.id, runBlockData(r, b, byBlock(b.id), resultMap)]]
+                : [],
+            ),
+          ),
         ),
-      );
+        imageReport: r.report.id,
+      };
     });
   };
   useExportCommands(
@@ -642,44 +826,38 @@ export function RunDocument() {
         {r.resolvedPeriods && r.resolvedPeriods.length > 0 && (
           <PeriodDates dates={r.resolvedPeriods} label={(id) => r.labels?.fields[id] ?? id} />
         )}
-        {r.status !== "skipped" && !r.dataWithheld && r.definition.blocks.length > 0 && (
+        {r.status !== "skipped" && !r.dataWithheld && tab && r.definition.blocks.length > 0 && (
           <section aria-label="Results">
-            <ReportLayoutView
-              blocks={r.definition.blocks}
-              layout={r.definition.layout}
-              actual={actual}
-              onFit={setFit}
-              render={(b) => (
-                <section
-                  aria-label={blockTitle(b, label)}
-                  className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    openBlockMenu(b, { x: e.clientX, y: e.clientY });
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
-                    e.preventDefault();
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    openBlockMenu(b, { x: rect.left + 12, y: rect.top + 32 });
-                  }}
-                >
-                  <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
-                    {blockTitle(b, label)}
-                  </h2>
-                  <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
-                    <SnapshotBody
-                      run={r}
-                      block={b}
-                      queries={byBlock(b.id)}
-                      results={resultMap}
-                      resultState={resultState}
-                      label={label}
-                    />
-                  </div>
-                </section>
-              )}
-            />
+            {r.definition.tabs.length > 1 && (
+              <TabBar
+                tabs={r.definition.tabs}
+                active={tab.id}
+                onSelect={setTab}
+                errors={tabErrors}
+                panelId={panelId}
+                className="mb-4"
+              />
+            )}
+            <div
+              id={panelId}
+              {...(r.definition.tabs.length > 1
+                ? { role: "tabpanel", "aria-labelledby": `${panelId}-${tab.id}` }
+                : {})}
+            >
+              <ImageReport.Provider value={r.report.id}>
+                <RunTab
+                  key={tab.id}
+                  run={r}
+                  tab={tab}
+                  results={resultMap}
+                  resultState={resultState}
+                  label={label}
+                  actual={actual}
+                  onFit={setFit}
+                  openMenu={openBlockMenu}
+                />
+              </ImageReport.Provider>
+            </div>
           </section>
         )}
       </DocBody>

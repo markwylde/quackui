@@ -8,7 +8,9 @@ import {
   type AlertOp,
   type AlertReason,
   type AlertResult,
-  type Block,
+  blockTypeName,
+  type DataBlock,
+  isDataBlock,
   MAX_ALERT_MATCHES,
   type ModelDefinition,
   type QueryResult,
@@ -18,6 +20,8 @@ import {
 import { valueLabel } from "./chart.ts";
 import { compareNumbers } from "./conditional.ts";
 import { blockFields, type FieldIndex, type MeasureKinds, reportFieldIndex } from "./fields.ts";
+import { sectionOf } from "./sections.ts";
+import { cutByMaxRows } from "./truncation.ts";
 
 export const ALERT_OP_TEXT: Record<AlertOp, string> = {
   gt: "greater than",
@@ -31,7 +35,7 @@ export const ALERT_OP_TEXT: Record<AlertOp, string> = {
 };
 
 /** The numeric measures a block shows, in display order: what an alert can watch. */
-export function alertMeasures(block: Block, fields: FieldIndex): string[] {
+export function alertMeasures(block: DataBlock, fields: FieldIndex): string[] {
   if (block.type === "chart" && block.unavailableChart) return [];
   return [...new Set(blockFields(block))].filter((id) => {
     const f = fields.get(id);
@@ -43,7 +47,7 @@ const blockName = (def: Pick<ReportDefinition, "blocks">, blockId: string): stri
   const i = def.blocks.findIndex((b) => b.id === blockId);
   const b = def.blocks[i];
   if (!b) return blockId;
-  const kind = b.type === "table" ? "Table" : b.type === "chart" ? "Chart" : "Crosstab";
+  const kind = blockTypeName(b.type);
   return b.title?.trim() || `${kind} ${i + 1}`;
 };
 
@@ -55,6 +59,7 @@ export function alertProblem(
   kinds?: MeasureKinds,
 ): string | null {
   const block = def.blocks.find((b) => b.id === alert.blockId);
+  if (block && !isDataBlock(block)) return "Alerts watch data blocks, not text or images";
   if (!block) return "The alert's block is no longer in the report";
   const fields = reportFieldIndex(model, def, kinds);
   if (!alertMeasures(block, fields).includes(alert.measure))
@@ -110,15 +115,24 @@ export function alertMatches(alert: Pick<Alert, "op" | "values">, value: ResultV
  * keeps its first row combinations, as `pivot` does.
  */
 export function returnedRows(
-  block: Block,
+  block: DataBlock,
   main: QueryResult,
+  /** The dimension of the block's section: Max rows then applies within each of its values. */
+  sectionField?: string,
 ): { rows: ResultValue[][]; incomplete: boolean } {
   if (block.type !== "crosstab" || block.limit === undefined)
-    return { rows: main.rows, incomplete: main.truncated };
+    return {
+      rows: main.rows,
+      incomplete: main.truncated || cutByMaxRows(block, main),
+    };
+  const si = sectionField ? main.columns.findIndex((c) => c.id === sectionField) : -1;
   const at = block.rows.map((id) => main.columns.findIndex((c) => c.id === id));
-  const kept = new Set<string>();
+  const sections = new Map<string, Set<string>>();
   let cut = false;
   const rows = main.rows.filter((row) => {
+    const section = si < 0 ? "" : JSON.stringify(row[si] ?? null);
+    const kept = sections.get(section) ?? new Set<string>();
+    sections.set(section, kept);
     const key = JSON.stringify(at.map((i) => row[i] ?? null));
     if (kept.has(key)) return true;
     if (kept.size >= (block.limit as number)) {
@@ -157,11 +171,11 @@ export function evaluateAlert(
   if (problem) return unknown("invalid");
   if (input.status === "failed") return unknown("block_failed");
   if (input.status !== "ok") return unknown("block_not_run");
-  const block = def.blocks.find((b) => b.id === alert.blockId) as Block;
+  const block = def.blocks.find((b) => b.id === alert.blockId) as DataBlock;
   const { main } = input;
   const mi = main.columns.findIndex((c) => c.id === alert.measure);
   if (mi < 0 || main.columns[mi]?.kind !== "number") return unknown("invalid");
-  const { rows, incomplete } = returnedRows(block, main);
+  const { rows, incomplete } = returnedRows(block, main, sectionOf(def, block)?.field);
   const dims = main.columns.flatMap((c, i) => (c.role === "dimension" ? [i] : []));
   const matches: AlertMatch[] = [];
   let matchCount = 0;

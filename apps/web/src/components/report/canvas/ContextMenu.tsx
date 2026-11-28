@@ -70,7 +70,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       {menu.sections.map((s, si) => (
         // biome-ignore lint/a11y/useSemanticElements: a menu group, not a form fieldset
         <div
-          key={s.items.map((i) => i.label).join("|")}
+          key={(s.heading ?? "") + s.items.map((i) => i.label).join("|")}
           role="group"
           aria-label={s.heading}
           className={cn(si > 0 && "mt-1 border-t border-line-soft pt-1")}

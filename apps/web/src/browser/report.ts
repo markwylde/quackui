@@ -2,6 +2,7 @@ import { Analyzer, labelResolver, modelEnv, namedFields, toIds } from "@quackui/
 import {
   type Action,
   blockFields,
+  blockLimitProblem,
   blockParts,
   blockQueries,
   calculationEdit,
@@ -12,15 +13,25 @@ import {
   drillInto,
   drillUp,
   dropChartRole,
+  duplicateTabProblem,
   type FieldInfo,
+  freeTabName,
+  MAX_SECTIONS,
   type MeasureKinds,
   moveToIndex,
   nextId,
   type Part,
+  type PartResults,
   removeChartSlot,
   samePart,
+  sectionOf,
   setColumn,
   setConditional,
+  TAB_BLOCK_LIMIT_MESSAGE,
+  TAB_LIMIT_MESSAGE,
+  tabBlocks,
+  tabNameProblem,
+  tabSections,
   turnInto,
   withMeasureFormats,
 } from "@quackui/report";
@@ -42,16 +53,26 @@ import {
   ColorScaleSchema,
   ColumnFormatSchema,
   type Conditional,
+  type DataBlock,
+  DataBlockSchema,
   defaultChartConfig,
   FilterSchema,
   FilterValueSchema,
   type HighlightRule,
   HighlightRuleInputSchema,
+  type ImageBlock,
+  isDataBlock,
   isLegacyChartType,
   MAX_BLOCK_FIELDS,
   MAX_COLUMN_WIDTH,
+  MAX_IMAGE_ALT,
+  MAX_IMAGE_BYTES,
+  MAX_REPORT_BLOCKS,
   MAX_REPORT_FILTERS,
+  MAX_REPORT_TABS,
   MAX_RULES,
+  MAX_TAB_BLOCKS,
+  MAX_TEXT_LENGTH,
   MeasureFormatSchema,
   MIN_COLUMN_WIDTH,
   type ModelDefinition,
@@ -61,11 +82,18 @@ import {
   type ReportDefinition,
   ReportDetailSchema,
   ReportFilterSchema,
+  ReportImageSchema,
   ReportLayoutSchema,
   ReportProblemSchema,
+  type ReportTab,
+  ReportTabSchema,
+  type ResultValue,
+  ResultValueSchema,
   type RunAnswers,
   RunAnswersSchema,
   SortSchema,
+  TabSectionSchema,
+  type TextBlock,
   TimeZoneSchema,
 } from "@quackui/shared";
 import type { QueryClient } from "@tanstack/react-query";
@@ -74,7 +102,8 @@ import { z } from "zod";
 import { aggregationChoices, applyAggregation } from "@/components/report/aggregation";
 import type { Doc } from "@/components/report/canvas/history";
 import type { useReportRefresh } from "@/components/report/refresh";
-import { previewOptions, queryParts } from "@/components/report/results";
+import { previewOptions, queryParts, readBlockPreview } from "@/components/report/results";
+import { api } from "@/lib/api";
 import { commandBinding, commandsFor } from "./binding";
 import { available, CommandError, unavailable } from "./commands";
 import { applyReportEdits, commandGeometry, reportEdits } from "./report-edits";
@@ -87,12 +116,15 @@ import {
   formattingNotes,
   formulaLanguageNotes,
   layoutNotes,
+  pendingResult,
   periodNotes,
   reportBlockResult,
 } from "./report-help";
 import { reportRenderingResult } from "./report-rendering";
 import { getBrowserWorkspace } from "./workspace";
 
+type TextContent = Pick<TextBlock, "markdown">;
+type ImageContent = Pick<ImageBlock, "imageId" | "alt" | "decorative" | "fit">;
 const editing = commandBinding<{
   docId: string;
   draft: Doc;
@@ -104,13 +136,20 @@ const editing = commandBinding<{
   model: ModelDefinition;
   kinds?: MeasureKinds;
   dispatch: (action: Action) => void;
+  reportId: string;
+  /** The tab shown, and switching to another. */
+  tabId: string;
+  selectTab: (id: string) => void;
+  removeTab: (id: string) => unknown;
   insert: (
     type: BlockType,
     fields?: string[],
     keepSelection?: boolean,
     chart?: ChartTemplateId,
+    tabId?: string,
+    content?: Partial<TextContent & ImageContent>,
   ) => string | undefined;
-  duplicate: (block: Block, keepSelection?: boolean) => string | undefined;
+  duplicate: (block: Block, keepSelection?: boolean, tabId?: string) => string | undefined;
   commit: (draft: Doc) => void;
   metadata: (patch: Partial<Pick<Doc, "name" | "description">>) => void;
   select: (id: string | null, part?: Part) => void;
@@ -123,6 +162,8 @@ const editing = commandBinding<{
 const reportView = commandBinding<{
   docId: string;
   definition: ReportDefinition;
+  tabId: string;
+  selectTab: (id: string) => void;
   modelId: string;
   model: ModelDefinition;
   qc: QueryClient;
@@ -131,7 +172,7 @@ const reportView = commandBinding<{
   canRefresh: boolean;
   answers?: Partial<RunAnswers>;
   drills?: Record<string, DrillState | null>;
-  inspectRendering?: (blockId: string) => z.output<typeof reportRenderingResult>;
+  inspectRendering?: (blockId: string, section?: number) => z.output<typeof reportRenderingResult>;
   setAnswers?: (answers: RunAnswers) => void;
   setDrill?: (blockId: string, drill: DrillState | null) => void;
   zoom: (zoom: "fit" | 1) => void;
@@ -151,6 +192,11 @@ type Editor = NonNullable<ReturnType<typeof editing.get>>;
 const doc = z.strictObject({ docId: z.string().min(1) });
 const block = doc.extend({ blockId: z.string().min(1) });
 const tableField = block.extend({ fieldId: z.string().min(1) });
+const tabParam = z
+  .string()
+  .min(1)
+  .optional()
+  .describe("The tab to add it to; the active tab when left out");
 const fieldIds = z.array(z.string().min(1)).max(MAX_BLOCK_FIELDS);
 const docId = "report:report-id";
 const blockId = "b1";
@@ -169,6 +215,27 @@ function find(definition: ReportDefinition, blockId: string) {
   return value;
 }
 
+/** A block that shows data. Text and image blocks take no fields, filters or formatting. */
+function findData(definition: ReportDefinition, blockId: string): DataBlock {
+  const value = find(definition, blockId);
+  if (!isDataBlock(value))
+    throw new CommandError("invalid_input", "Text and image blocks show no data.");
+  return value;
+}
+
+function findTab(definition: ReportDefinition, tabId: string): ReportTab {
+  const value = definition.tabs.find((tab) => tab.id === tabId);
+  if (!value) throw new CommandError("not_found", "Tab is not in this report.");
+  return value;
+}
+
+/** Throws why the tab has no room for another block. */
+function requireRoom(definition: ReportDefinition, tabId: string) {
+  findTab(definition, tabId);
+  const why = blockLimitProblem(definition, tabId);
+  if (why) throw new CommandError("block_limit", why);
+}
+
 function validateFields(context: Editor, ids: string[]) {
   const missing = ids.filter((id) => !context.fields.has(id));
   if (missing.length)
@@ -182,8 +249,8 @@ function apply(context: Editor, action: Action) {
   return editing.get()?.draft.def ?? context.draft.def;
 }
 
-function replace(context: Editor, next: Block) {
-  validateFields(context, blockFields(next));
+function replace<B extends Block>(context: Editor, next: B) {
+  if (isDataBlock(next)) validateFields(context, blockFields(next));
   return find(apply(context, { type: "block", id: next.id, block: next }), next.id);
 }
 
@@ -390,6 +457,7 @@ define(
       context.model,
       input.edits,
       context.kinds,
+      context.tabId,
     );
     flushSync(() => context.commit(draft));
     return { addedBlockIds };
@@ -480,7 +548,9 @@ define(
     const selected = input.blockId ? find(context.draft.def, input.blockId) : null;
     if (
       input.part &&
-      (!selected || !blockParts(selected).some((candidate) => samePart(candidate, input.part)))
+      (!selected ||
+        !isDataBlock(selected) ||
+        !blockParts(selected).some((candidate) => samePart(candidate, input.part)))
     )
       throw new CommandError("not_found", "The selected part is not in this block.");
     flushSync(() => context.select(input.blockId, input.part));
@@ -495,7 +565,11 @@ for (const [id, type] of [
 ] as const) {
   define(
     id,
-    doc.extend({ fieldIds: fieldIds.optional(), template: z.enum(CHART_TEMPLATE_IDS).optional() }),
+    doc.extend({
+      fieldIds: fieldIds.optional(),
+      template: z.enum(CHART_TEMPLATE_IDS).optional(),
+      tabId: tabParam,
+    }),
     `Add a ${type} to a report`,
     {
       description: "Committed block ID",
@@ -505,7 +579,7 @@ for (const [id, type] of [
     },
     "Makes one undoable draft edit. Use reports.fields to discover table columns.",
     { docId, ...(type === "table" ? { fieldIds: ["region", "sales"] } : {}) },
-    (context, { docId, fieldIds, template }) => {
+    (context, { docId, fieldIds, template, tabId = context.tabId }) => {
       target(context, docId);
       if (template && type !== "chart")
         throw new CommandError("invalid_input", "A template is available for charts.");
@@ -517,15 +591,364 @@ for (const [id, type] of [
       validateFields(context, fieldIds ?? []);
       if (new Set(fieldIds ?? []).size !== fieldIds?.length && fieldIds)
         throw new CommandError("invalid_input", "Table columns must be distinct.");
+      requireRoom(context.draft.def, tabId);
       let id: string | undefined;
       flushSync(() => {
-        id = context.insert(type, fieldIds, true, template);
+        id = context.insert(type, fieldIds, true, template, tabId);
       });
       if (!id) throw new CommandError("block_limit", "The report has no room for another block.");
       return { blockId: find(editing.get()?.draft.def ?? context.draft.def, id).id };
     },
   );
 }
+
+const contentNotes = [
+  ...documentNotes,
+  `Text is Markdown of up to ${MAX_TEXT_LENGTH} characters: headings, **bold**, *italic*, \`code\`, lists and http, https or mailto links. HTML shows as text.`,
+  "An image block shows an image uploaded to the same report (images.upload). Give it alt text, or mark it decorative; saving needs one of them.",
+];
+const imageProperties = z.strictObject({
+  title: z.string().max(200).optional(),
+  imageId: z.uuid().toLowerCase().nullable().optional(),
+  alt: z.string().max(MAX_IMAGE_ALT).optional(),
+  decorative: z.boolean().optional(),
+  fit: z.enum(["contain", "cover"]).optional(),
+});
+
+function addContent(
+  context: Editor,
+  type: "text" | "image",
+  tabId: string,
+  content: Partial<TextContent & ImageContent>,
+  title?: string,
+) {
+  requireRoom(context.draft.def, tabId);
+  let id: string | undefined;
+  flushSync(() => {
+    id = context.insert(type, undefined, true, undefined, tabId, {
+      ...content,
+      ...(title ? { title } : {}),
+    });
+  });
+  if (!id) throw new CommandError("block_limit", "The report has no room for another block.");
+  return { blockId: id };
+}
+
+define(
+  "texts.add",
+  doc.extend({
+    markdown: z.string().max(MAX_TEXT_LENGTH).default(""),
+    title: z.string().max(200).optional(),
+    tabId: tabParam,
+  }),
+  "Add a text block to a report",
+  {
+    description: "Committed block ID",
+    schema: blockIdResult,
+    notes: contentNotes,
+    relatedCommands: ["texts.set", "images.add", "blocks.setGeometry", "tabs.add"],
+  },
+  "Makes one undoable draft edit",
+  { docId, markdown: "# Sales\n\nWhat changed this month." },
+  (context, { docId, markdown, title, tabId = context.tabId }) => {
+    target(context, docId);
+    return addContent(context, "text", tabId, { markdown }, title);
+  },
+);
+define(
+  "texts.set",
+  block.extend({
+    markdown: z.string().max(MAX_TEXT_LENGTH).optional(),
+    title: z.string().max(200).optional(),
+  }),
+  "Change a text block",
+  { ...reportBlockResult, notes: contentNotes },
+  "Makes one undoable draft edit",
+  { ...example, markdown: "Updated **note**" },
+  (context, { docId, blockId, ...patch }) => {
+    target(context, docId);
+    const selected = find(context.draft.def, blockId);
+    if (selected.type !== "text") throw new CommandError("invalid_input", "Select a text block.");
+    return replace(context, { ...selected, ...patch });
+  },
+);
+define(
+  "images.upload",
+  doc.extend({
+    fileName: z.string().min(1).max(200).default("image"),
+    base64: z
+      .string()
+      .min(1)
+      .max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4)
+      .describe("The file's bytes as base64"),
+  }),
+  "Upload an image to a report",
+  {
+    description: "The stored image",
+    schema: ReportImageSchema,
+    notes: [
+      ...contentNotes,
+      "PNG, JPEG or WebP, at most 2 MiB and 4096 pixels per side. The file is stored as it is, with any EXIF metadata. An image no block uses is removed after a day.",
+    ],
+    relatedCommands: ["images.add", "images.set"],
+  },
+  "Stores the image in the report at once; use its id in an image block",
+  { docId, base64: "iVBORw0KGgo=" },
+  async (context, input) => {
+    target(context, input.docId);
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = Uint8Array.from(atob(input.base64), (c) => c.charCodeAt(0));
+    } catch {
+      throw new CommandError("invalid_input", "base64 isn't valid base64.");
+    }
+    return api.uploadReportImage(context.reportId, new File([bytes], input.fileName));
+  },
+);
+define(
+  "images.add",
+  doc.extend({ ...imageProperties.shape, tabId: tabParam }),
+  "Add an image block to a report",
+  {
+    description: "Committed block ID",
+    schema: blockIdResult,
+    notes: contentNotes,
+    relatedCommands: ["images.upload", "images.set", "blocks.setGeometry"],
+  },
+  "Makes one undoable draft edit",
+  { docId, imageId: "7b0d1c2e-0000-4000-8000-000000000001", alt: "Company logo" },
+  (context, { docId, tabId = context.tabId, title, ...content }) => {
+    target(context, docId);
+    return addContent(context, "image", tabId, content, title);
+  },
+);
+define(
+  "images.set",
+  block.extend({ properties: imageProperties }),
+  "Change an image block",
+  { ...reportBlockResult, notes: contentNotes },
+  "Makes one undoable draft edit",
+  { ...example, properties: { alt: "Company logo", fit: "contain" } },
+  (context, input) => {
+    target(context, input.docId);
+    const selected = find(context.draft.def, input.blockId);
+    if (selected.type !== "image")
+      throw new CommandError("invalid_input", "Select an image block.");
+    return replace(context, { ...selected, ...input.properties });
+  },
+);
+
+const tab = doc.extend({ tabId: z.string().min(1) });
+const tabExample = { docId, tabId: "tab2" };
+const tabsResult = {
+  description: "The report's tabs in order",
+  schema: z.array(ReportTabSchema),
+  relatedCommands: ["tabs.select", "tabs.add", "blocks.moveToTab", "reports.inspectDraft"],
+  notes: [
+    ...documentNotes,
+    `A report has 1 to ${MAX_REPORT_TABS} tabs of up to ${MAX_TAB_BLOCKS} blocks, ${MAX_REPORT_BLOCKS} in all. Names are unique ignoring case. Read tabs as def.tabs from reports.inspectDraft; each block's tabId says where it is.`,
+  ],
+};
+/** Applies a tab edit, refusing it with `why` when it can't be made. */
+function editTabs(context: Editor, action: Action, why: string | null) {
+  if (why) throw new CommandError("invalid_tab", why);
+  return apply(context, action).tabs;
+}
+
+view(
+  "tabs.select",
+  tab,
+  "Show a report tab",
+  { description: "The tab shown", schema: z.object({ tabId: z.string() }) },
+  "Changes the tab in Reading or Editing, and in the page address",
+  tabExample,
+  (context, input) => {
+    target(context, input.docId);
+    findTab(context.definition, input.tabId);
+    flushSync(() => context.selectTab(input.tabId));
+    return { tabId: input.tabId };
+  },
+);
+define(
+  "tabs.add",
+  doc.extend({
+    name: z.string().optional().describe("Page 2, Page 3 … when left out"),
+    index: z.number().int().nonnegative().optional(),
+  }),
+  "Add a tab to a report",
+  {
+    ...tabsResult,
+    description: "The new tab's ID",
+    schema: z.object({ tabId: z.string() }),
+  },
+  "Makes one undoable draft edit and shows the new tab",
+  { docId, name: "Returns" },
+  (context, input) => {
+    target(context, input.docId);
+    const { def } = context.draft;
+    if (def.tabs.length >= MAX_REPORT_TABS) throw new CommandError("tab_limit", TAB_LIMIT_MESSAGE);
+    const name = input.name ?? freeTabName(def);
+    const id = nextId(
+      "tab",
+      def.tabs.map((t) => t.id),
+    );
+    editTabs(
+      context,
+      { type: "addTab", tab: { id, name: name.trim() }, index: input.index },
+      tabNameProblem(def, name),
+    );
+    flushSync(() => (editing.get() ?? context).selectTab(id));
+    return { tabId: id };
+  },
+);
+define(
+  "tabs.rename",
+  tab.extend({ name: z.string() }),
+  "Rename a report tab",
+  tabsResult,
+  "Makes one undoable draft edit",
+  { ...tabExample, name: "Returns" },
+  (context, input) => {
+    target(context, input.docId);
+    findTab(context.draft.def, input.tabId);
+    return editTabs(
+      context,
+      { type: "renameTab", tabId: input.tabId, name: input.name },
+      tabNameProblem(context.draft.def, input.name, input.tabId),
+    );
+  },
+);
+define(
+  "tabs.move",
+  tab.extend({ index: z.number().int().nonnegative() }),
+  "Reorder a report tab",
+  tabsResult,
+  "Moves the tab to a zero-based position as one undoable edit",
+  { ...tabExample, index: 0 },
+  (context, input) => {
+    target(context, input.docId);
+    findTab(context.draft.def, input.tabId);
+    return editTabs(
+      context,
+      { type: "moveTab", tabId: input.tabId, index: input.index },
+      input.index < context.draft.def.tabs.length ? null : "The report has fewer tabs than that",
+    );
+  },
+);
+define(
+  "tabs.duplicate",
+  tab,
+  "Duplicate a report tab",
+  { ...tabsResult, description: "The copy's ID", schema: z.object({ tabId: z.string() }) },
+  "Copies the tab with its blocks and section as one undoable edit",
+  tabExample,
+  (context, input) => {
+    target(context, input.docId);
+    const { def } = context.draft;
+    findTab(def, input.tabId);
+    const newId = nextId(
+      "tab",
+      def.tabs.map((t) => t.id),
+    );
+    editTabs(
+      context,
+      { type: "duplicateTab", tabId: input.tabId, newId },
+      duplicateTabProblem(def, input.tabId),
+    );
+    return { tabId: newId };
+  },
+);
+define(
+  "tabs.remove",
+  tab,
+  "Delete a report tab",
+  {
+    description: "The deleted tab's ID, or a pending decision when it has blocks",
+    schema: z.union([z.object({ tabId: z.string(), deleted: z.boolean() }), pendingResult]),
+    relatedCommands: ["decisions.answer", "operations.inspect", "reports.undo"],
+    notes: tabsResult.notes,
+  },
+  "Deletes the tab and its blocks as one undoable edit; asks first when it has blocks. The last tab stays.",
+  tabExample,
+  (context, input) => {
+    target(context, input.docId);
+    findTab(context.draft.def, input.tabId);
+    if (context.draft.def.tabs.length === 1)
+      throw new CommandError("invalid_tab", "A report keeps at least one tab.");
+    return context.removeTab(input.tabId);
+  },
+);
+define(
+  "tabs.setSection",
+  tab.extend({
+    section: TabSectionSchema.nullable().describe("The dimension and order; null removes it"),
+  }),
+  "Section a report tab",
+  {
+    description: "The tab after the edit",
+    schema: ReportTabSchema,
+    relatedCommands: ["reports.fields", "reports.results"],
+    notes: [
+      ...fieldNotes,
+      `A sectioned tab repeats its layout once per value of a dimension, with each data block filtered to it. At most ${MAX_SECTIONS} sections are shown.`,
+    ],
+  },
+  "Makes one undoable draft edit",
+  { ...tabExample, section: { field: "region", dir: "asc" } },
+  (context, input) => {
+    target(context, input.docId);
+    findTab(context.draft.def, input.tabId);
+    if (input.section) {
+      validateFields(context, [input.section.field]);
+      if (context.fields.get(input.section.field)?.role !== "dimension")
+        throw new CommandError("invalid_field", "Section a tab by a dimension.");
+    }
+    const def = apply(context, {
+      type: "section",
+      tabId: input.tabId,
+      section: input.section ?? undefined,
+    });
+    return findTab(def, input.tabId);
+  },
+);
+define(
+  "blocks.moveToTab",
+  block.extend({ tabId: z.string().min(1), copy: z.boolean().default(false) }),
+  "Move or copy a block to another tab",
+  {
+    description: "The moved block's ID, or the copy's",
+    schema: blockIdResult,
+    relatedCommands: ["tabs.add", "blocks.setGeometry"],
+    notes: tabsResult.notes,
+  },
+  "Makes one undoable draft edit",
+  { ...example, tabId: "tab2" },
+  (context, input) => {
+    target(context, input.docId);
+    const { def } = context.draft;
+    const selected = find(def, input.blockId);
+    findTab(def, input.tabId);
+    if (selected.tabId === input.tabId && !input.copy) return { blockId: selected.id };
+    if (input.copy) {
+      requireRoom(def, input.tabId);
+      let id: string | undefined;
+      flushSync(() => {
+        id = context.duplicate(selected, true, input.tabId);
+      });
+      if (!id) throw new CommandError("block_limit", "The report has no room for another block.");
+      return { blockId: id };
+    }
+    if (tabBlocks(def, input.tabId).length >= MAX_TAB_BLOCKS)
+      throw new CommandError("block_limit", TAB_BLOCK_LIMIT_MESSAGE);
+    apply(context, {
+      type: "moveBlock",
+      id: selected.id,
+      tabId: input.tabId,
+      layout: selected.layout,
+    });
+    return { blockId: selected.id };
+  },
+);
 
 define(
   "blocks.duplicate",
@@ -542,6 +965,7 @@ define(
   (context, input) => {
     target(context, input.docId);
     const original = find(context.draft.def, input.blockId);
+    requireRoom(context.draft.def, original.tabId);
     let id: string | undefined;
     flushSync(() => {
       id = context.duplicate(original, true);
@@ -582,7 +1006,7 @@ define(
   { ...example, type: "column" },
   (context, input) => {
     target(context, input.docId);
-    const original = find(context.draft.def, input.blockId);
+    const original = findData(context.draft.def, input.blockId);
     const to =
       input.type === "table" || input.type === "crosstab"
         ? ({ type: input.type } as const)
@@ -615,7 +1039,7 @@ define(
   { ...example, fields: { columns: ["region", "sales"] } },
   (context, input) => {
     target(context, input.docId);
-    const original = find(context.draft.def, input.blockId);
+    const original = findData(context.draft.def, input.blockId);
     const { columns, bindings, ...fields } = input.fields;
     if (original.type === "chart" && !isLegacyChartType(original.chart)) {
       if (!bindings || Object.keys(input.fields).length !== 1)
@@ -693,7 +1117,7 @@ define(
           : ["rows", "columns", "measures"];
     if (Object.keys(input.fields).some((key) => !allowed.includes(key)))
       throw new CommandError("invalid_input", "These field zones are unavailable on the block.");
-    const next = BlockSchema.parse({
+    const next = DataBlockSchema.parse({
       ...original,
       ...fields,
       ...(columns
@@ -737,7 +1161,7 @@ define(
   { ...example, preset: "harbour" },
   async (context, input) => {
     target(context, input.docId);
-    const original = find(context.draft.def, input.blockId);
+    const original = findData(context.draft.def, input.blockId);
     if (original.type !== "chart" || original.unavailableChart)
       throw new CommandError("invalid_input", "Select an editable chart.");
     const config = original.chartConfig ?? defaultChartConfig("legacy");
@@ -773,7 +1197,7 @@ define(
   { ...fieldExample, aggregation: "sum" },
   (context, input) => {
     target(context, input.docId);
-    const selected = find(context.draft.def, input.blockId);
+    const selected = findData(context.draft.def, input.blockId);
     const choice = aggregationChoices(selected, input.fieldId, context.fields, context.model).find(
       (option) => option.key === input.aggregation,
     );
@@ -805,7 +1229,7 @@ define(
     target(context, input.docId);
     return replace(
       context,
-      BlockSchema.parse({ ...find(context.draft.def, input.blockId), ...input.properties }),
+      DataBlockSchema.parse({ ...findData(context.draft.def, input.blockId), ...input.properties }),
     );
   },
 );
@@ -822,7 +1246,7 @@ define(
       context,
       input.sort.map(({ field }) => field),
     );
-    return replace(context, { ...find(context.draft.def, input.blockId), sort: input.sort });
+    return replace(context, { ...findData(context.draft.def, input.blockId), sort: input.sort });
   },
 );
 define(
@@ -930,7 +1354,7 @@ const formatted = {
 /** A block and one of its fields that can have formatting. */
 function formattable(context: Editor, input: z.output<typeof tableField>) {
   target(context, input.docId);
-  const selected = find(context.draft.def, input.blockId);
+  const selected = findData(context.draft.def, input.blockId);
   const shown =
     selected.type === "table"
       ? selected.columns.some(({ field }) => field === input.fieldId)
@@ -957,7 +1381,7 @@ function format(
     });
   if (updated !== selected) replace(context, updated);
   const now = editing.get()?.draft.def ?? context.draft.def;
-  return conditionalOf(find(now, input.blockId), input.fieldId) ?? null;
+  return conditionalOf(findData(now, input.blockId), input.fieldId) ?? null;
 }
 
 define(
@@ -1177,7 +1601,12 @@ reading(
     target(context, input.docId);
     if (!context.setDrill) throw new CommandError("context_unavailable", "Switch to Reading.");
     const current = context.drills?.[input.blockId] ?? null;
-    const original = find(context.definition, input.blockId);
+    const original = findData(context.definition, input.blockId);
+    if (input.fieldId && input.fieldId === sectionOf(context.definition, original)?.field)
+      throw new CommandError(
+        "invalid_input",
+        "This field sections the tab, so it can't be drilled.",
+      );
     const queries = blockQueries(original, context.definition, context.model, {
       answers: context.answers,
       drill: current,
@@ -1217,14 +1646,75 @@ refreshReport(
     return context.refresh();
   },
 );
+/** One section of a sectioned block's results. */
+function inSection(
+  context: NonNullable<ReturnType<typeof reportView.get>>,
+  selected: DataBlock,
+  effective: DataBlock,
+  results: PartResults,
+  value: ResultValue | undefined,
+) {
+  const section = sectionOf(context.definition, selected);
+  if (!section) {
+    if (value !== undefined)
+      throw new CommandError("invalid_input", "This block's tab has no sections.");
+    return { results };
+  }
+  // Values are the tab's: those in any of its blocks' results that are loaded, and this one's.
+  const tab = tabSections(
+    section,
+    tabBlocks(context.definition, selected.tabId)
+      .filter(isDataBlock)
+      .flatMap((b) => {
+        if (b.id === selected.id) return [{ block: effective, results }];
+        const q = blockQueries(b, context.definition, context.model, {
+          answers: context.answers,
+          drill: context.drills?.[b.id] ?? null,
+        });
+        if (q.kind !== "ready") return [];
+        const state =
+          context.refreshView.blockState(q.specs) ??
+          readBlockPreview(context.qc, context.modelId, q.specs, context.refreshView.scope);
+        return state.status === "success" ? [{ block: q.block, results: state.results }] : [];
+      }),
+    Number.POSITIVE_INFINITY,
+  );
+  return {
+    results: value === undefined ? results : (tab.results(selected.id, value) ?? {}),
+    sections: {
+      field: section.field,
+      dir: section.dir,
+      values: tab.values,
+      shown: Math.min(tab.total, MAX_SECTIONS),
+      mayBeMissing: tab.mayBeMissing,
+    },
+  };
+}
+
 view(
   "reports.results",
-  block,
+  block.extend({
+    section: FilterValueSchema.nullable()
+      .optional()
+      .describe("One section's value, on a sectioned tab; null is the No value section"),
+  }),
   "Read block results for the current report",
   {
     description: "Matching block query results or status",
     schema: z.union([
-      z.object({ state: z.literal("ready"), results: z.record(z.string(), QueryResultSchema) }),
+      z.object({
+        state: z.literal("ready"),
+        results: z.record(z.string(), QueryResultSchema),
+        sections: z
+          .object({
+            field: z.string(),
+            dir: z.enum(["asc", "desc"]),
+            values: z.array(ResultValueSchema),
+            shown: z.number(),
+            mayBeMissing: z.boolean(),
+          })
+          .optional(),
+      }),
       z.object({ state: z.literal("superseded") }),
       z.object({ state: z.literal("pending") }),
       z.object({ kind: z.literal("incomplete"), block: BlockSchema, needs: z.array(z.string()) }),
@@ -1233,11 +1723,11 @@ view(
     ]),
     relatedCommands: ["reports.inspectDraft", "reports.inspectRendering"],
   },
-  "Reads every result part for the current draft, prompt answers and drill",
+  "Reads every result part for the current draft, prompt answers and drill. On a sectioned tab, also its section values; name one to read only its rows.",
   example,
   async (context, input) => {
     target(context, input.docId);
-    const selected = find(context.definition, input.blockId);
+    const selected = findData(context.definition, input.blockId);
     const q = blockQueries(selected, context.definition, context.model, {
       answers: context.answers,
       drill: context.drills?.[input.blockId] ?? null,
@@ -1246,7 +1736,11 @@ view(
     const override = context.refreshView.blockState(q.specs);
     if (override?.status === "error") throw override.error;
     if (override?.status === "pending") return { state: "pending" };
-    if (override?.status === "success") return { state: "ready", results: override.results };
+    if (override?.status === "success")
+      return {
+        state: "ready",
+        ...inSection(context, selected, q.block, override.results, input.section),
+      };
     const results = await Promise.all(
       queryParts(q.specs).map(async ([name, spec]) => [
         name,
@@ -1265,13 +1759,24 @@ view(
       current.refreshView !== context.refreshView
     )
       return { state: "superseded" };
-    return { state: "ready", results: Object.fromEntries(results) };
+    return {
+      state: "ready",
+      ...inSection(context, selected, q.block, Object.fromEntries(results), input.section),
+    };
   },
 );
 
 reading(
   "reports.inspectRendering",
-  block,
+  block.extend({
+    section: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_SECTIONS - 1)
+      .optional()
+      .describe("Position of the section on a sectioned tab; the first when left out"),
+  }),
   "Inspect a rendered table or crosstab",
   {
     description: "Rendered row counts, overflow and conditional formatting",
@@ -1286,9 +1791,9 @@ reading(
   example,
   (context, input) => {
     target(context, input.docId);
-    const selected = find(context.definition, input.blockId);
+    const selected = findData(context.definition, input.blockId);
     if (selected.type === "chart")
       throw new CommandError("invalid_input", "Select a table or crosstab.");
-    return context.inspectRendering?.(input.blockId) ?? { state: "not_rendered" };
+    return context.inspectRendering?.(input.blockId, input.section) ?? { state: "not_rendered" };
   },
 );

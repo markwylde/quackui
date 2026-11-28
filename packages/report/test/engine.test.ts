@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  type DataBlock,
   type ModelDefinition,
   type QueryResult,
   type QuerySpec,
@@ -59,7 +60,8 @@ async function run(f: Fixture, spec: QuerySpec, maxRows = 10_000): Promise<Query
   };
 }
 
-const report = (blocks: unknown[]): ReportDefinition => ReportDefinitionSchema.parse({ blocks });
+const report = (blocks: unknown[]) =>
+  ReportDefinitionSchema.parse({ blocks }) as ReportDefinition & { blocks: DataBlock[] };
 
 test("crosstab totals equal the engine at the coarser grain for distinct, average and stock", async () => {
   const f = await fixture();

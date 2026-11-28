@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CONDITIONAL_PALETTE } from "@quackui/report";
-import { BlockSchema } from "@quackui/shared";
+import { TableBlockSchema } from "@quackui/shared";
 import ExcelJS from "exceljs";
 import {
   buildBlock,
@@ -256,7 +256,8 @@ describe("XLSX", () => {
   test("conditional formatting: light styles, bold and comments; values untouched", async () => {
     const rule = { id: "r1", op: "lt", values: [0], tone: "negative", icon: "down", note: "Loss" };
     const formatted = buildBlock(
-      BlockSchema.parse({
+      TableBlockSchema.parse({
+        tabId: "tab1",
         id: "t",
         type: "table",
         title: "Margins",

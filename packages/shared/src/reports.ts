@@ -6,6 +6,7 @@ import { CHART_TEMPLATE_IDS, ChartBindingsSchema } from "./chart-templates.ts";
 import { ConditionalSchema, MeasureFormatSchema } from "./conditional.ts";
 import {
   BlockLayoutSchema,
+  DEFAULT_TAB,
   type LEGACY_WIDTHS,
   normalizeDefinition,
   ReportLayoutSchema,
@@ -23,7 +24,12 @@ import {
   TimeZoneSchema,
 } from "./query.ts";
 
-export const MAX_REPORT_BLOCKS = 20;
+export const MAX_REPORT_BLOCKS = 60;
+export const MAX_TAB_BLOCKS = 20;
+export const MAX_REPORT_TABS = 10;
+export const MAX_TAB_NAME = 100;
+export const MAX_TEXT_LENGTH = 5_000;
+export const MAX_IMAGE_ALT = 300;
 export const MAX_REPORT_FILTERS = 20;
 export const MAX_BLOCK_FILTERS = 20;
 export const MAX_BLOCK_FIELDS = 50;
@@ -49,10 +55,17 @@ export const ReportFilterSchema = FilterSchema.extend({
 });
 export type ReportFilter = z.infer<typeof ReportFilterSchema>;
 
-const BlockBase = {
+/** What every block has: content blocks (text, images) have nothing else in common. */
+const ContentBase = {
   id: Id,
+  /** The tab the block is on. Block ids are unique across the whole report. */
+  tabId: Id,
   title: z.string().trim().max(200).optional(),
   layout: BlockLayoutSchema,
+};
+
+const BlockBase = {
+  ...ContentBase,
   filters: z.array(FilterSchema).max(MAX_BLOCK_FILTERS).default([]),
   sort: z.array(SortSchema).max(MAX_BLOCK_FIELDS).default([]),
 };
@@ -150,7 +163,36 @@ export const CrosstabBlockSchema = z.object({
 });
 export type CrosstabBlock = z.infer<typeof CrosstabBlockSchema>;
 
+/** Formatted text in a safe Markdown subset; it never queries. */
+export const TextBlockSchema = z.object({
+  ...ContentBase,
+  type: z.literal("text"),
+  markdown: z.string().max(MAX_TEXT_LENGTH).default(""),
+});
+export type TextBlock = z.infer<typeof TextBlockSchema>;
+
+export const IMAGE_FITS = ["contain", "cover"] as const;
+export type ImageFit = (typeof IMAGE_FITS)[number];
+
+/** One of the report's uploaded images; it never queries. */
+export const ImageBlockSchema = z.object({
+  ...ContentBase,
+  type: z.literal("image"),
+  imageId: z.uuid().toLowerCase().nullable().default(null),
+  alt: z.string().trim().max(MAX_IMAGE_ALT).default(""),
+  decorative: z.boolean().default(false),
+  fit: z.enum(IMAGE_FITS).default("contain"),
+});
+export type ImageBlock = z.infer<typeof ImageBlockSchema>;
+
 export const BlockSchema = z.discriminatedUnion("type", [
+  TableBlockSchema,
+  ChartBlockSchema,
+  CrosstabBlockSchema,
+  TextBlockSchema,
+  ImageBlockSchema,
+]);
+export const DataBlockSchema = z.discriminatedUnion("type", [
   TableBlockSchema,
   ChartBlockSchema,
   CrosstabBlockSchema,
@@ -158,18 +200,55 @@ export const BlockSchema = z.discriminatedUnion("type", [
 export type Block = z.infer<typeof BlockSchema>;
 export type BlockInput = z.input<typeof BlockSchema>;
 export type BlockType = Block["type"];
+/** Blocks that query data, as opposed to text and images. */
+export type DataBlock = TableBlock | ChartBlock | CrosstabBlock;
+export type DataBlockType = DataBlock["type"];
+export type ContentBlock = TextBlock | ImageBlock;
+export const isDataBlock = (block: Block): block is DataBlock =>
+  block.type !== "text" && block.type !== "image";
+
+const BLOCK_TYPE_NAME: Record<BlockType, string> = {
+  table: "Table",
+  chart: "Chart",
+  crosstab: "Crosstab",
+  text: "Text",
+  image: "Image",
+};
+export const blockTypeName = (type: BlockType): string => BLOCK_TYPE_NAME[type];
+
+/** Breaks a tab by one dimension, repeating its layout for each value. */
+export const TabSectionSchema = z.object({
+  field: FieldId,
+  dir: z.enum(["asc", "desc"]).default("asc"),
+});
+export type TabSection = z.infer<typeof TabSectionSchema>;
+
+export const ReportTabSchema = z.object({
+  id: Id,
+  name: z.string().trim().min(1).max(MAX_TAB_NAME),
+  section: TabSectionSchema.optional(),
+});
+export type ReportTab = z.infer<typeof ReportTabSchema>;
 
 const ReportDefinitionObject = z
   .object({
     filters: z.array(ReportFilterSchema).max(MAX_REPORT_FILTERS).default([]),
     layout: ReportLayoutSchema.default({ mode: "free", snap: true }),
+    tabs: z.array(ReportTabSchema).min(1).max(MAX_REPORT_TABS),
     blocks: z.array(BlockSchema).max(MAX_REPORT_BLOCKS),
     /** IANA zone that decides period dates for every viewer; absent means UTC. */
     timeZone: TimeZoneSchema.optional(),
     /** The report's own calculations (add-calculated-fields); absent reads as none. */
     calculations: z.array(CalculationSchema).max(CALC_LIMITS.reportCalculations).optional(),
   })
-  .superRefine(({ blocks }, ctx) => {
+  .superRefine(({ tabs, blocks }, ctx) => {
+    for (const tab of tabs)
+      if (blocks.filter((b) => b.tabId === tab.id).length > MAX_TAB_BLOCKS)
+        ctx.addIssue({
+          code: "custom",
+          path: ["blocks"],
+          message: `A tab holds at most ${MAX_TAB_BLOCKS} blocks`,
+        });
     let bytes = 0;
     for (const [index, block] of blocks.entries()) {
       if (block.type !== "chart" || !block.chartConfig) continue;
@@ -229,6 +308,7 @@ function readDefinition(input: unknown): unknown {
       return {
         type: "chart",
         id: block?.id,
+        tabId: block?.tabId,
         title: block?.title,
         layout: block?.layout,
         unavailableChart,
@@ -256,19 +336,45 @@ export type ReportDefinition = z.infer<typeof ReportDefinitionObject>;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** Input accepted on save: a block's layout may be left out (it is placed), `width` is legacy. */
-export type BlockLayoutInput = DistributiveOmit<BlockInput, "layout"> & {
+export type BlockLayoutInput = DistributiveOmit<BlockInput, "layout" | "tabId"> & {
+  /** Left out: the first tab. */
+  tabId?: string;
   layout?: z.input<typeof BlockLayoutSchema>;
   width?: LegacyWidth;
 };
-export type ReportDefinitionInput = Omit<z.input<typeof ReportDefinitionObject>, "blocks"> & {
+export type ReportDefinitionInput = Omit<
+  z.input<typeof ReportDefinitionObject>,
+  "blocks" | "tabs"
+> & {
+  /** Left out: one tab holding every block. */
+  tabs?: z.input<typeof ReportTabSchema>[];
   blocks: BlockLayoutInput[];
 };
 
 export const ReportProblemSchema = ProblemSchema.extend({
   blockId: z.string().optional(),
   filterId: z.string().optional(),
+  tabId: z.string().optional(),
 });
 export type ReportProblem = z.infer<typeof ReportProblemSchema>;
+
+/** Limits on the images uploaded to a report. */
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export type ImageType = (typeof IMAGE_TYPES)[number];
+export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+export const MAX_IMAGE_SIDE = 4096;
+export const MAX_REPORT_IMAGES = 50;
+export const MAX_REPORT_IMAGE_BYTES = 20 * 1024 * 1024;
+
+export const ReportImageSchema = z.object({
+  id: z.uuid(),
+  mime: z.enum(IMAGE_TYPES),
+  width: z.number().int(),
+  height: z.number().int(),
+  size: z.number().int(),
+});
+export type ReportImage = z.infer<typeof ReportImageSchema>;
+export const ReportImageResponseSchema = z.object({ image: ReportImageSchema });
 
 const Name = z.string().trim().min(1).max(200);
 const Description = z.string().trim().max(2000).nullable().optional();
@@ -290,6 +396,8 @@ const TEXT_KEYS = new Set([
   "prompt",
   "text",
   "note",
+  "markdown",
+  "alt",
 ]);
 
 /** True when any string in a field-reference position names a model calculation. */
@@ -321,12 +429,18 @@ export function writeFeaturesUsed(definition: unknown): string[] {
   const usesPeriod =
     filters(def.filters).some((f) => record(f)?.op === "in_period") ||
     blocks.some((b) => filters(record(b)?.filters).some((f) => record(f)?.op === "in_period"));
+  const tabs = filters(def.tabs).map(record);
+  const usesContent =
+    tabs.length > 1 ||
+    tabs.some((t) => t?.section !== undefined || t?.name !== DEFAULT_TAB.name) ||
+    blocks.some((b) => ["text", "image"].includes(String(record(b)?.type)));
   // Report calculations, or any field reference to a model calculation (`mc:` ids).
   const usesCalcs = filters(def.calculations).length > 0 || refersToModelCalc(definition);
   return [
     ...(usesPeriod || def.timeZone !== undefined ? ["relativeDates"] : []),
     ...(usesCalcs ? ["calculations"] : []),
     ...(blocks.some(usesConditional) ? ["conditionalFormatting"] : []),
+    ...(usesContent ? ["reportContent"] : []),
   ];
 }
 
@@ -396,5 +510,6 @@ export type PromptAnswer = z.infer<typeof PromptAnswerSchema>;
 export const defaultDefinition = (): ReportDefinition => ({
   filters: [],
   layout: { mode: "free", snap: true },
+  tabs: [{ ...DEFAULT_TAB }],
   blocks: [],
 });

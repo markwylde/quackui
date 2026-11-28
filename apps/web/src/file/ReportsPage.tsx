@@ -55,7 +55,13 @@ import {
 import { matches } from "@/shell/Palette";
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
-const TYPE_LABEL = { table: "Table", chart: "Chart", crosstab: "Crosstab" } as const;
+const TYPE_LABEL = {
+  table: "Table",
+  chart: "Chart",
+  crosstab: "Crosstab",
+  text: "Text",
+  image: "Image",
+} as const;
 
 /** Every folder the user can see, plus (for admins) each user's My reports root. */
 function useAllFolders(isAdmin: boolean) {

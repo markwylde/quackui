@@ -6,7 +6,7 @@ import type {
   ReportDefinitionInput,
   User,
 } from "@quackui/shared";
-import { DEFAULT_TABLE_LIMIT, MAX_REPORT_BLOCKS, ReportDefinitionSchema } from "@quackui/shared";
+import { DEFAULT_TABLE_LIMIT, MAX_TAB_BLOCKS, ReportDefinitionSchema } from "@quackui/shared";
 import {
   act,
   cleanup,
@@ -290,10 +290,11 @@ describe("Reports list", () => {
       name: "Sales overview",
       modelId: MODEL,
       chartWriteVersion: 1,
-      writeFeatures: ["relativeDates", "calculations", "conditionalFormatting"],
+      writeFeatures: ["relativeDates", "calculations", "conditionalFormatting", "reportContent"],
       definition: {
         filters: [],
         layout: { mode: "free", snap: true },
+        tabs: [{ id: "tab1", name: "Page 1" }],
         blocks: [],
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       },
@@ -1079,7 +1080,7 @@ describe("Report builder", () => {
     renderApp(`/reports/${REPORT}/edit`);
     await screen.findByLabelText("Report name");
     await user.click(screen.getByRole("tab", { name: "Insert" }));
-    expect(screen.getByText("0 of 20 blocks")).toBeTruthy();
+    expect(screen.getByText("0 of 20 blocks on this tab")).toBeTruthy();
     expect(within(screen.getByRole("banner")).getByRole("group", { name: "Mode" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Crosstab" }));
     // The new block is selected, so its tools tab takes over the ribbon.
@@ -2251,7 +2252,7 @@ describe("Browser report commands", () => {
 
   test("only one same-tick insert fills the final slot", async () => {
     api(editor, {
-      blocks: Array.from({ length: MAX_REPORT_BLOCKS - 1 }, (_, i) => ({
+      blocks: Array.from({ length: MAX_TAB_BLOCKS - 1 }, (_, i) => ({
         id: `b${i + 1}`,
         type: "table",
       })),
@@ -2264,7 +2265,7 @@ describe("Browser report commands", () => {
         invoke("tables.add", { docId }),
       ]);
       expect(results).toMatchObject([
-        { ok: true, value: { blockId: `b${MAX_REPORT_BLOCKS}` } },
+        { ok: true, value: { blockId: `b${MAX_TAB_BLOCKS}` } },
         { ok: false, error: { code: "block_limit" } },
       ]);
     });

@@ -1,7 +1,7 @@
 import {
-  type Block,
   type BlockLayoutInput,
   BlockSchema,
+  type DataBlock,
   type ModelDefinition,
   type QueryResult,
   type QuerySpec,
@@ -11,9 +11,13 @@ import {
   type ResultColumn,
 } from "@quackui/shared";
 
-export const block = (b: BlockLayoutInput): Block =>
-  BlockSchema.parse({ layout: { x: 0, y: 0, w: 480, h: 240 }, ...b });
-export const report = (r: ReportDefinitionInput): ReportDefinition =>
+export const block = (b: BlockLayoutInput): DataBlock =>
+  BlockSchema.parse({ tabId: "tab1", layout: { x: 0, y: 0, w: 480, h: 240 }, ...b }) as DataBlock;
+/** A report whose blocks are known to be data blocks. */
+export type DataReport = ReportDefinition & { blocks: DataBlock[] };
+export const report = (r: ReportDefinitionInput): DataReport =>
+  ReportDefinitionSchema.parse(r) as DataReport;
+export const anyReport = (r: ReportDefinitionInput): ReportDefinition =>
   ReportDefinitionSchema.parse(r);
 
 /** A tiny model: date hierarchy year > quarter > month, category, two measures. */

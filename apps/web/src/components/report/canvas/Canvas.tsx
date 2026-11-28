@@ -1,7 +1,7 @@
 import {
   type Action,
   guides as alignGuides,
-  BLOCK_LIMIT_MESSAGE,
+  type BlockSpecs,
   blockParts,
   canReorder,
   chartRoleSlots,
@@ -36,12 +36,14 @@ import {
   CHART_ROLE_IDS,
   CHART_TEMPLATES,
   type ChartRoleId,
+  type ContentBlock,
+  type DataBlock,
   GRID_COLUMNS,
   GRID_ROW,
   GUTTER,
+  isDataBlock,
   isLegacyChartType,
   MAX_COLUMN_WIDTH,
-  MAX_REPORT_BLOCKS,
   MIN_COLUMN_WIDTH,
   type ModelDefinition,
   PAGE_WIDTH,
@@ -59,8 +61,17 @@ import {
 import { FIELD_MIME } from "@/components/report/edit";
 import { fieldDrag } from "@/lib/fieldDrag";
 import { cn } from "@/lib/utils";
-import { BLOCK_TYPE_LABEL, BlockBody, blockTitle } from "../BlockView";
+import {
+  BLOCK_TYPE_LABEL,
+  BlockBody,
+  BlockLoadView,
+  blockTitle,
+  type InSection,
+} from "../BlockView";
+import type { BlockLoad } from "../blockViews";
+import { ContentView } from "../ContentView";
 import { readDrag } from "../DropZone";
+import { pendingBlock } from "../results";
 import { pageHeight } from "./ReportLayout";
 
 type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -81,6 +92,13 @@ const chartRoleClass =
 
 export type CanvasApi = {
   def: ReportDefinition;
+  /** The tab on the page, and its blocks. */
+  tabId: string;
+  blocks: Block[];
+  /** Why no block can be added to the tab, if none can. */
+  limit: string | null;
+  /** On a sectioned tab: the loaded blocks and the section drawn on the canvas, the first. */
+  section?: { loads: Map<string, BlockLoad>; at: InSection };
   /** The debounced definition whose data is shown. */
   shown: ReportDefinition;
   model: ModelDefinition;
@@ -131,12 +149,15 @@ function toUnits(r: BlockLayout, mode: "free" | "grid"): BlockLayout {
 
 /** The editor's page: blocks at their real coordinates; drop a field on empty space for a table. */
 export function Canvas({ api }: { api: CanvasApi }) {
-  const { def } = api;
+  const { def, blocks } = api;
   const page = useRef<HTMLDivElement>(null);
   const [ghost, setGhost] = useState<BlockLayout | null>(null);
   const [guideLines, setGuideLines] = useState<Guides>({ x: [], y: [] });
   const mode = def.layout.mode;
-  const height = Math.max(720, pageHeight(def.blocks, def.layout) + 320);
+  const height = api.section
+    ? // Room to drop below the blocks, without pushing the next section far away.
+      Math.max(240, pageHeight(blocks, def.layout) + 64)
+    : Math.max(720, pageHeight(blocks, def.layout) + 320);
 
   const pointAt = (e: { clientX: number; clientY: number }) => {
     const r = page.current?.getBoundingClientRect();
@@ -147,7 +168,7 @@ export function Canvas({ api }: { api: CanvasApi }) {
   };
   const newTableAt = (e: { clientX: number; clientY: number }) =>
     placeNew(
-      def.blocks.map((b) => b.layout),
+      blocks.map((b) => b.layout),
       "table",
       mode,
       def.layout.snap,
@@ -157,7 +178,7 @@ export function Canvas({ api }: { api: CanvasApi }) {
   const onDragOver = (e: DragEvent) => {
     if (!isFieldDrag(e) || e.target !== e.currentTarget) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = def.blocks.length >= MAX_REPORT_BLOCKS ? "none" : "copy";
+    e.dataTransfer.dropEffect = api.limit ? "none" : "copy";
     setGhost(toPixels(newTableAt(e), mode));
   };
   const onDrop = (e: DragEvent) => {
@@ -167,15 +188,15 @@ export function Canvas({ api }: { api: CanvasApi }) {
     fieldDrag.end();
     const f = draggedField(e, api);
     if (!f) return;
-    if (def.blocks.length >= MAX_REPORT_BLOCKS) {
-      api.notify(BLOCK_LIMIT_MESSAGE, "error");
+    if (api.limit) {
+      api.notify(api.limit, "error");
       return;
     }
     const id = nextId(
       "b",
       def.blocks.map((b) => b.id),
     );
-    const empty = newBlock("table", id, newTableAt(e));
+    const empty = newBlock("table", id, newTableAt(e), api.tabId);
     const r = dropOn(empty, { kind: "data" }, f, api.label);
     if (!r.ok) {
       api.notify(r.message, "error");
@@ -186,7 +207,7 @@ export function Canvas({ api }: { api: CanvasApi }) {
     api.notify(`New table with ${api.label(f.id)}`);
   };
 
-  const pxRects = def.blocks.map((b) => toPixels(b.layout, mode));
+  const pxRects = blocks.map((b) => toPixels(b.layout, mode));
   const scale = api.scale;
   return (
     // The page is drawn at its real size and scaled as a whole; the outer box takes the scaled size.
@@ -220,12 +241,12 @@ export function Canvas({ api }: { api: CanvasApi }) {
           backgroundSize: mode === "free" && def.layout.snap ? "16px 16px" : undefined,
         }}
       >
-        {def.blocks.length === 0 && (
+        {blocks.length === 0 && (
           <p className="pointer-events-none absolute inset-x-0 top-40 text-center text-sm text-stone-500">
             Drag a field from the left onto the page to start a table.
           </p>
         )}
-        {def.blocks.map((b, i) => (
+        {blocks.map((b, i) => (
           <BlockFrame
             key={b.id}
             api={api}
@@ -336,6 +357,15 @@ ${sel}:is(rect, path, circle) { stroke: var(--color-duck-600); stroke-width: 2px
 ${sel}[data-part="axis"] { fill: ${tint}; stroke: none; }`;
 };
 
+const NO_FIELDS = "Text and image blocks don’t take fields";
+
+/** A block added to a sectioned tab that hasn't been queried yet. */
+const notLoaded = (block: DataBlock): BlockLoad => ({
+  q: { kind: "ready", block, specs: {} as BlockSpecs },
+  state: pendingBlock,
+  otherDay: false,
+});
+
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 function BlockFrame({
@@ -352,6 +382,8 @@ function BlockFrame({
   onGuides: (g: Guides) => void;
 }) {
   const { def } = api;
+  /** The block as a data block; null for text and images, which take no fields and have no parts. */
+  const data = isDataBlock(block) ? block : null;
   const mode = def.layout.mode;
   const snap = def.layout.snap;
   const selected = api.selected === block.id;
@@ -462,12 +494,12 @@ function BlockFrame({
 
   /** Removes the selected part's field, and selects the block. */
   const removePart = (p: Part) => {
-    const field = partField(block, p);
+    const field = data && partField(data, p);
     if (!field) return;
     api.dispatch({
       type: "block",
       id: block.id,
-      block: removePartField(block, p, isMeasure(field)),
+      block: removePartField(data, p, isMeasure(field)),
     });
     api.select(block.id);
     api.notify(`Removed ${api.label(field)} from ${title}`);
@@ -475,8 +507,8 @@ function BlockFrame({
 
   const onKey = (e: KeyboardEvent) => {
     if (e.target !== e.currentTarget) return;
-    if (part) {
-      const field = partField(block, part);
+    if (part && data) {
+      const field = partField(data, part);
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         removePart(part);
@@ -489,11 +521,11 @@ function BlockFrame({
           api.dispatch({
             type: "block",
             id: block.id,
-            block: movePartField(block, part, e.key === "ArrowLeft" ? -1 : 1),
+            block: movePartField(data, part, e.key === "ArrowLeft" ? -1 : 1),
           });
       } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
-        const same = blockParts(block).filter((p) => p.kind === part.kind);
+        const same = blockParts(data).filter((p) => p.kind === part.kind);
         const i = same.findIndex((p) => samePart(p, part));
         const next = same[i + (e.key === "ArrowLeft" ? -1 : 1)];
         if (next) api.select(block.id, next);
@@ -718,6 +750,11 @@ function BlockFrame({
     e.preventDefault();
     e.stopPropagation();
     const f = draggedField(e, api);
+    if (!data) {
+      e.dataTransfer.dropEffect = "none";
+      setHover({ ok: false, at: pointer(e), message: NO_FIELDS });
+      return;
+    }
     if (templateChart) {
       const hit = findChartRole(e.target);
       const res = f && hit && dropChartRole(templateChart, hit.role, f, api.fields);
@@ -743,7 +780,7 @@ function BlockFrame({
       return;
     }
     const hit = hitAt(e);
-    const res = f ? dropOn(block, hit.target, f, api.label) : null;
+    const res = f ? dropOn(data, hit.target, f, api.label) : null;
     e.dataTransfer.dropEffect = res?.ok ? "copy" : "none";
     setHover(
       res
@@ -761,6 +798,10 @@ function BlockFrame({
     const f = draggedField(e, api);
     fieldDrag.end();
     if (!f) return;
+    if (!data) {
+      api.notify(NO_FIELDS, "error");
+      return;
+    }
     if (templateChart) {
       const hit = findChartRole(e.target);
       if (hit) chartRoleDrop(hit.role, f);
@@ -774,7 +815,7 @@ function BlockFrame({
       }
       return;
     }
-    applyDrop(api, block, hitAt(e).target, f);
+    applyDrop(api, data, hitAt(e).target, f);
   };
 
   /** Drags a selected table's header: to a new place, or off the table to remove it. */
@@ -851,7 +892,7 @@ function BlockFrame({
 
   /** Drags a column's right edge to set its width; a double-click lets it fit again. */
   const startResize = (e: ReactPointerEvent, field: string) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || block.type !== "table") return;
     e.preventDefault();
     e.stopPropagation();
     const th = (e.currentTarget as HTMLElement).closest("th");
@@ -905,6 +946,25 @@ function BlockFrame({
         )
       : undefined;
 
+  /** The block as last queried: the same one until a change has settled. */
+  const shownBlock = (b: DataBlock): DataBlock => {
+    const x = api.shown.blocks.find((y) => y.id === b.id);
+    return x && isDataBlock(x) ? x : b;
+  };
+  const bodyProps = {
+    modelId: api.modelId,
+    model: api.model,
+    mode: "builder" as const,
+    label: api.label,
+    promptLabel: api.promptLabel,
+    edit: {
+      columns: liveColumns,
+      measureFormats: block.type === "crosstab" ? block.measureFormats : undefined,
+      headerExtra,
+      selectChartMeasure,
+      contextChartMeasure,
+    },
+  };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a focusable block frame, not a form fieldset
     <div
@@ -933,7 +993,7 @@ function BlockFrame({
           : undefined;
         chartContextField.current = null;
         const contextPart = hit?.part ?? chartPart;
-        const field = contextPart ? partField(block, contextPart) : null;
+        const field = contextPart && data ? partField(data, contextPart) : null;
         api.select(block.id, selected ? contextPart : undefined);
         api.openMenu(block, { x: e.clientX, y: e.clientY }, field ?? undefined);
       }}
@@ -1061,22 +1121,20 @@ function BlockFrame({
             </button>
           </div>
         )}
-        <BlockBody
-          modelId={api.modelId}
-          model={api.model}
-          report={api.shown}
-          block={api.shown.blocks.find((b) => b.id === block.id) ?? block}
-          mode="builder"
-          label={api.label}
-          promptLabel={api.promptLabel}
-          edit={{
-            columns: liveColumns,
-            measureFormats: block.type === "crosstab" ? block.measureFormats : undefined,
-            headerExtra,
-            selectChartMeasure,
-            contextChartMeasure,
-          }}
-        />
+        {data ? (
+          api.section ? (
+            <BlockLoadView
+              {...bodyProps}
+              block={shownBlock(data)}
+              load={api.section.loads.get(block.id) ?? notLoaded(data)}
+              section={api.section.at}
+            />
+          ) : (
+            <BlockBody {...bodyProps} block={shownBlock(data)} report={api.shown} />
+          )
+        ) : (
+          <ContentView block={block as ContentBlock} />
+        )}
         {hover?.ok && hover.bar && (
           <div
             aria-hidden
@@ -1138,7 +1196,7 @@ function BlockFrame({
 /** Applies a field drop on a block, saying what happened. */
 export function applyDrop(
   api: CanvasApi,
-  block: Block,
+  block: DataBlock,
   target: DropTarget,
   f: { id: string; role: "dimension" | "measure" },
 ) {

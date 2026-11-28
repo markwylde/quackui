@@ -139,6 +139,115 @@ describe.skipIf(!hasDb)("schedule alerts", () => {
     });
   });
 
+  describe("sectioned and content blocks", () => {
+    const sectioned = (block: object = {}) => ({
+      filters: [],
+      tabs: [{ id: "tab1", name: "By country", section: { field: country, dir: "asc" } }],
+      blocks: [
+        { ...definition().blocks[0], tabId: "tab1", columns: [day, qty], ...block },
+        {
+          id: "n",
+          tabId: "tab1",
+          type: "text",
+          markdown: "Hi",
+          layout: { x: 0, y: 400, w: 200, h: 100 },
+        },
+      ],
+    });
+    /** Answers with `n` sections of one row each, the last one's value being `last`. */
+    const sections = (n: number, last: number, extra: object = {}) => {
+      x.control.tweak = (r, spec) => {
+        if (spec.partition !== country) return r;
+        return {
+          ...r,
+          rows: Array.from({ length: n }, (_, i) => [
+            `C${String(i).padStart(4, "0")}`,
+            "2026-01-01",
+            i === n - 1 ? last : 1,
+          ]),
+          rowCount: n,
+          limitedPartitions: [],
+          ...extra,
+        };
+      };
+    };
+
+    test("a match past the 100th section is found", async () => {
+      const id = await x.createReport(editor.cookie, { definition: sectioned() });
+      const s = await make({}, {}, editor.cookie, id);
+      sections(150, 500);
+      const runId = await x.run(s.id);
+      expect(await x.alertOf(runId)).toMatchObject({ outcome: "true" });
+      sections(150, 5);
+      expect(await x.alertOf(await x.run(s.id))).toMatchObject({ outcome: "false" });
+    });
+
+    test("a cut section, like a cut result, can't say no", async () => {
+      const id = await x.createReport(editor.cookie, { definition: sectioned({ limit: 1 }) });
+      const s = await make({}, {}, editor.cookie, id);
+      sections(3, 5, { limitedPartitions: ["C0000"] });
+      expect(await x.alertOf(await x.run(s.id))).toMatchObject({
+        outcome: "not_evaluated",
+        reason: "incomplete",
+      });
+      sections(3, 5);
+      expect(await x.alertOf(await x.run(s.id))).toMatchObject({ outcome: "false" });
+      // The server's limit left rows out.
+      sections(3, 5, { truncated: true });
+      expect(await x.alertOf(await x.run(s.id))).toMatchObject({ outcome: "not_evaluated" });
+      sections(3, 500, { truncated: true });
+      expect(await x.alertOf(await x.run(s.id))).toMatchObject({ outcome: "true" });
+    });
+
+    test("text can't be watched or sent as data; a file of the report still goes", async () => {
+      const id = await x.createReport(editor.cookie, { definition: sectioned() });
+      await expect(make({ blockId: "n" }, {}, editor.cookie, id)).rejects.toMatchObject({
+        status: 400,
+      });
+      for (const content of [{ csv: ["n"] }, { data: ["n"] }])
+        await expect(
+          x.schedule(id, editor.cookie, { deliveries: [hook({ content })] }),
+        ).rejects.toMatchObject({ status: 400 });
+      const s = await x.schedule(id, editor.cookie, {
+        deliveries: [
+          hook({ content: { data: ["t"] } }),
+          { destinationId: x.mail, recipients: ["a@out.io"], content: { xlsx: true, pdf: true } },
+          { destinationId: x.mail, recipients: ["b@out.io"] },
+        ],
+      });
+      const runId = await x.run(s.id);
+      expect((await x.attempt(runId)).map((r) => r.status)).toEqual([
+        "delivered",
+        "delivered",
+        "delivered",
+      ]);
+      expect(x.mailTo("a@out.io")?.attachments).toHaveLength(2);
+      expect(x.mailTo("b@out.io")?.attachments).toEqual([]);
+      // Whole words only, as headers and boundaries hold random tokens.
+      const link = x.mailTo("b@out.io")?.text ?? "";
+      expect(link).toContain("http");
+      expect(link).not.toMatch(/(^|[\s>])(UK|FR)([\s<,.]|$)/m);
+      expect(link).not.toContain("By country");
+      const rows = JSON.stringify(x.hookBodies().at(-1));
+      expect(rows).toContain("UK");
+      expect(rows).toContain("FR");
+    });
+
+    test("a report of only text: the failed run sends its link-only notice", async () => {
+      const id = await x.createReport(editor.cookie, {
+        definition: { ...sectioned(), blocks: [sectioned().blocks[1]] },
+      });
+      const s = await x.schedule(id, editor.cookie, {
+        deliveries: [hook({ failureNotices: true })],
+      });
+      const runId = await x.run(s.id);
+      const [run] = await x.app.sql`SELECT status, error_code FROM report_runs WHERE id = ${runId}`;
+      expect(run).toEqual({ status: "failed", error_code: "nothing_to_run" });
+      await x.attempt(runId);
+      expect(x.hookBodies().at(-1)).not.toHaveProperty("blocks");
+    });
+  });
+
   describe("when it delivers", () => {
     test("on_change: true, true sends once", async () => {
       const s = await make();

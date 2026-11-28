@@ -8,7 +8,6 @@ import {
   type FieldInfo,
   knownKind,
   moveInZone,
-  nextId,
   type Part,
   partField,
   removeFromZone,
@@ -30,8 +29,10 @@ import {
   CHART_TEMPLATES,
   CHART_TYPES,
   type ColumnFormat,
+  type DataBlock,
   DEFAULT_PAGE_SIZE,
   type Filter,
+  isDataBlock,
   isLegacyChartType,
   MAX_BLOCK_LIMIT,
   MAX_COLUMN_DECIMALS,
@@ -80,11 +81,11 @@ export const QUICK_TURN_TARGETS = TURN_TARGETS.slice(0, 2 + CHART_TYPES.length);
 /** Rows-per-page choices; a block's own size is added when it isn't one of these. */
 const PAGE_SIZES = [10, 25, 50, 100, 250, 500, 1000];
 
-export const turnKey = (b: Block) => (b.type === "chart" ? b.chart : b.type);
+export const turnKey = (b: DataBlock) => (b.type === "chart" ? b.chart : b.type);
 
 /** Turns a block, then says what was left out. */
 export function applyTurn(
-  block: Block,
+  block: DataBlock,
   to: TurnTarget,
   fields: Map<string, FieldInfo>,
   dispatch: (a: Action) => void,
@@ -113,7 +114,7 @@ const withIds = (fs: Filter[]): ReportFilter[] => fs.map((f, i) => ({ ...f, id: 
 const withoutIds = (fs: ReportFilter[]): Filter[] =>
   fs.map(({ field, op, values }) => ({ field, op, ...(values ? { values } : {}) }));
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-2 border-b border-line-soft px-3 py-2.5">
       <h3 className="text-[11px] font-semibold tracking-[0.04em] text-fg-4 uppercase">{title}</h3>
@@ -158,6 +159,30 @@ function NumberField({
         className="h-7 px-1.5 text-xs"
       />
     </label>
+  );
+}
+
+/** A block's place and size. */
+export function PositionFields({
+  block,
+  mode,
+  dispatch,
+}: {
+  block: Block;
+  mode: "free" | "grid";
+  dispatch: (a: Action) => void;
+}) {
+  const setRect = (patch: Partial<BlockLayout>) =>
+    dispatch({ type: "layout", id: block.id, rect: { ...block.layout, ...patch } });
+  return (
+    <Section title={mode === "grid" ? "Position (grid cells)" : "Position (px)"}>
+      <div className="grid grid-cols-2 gap-1.5">
+        <NumberField label="X" value={block.layout.x} onCommit={(x) => setRect({ x })} />
+        <NumberField label="Y" value={block.layout.y} onCommit={(y) => setRect({ y })} />
+        <NumberField label="W" value={block.layout.w} onCommit={(w) => setRect({ w })} />
+        <NumberField label="H" value={block.layout.h} onCommit={(h) => setRect({ h })} />
+      </div>
+    </Section>
   );
 }
 
@@ -253,9 +278,10 @@ export function BlockProperties({
   problems,
   dispatch,
   notify,
+  onDuplicate,
   onRemove,
 }: {
-  block: Block;
+  block: DataBlock;
   def: ReportDefinition;
   model: ModelDefinition;
   modelId: string;
@@ -264,10 +290,11 @@ export function BlockProperties({
   problems: ReportProblem[];
   dispatch: (a: Action) => void;
   notify: (m: string, tone?: "info" | "error") => void;
+  onDuplicate: () => void;
   onRemove: () => void;
 }) {
   const calcs = useReportCalculations();
-  const set = (b: Block) => dispatch({ type: "block", id: block.id, block: b });
+  const set = (b: DataBlock) => dispatch({ type: "block", id: block.id, block: b });
   const mode = def.layout.mode;
   const shown = [...new Set(blockFields(block))];
   const specialized = block.type === "chart" && !isLegacyChartType(block.chart);
@@ -282,8 +309,6 @@ export function BlockProperties({
       : block.type === "chart"
         ? blockFields(block).filter((id) => fields.get(id)?.role === "measure")
         : [];
-  const setRect = (patch: Partial<BlockLayout>) =>
-    dispatch({ type: "layout", id: block.id, rect: { ...block.layout, ...patch } });
   const [chartTab, setChartTab] = useState<"Data" | "Appearance" | "Advanced">("Data");
   const [title, setTitle] = useState<string | null>(null);
   const commitTitle = () => {
@@ -650,14 +675,7 @@ export function BlockProperties({
             />
           </Section>
 
-          <Section title={mode === "grid" ? "Position (grid cells)" : "Position (px)"}>
-            <div className="grid grid-cols-2 gap-1.5">
-              <NumberField label="X" value={block.layout.x} onCommit={(x) => setRect({ x })} />
-              <NumberField label="Y" value={block.layout.y} onCommit={(y) => setRect({ y })} />
-              <NumberField label="W" value={block.layout.w} onCommit={(w) => setRect({ w })} />
-              <NumberField label="H" value={block.layout.h} onCommit={(h) => setRect({ h })} />
-            </div>
-          </Section>
+          <PositionFields block={block} mode={mode} dispatch={dispatch} />
         </>
       )}
       {problems.length > 0 && (
@@ -671,21 +689,7 @@ export function BlockProperties({
       )}
 
       <div className="flex gap-2 px-3 py-3">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() =>
-            dispatch({
-              type: "duplicate",
-              id: block.id,
-              newId: nextId(
-                "b",
-                def.blocks.map((b) => b.id),
-              ),
-              layout: duplicateLayout(block, mode),
-            })
-          }
-        >
+        <Button size="sm" variant="outline" onClick={onDuplicate}>
           Duplicate
         </Button>
         <Button size="sm" variant="ghost" className="text-red-700" onClick={onRemove}>
@@ -713,7 +717,7 @@ export function Breadcrumb({
   ];
   if (block)
     steps.push({ level: "block", name: blockTitle(block, label), onClick: () => select(block.id) });
-  if (block && part)
+  if (block && isDataBlock(block) && part)
     steps.push({ level: "part", name: partName(block, part, label), onClick: () => {} });
   return (
     <nav aria-label="Selection" className="border-b border-line-soft px-3 py-2">
@@ -816,7 +820,7 @@ export function PartProperties({
   select,
   notify,
 }: {
-  block: Block;
+  block: DataBlock;
   part: Part;
   model: ModelDefinition;
   fields: Map<string, FieldInfo>;
@@ -827,7 +831,7 @@ export function PartProperties({
 }) {
   const uid = useId();
   const field = partField(block, part);
-  const set = (b: Block) => {
+  const set = (b: DataBlock) => {
     if (b !== block) dispatch({ type: "block", id: block.id, block: b });
   };
   if (part.kind === "chartRole" && block.type === "chart") {

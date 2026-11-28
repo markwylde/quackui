@@ -355,6 +355,60 @@ describe.skipIf(!hasDb)("row-level security", () => {
       expect((await query(free.cookie, { measures: [inventoryMeasure] })).status).toBe(200);
     });
 
+    test("partitioned queries return only the caller's partitions and rows", async () => {
+      const spec = { dimensions: [category], measures: [qty], partition: country, limit: 2 };
+      const mine = await readJson(await query(uk.cookie, spec));
+      expect(new Set(mine.rows.map((r: unknown[]) => r[0]))).toEqual(new Set([UK]));
+      expect(mine.rows).toHaveLength(2);
+      expect([mine.rowScope, mine.limitedPartitions]).toEqual(["limited", [UK]]);
+      expect(await rows(uk.cookie, { measures: [qty], partition: country })).toEqual(
+        await rows(admin(), {
+          dimensions: [country],
+          measures: [qty],
+          filters: [{ field: country, op: "eq", values: [UK] }],
+        }),
+      );
+      // Partitions on another dimension hold the caller's rows only.
+      expect(await rows(uk.cookie, { measures: [qty], partition: category })).toEqual(
+        await rows(admin(), {
+          dimensions: [category],
+          measures: [qty],
+          filters: [{ field: country, op: "eq", values: [UK] }],
+          sort: [{ field: category, dir: "asc" }],
+        }),
+      );
+      const nothing = await readJson(await query(none.cookie, spec));
+      expect([nothing.rows, nothing.limitedPartitions, nothing.rowScope]).toEqual([[], [], "none"]);
+      const far = await query(uk.cookie, { measures: [inventoryMeasure], partition: category });
+      expect([far.status, await readJson(far).then((b) => b.error.code)]).toEqual([
+        403,
+        "row_security_unreachable",
+      ]);
+    });
+
+    test("an open table partitioned by a table that isn't open is filtered", async () => {
+      const product = def.tables.find((t) => t.ref.table === "dim_product");
+      const open = await security({
+        enabled: true,
+        openTables: [`retail.main.${product?.ref.table}`],
+      });
+      expect(open.status).toBe(200);
+      try {
+        // On its own it is open to anyone with a rule.
+        expect(await rows(uk.cookie, { dimensions: [category] })).toEqual(
+          await rows(admin(), { dimensions: [category] }),
+        );
+        const r = await query(uk.cookie, { dimensions: [category], partition: country });
+        const b = await readJson(r);
+        expect(r.status).toBe(200);
+        expect(b.rows.length).toBeGreaterThan(0);
+        expect(b.rows.every((x: unknown[]) => x[0] === UK)).toBe(true);
+        expect(await rows(none.cookie, { dimensions: [category], partition: country })).toEqual([]);
+      } finally {
+        await security({ enabled: true, openTables: [] });
+      }
+    });
+
     test("SQL preview carries the caller's filter only", async () => {
       const p = await body(
         req(`/api/models/${model}/query/sql`, {
@@ -1030,6 +1084,10 @@ describe.skipIf(!hasDb)("row-level security", () => {
           measures: [qty],
           filters: [{ field: country, op: "eq", values: [US] }],
         },
+        // Sectioned blocks.
+        { measures: [qty], partition: country },
+        { dimensions: [category], measures: [qty], partition: country, limit: 2 },
+        { dimensions: [country, category], measures: [qty], partition: country, limit: 1 },
       ];
       // An admin's run and cached queries hold US rows.
       for (const spec of specs) expect(JSON.stringify(await rows(admin(), spec))).toContain(US);

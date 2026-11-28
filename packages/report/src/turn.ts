@@ -1,10 +1,10 @@
 import {
-  type Block,
-  type BlockType,
   CHART_TEMPLATES,
   type ChartConfig,
   type ChartTemplateId,
   type CrosstabBlock,
+  type DataBlock,
+  type DataBlockType,
   DEFAULT_TABLE_LIMIT,
   defaultChartConfig,
   type Filter,
@@ -15,7 +15,7 @@ import { chartRoleFields } from "./chart-roles.ts";
 import { formattedFields, withMeasureFormats } from "./conditional.ts";
 import { type FieldInfo, tableFields } from "./fields.ts";
 
-export type TurnTarget = { type: BlockType; chart?: ChartTemplateId };
+export type TurnTarget = { type: DataBlockType; chart?: ChartTemplateId };
 
 const commonOptions = new Set([
   "color",
@@ -48,7 +48,7 @@ function compatibleOptions(
 }
 
 /** The block's fields in display order (D10.5). */
-function sourceOrder(block: Block): string[] {
+function sourceOrder(block: DataBlock): string[] {
   switch (block.type) {
     case "table":
       return tableFields(block);
@@ -68,11 +68,11 @@ function sourceOrder(block: Block): string[] {
  * `dropped` names what was left out, for the builder to say so.
  */
 export function turnInto(
-  block: Block,
+  block: DataBlock,
   to: TurnTarget,
   fields: Map<string, FieldInfo>,
   label: (id: string) => string = (id) => fields.get(id)?.label ?? id,
-): { block: Block; dropped: string[] } {
+): { block: DataBlock; dropped: string[] } {
   const chart = to.chart ?? "column";
   if (
     block.type === to.type &&
@@ -83,12 +83,12 @@ export function turnInto(
   const isMeasure = (id: string) => fields.get(id)?.role === "measure";
   const dims = order.filter((id) => !isMeasure(id));
   const measures = order.filter(isMeasure);
-  const base = { id: block.id, title: block.title, layout: block.layout };
+  const base = { id: block.id, title: block.title, tabId: block.tabId, layout: block.layout };
   // A table turned crosstab (or back) keeps its header setting.
   const headers =
     block.type !== "chart" && block.fixedHeaders === false ? { fixedHeaders: false } : {};
   const formats = new Map(formattedFields(block).map((f) => [f.field, f.conditional]));
-  let next: Block;
+  let next: DataBlock;
   if (to.type === "table") {
     next = {
       ...base,
@@ -133,9 +133,9 @@ export function turnInto(
       category: null as string | null,
       series: null as string | null,
       measures: [] as string[],
-      bindings: undefined as Extract<Block, { type: "chart" }>["bindings"],
+      bindings: undefined as Extract<DataBlock, { type: "chart" }>["bindings"],
       filters: [] as Filter[],
-      sort: [] as Block["sort"],
+      sort: [] as DataBlock["sort"],
       chartConfig: {
         ...style,
         ...(asset && template.requiresAsset ? { asset } : {}),

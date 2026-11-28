@@ -8,7 +8,12 @@ import {
   ScheduleDeliveryRequestSchema,
   ScheduleDeliverySchema,
 } from "./delivery.ts";
-import { FilterValueSchema, QueryResultSchema, ResolvedPeriodSchema } from "./query.ts";
+import {
+  FilterValueSchema,
+  QueryResultSchema,
+  ResolvedPeriodSchema,
+  ResultValueSchema,
+} from "./query.ts";
 import { PromptAnswerSchema, ReportDefinitionReadSchema } from "./reports.ts";
 
 export const RUN_STATUSES = [
@@ -78,6 +83,8 @@ export const RunQueryInfoSchema = z.object({
   durationMs: z.number().nullable(),
   rowCount: z.number().nullable(),
   truncated: z.boolean().nullable(),
+  /** Sections whose rows the block's Max rows cut; null when the query wasn't sectioned. */
+  limitedPartitions: z.array(ResultValueSchema).nullable(),
   resultOmitted: z.boolean(),
   errorCode: z.string().nullable(),
   error: z.string().nullable(),

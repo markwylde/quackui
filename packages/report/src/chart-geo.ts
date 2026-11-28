@@ -2,6 +2,7 @@ import type { ChartAsset, ChartBlock, ChartJson, QueryResult, ResultValue } from
 import { validateInlineChartAsset } from "@quackui/shared";
 import { asChartNumber, chartColumn } from "./chart-prepared.ts";
 import { chartRoleFields } from "./chart-roles.ts";
+import { isCut } from "./truncation.ts";
 
 type Position = [longitude: number, latitude: number];
 type Polygon = Position[][];
@@ -122,7 +123,7 @@ function valueFor(value: ResultValue | undefined): GeoValue | null {
   return numeric === null ? null : { value: numeric, text: String(value) };
 }
 const diagnostics = (result: QueryResult) => ({
-  sourceTruncated: result.truncated,
+  sourceTruncated: isCut(result),
   inputOmitted: Math.max(0, result.rows.length - MAX_GEO_ROWS),
   itemsOmitted: 0,
   invalid: 0,

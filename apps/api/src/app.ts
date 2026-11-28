@@ -10,6 +10,7 @@ import { healthRoutes } from "./health.ts";
 import { type AppDeps, errorResponse, errors, makeHandler } from "./http.ts";
 import { modelRoutes } from "./models/routes.ts";
 import { queryRoutes } from "./query/routes.ts";
+import { imageRoutes } from "./reports/images.ts";
 import { reportRoutes } from "./reports/routes.ts";
 import { runRoutes } from "./runs/routes.ts";
 import { sourceRoutes } from "./sources/routes.ts";
@@ -31,6 +32,7 @@ export function createRoutes(input: AppDeps) {
     ...modelRoutes(handler),
     ...queryRoutes(handler),
     ...reportRoutes(handler),
+    ...imageRoutes(handler),
     ...accessRoutes(handler),
     ...rowSecurityRoutes(handler),
     ...runRoutes(handler),

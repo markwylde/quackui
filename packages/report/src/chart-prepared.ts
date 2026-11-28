@@ -1,6 +1,7 @@
 import type { ChartBlock, ChartRoleId, QueryResult, ResultValue } from "@quackui/shared";
 import { valueLabel } from "./chart.ts";
 import { chartRoleFields } from "./chart-roles.ts";
+import { isCut } from "./truncation.ts";
 
 const LIMIT = 2_000;
 const candlestickRoles = ["open", "close", "low", "high"] as const;
@@ -29,7 +30,7 @@ export function shapePreparedStatistics(block: ChartBlock, result: QueryResult) 
     marks: [] as { key: ResultValue; label: string; values: number[]; row: number }[],
     ambiguous: 0,
     invalid: 0,
-    incomplete: result.truncated || result.rows.length > LIMIT,
+    incomplete: isCut(result) || result.rows.length > LIMIT,
   };
   if (out.incomplete) return out;
   const category = chartColumn(block, result, "category");

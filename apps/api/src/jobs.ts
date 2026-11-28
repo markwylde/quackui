@@ -5,6 +5,7 @@ import { DELIVER_QUEUE, DELIVERIES_RECONCILE_QUEUE } from "./delivery/outbox.ts"
 import type { DeliveryService } from "./delivery/service.ts";
 import { log } from "./log.ts";
 import type { QueryService } from "./query/service.ts";
+import { purgeImages } from "./reports/images.ts";
 import type { ScheduleService } from "./runs/schedules.ts";
 import {
   RUN_QUEUE,
@@ -18,6 +19,7 @@ import type { SourcesService } from "./sources/service.ts";
 
 export const CLEANUP_QUEUE = "auth.cleanup";
 export const SCAN_QUEUE = "sources.scan";
+export const IMAGES_PURGE_QUEUE = "report-images.purge";
 export const CACHE_PURGE_QUEUE = "query-cache.purge";
 
 export async function startJobs(
@@ -49,6 +51,13 @@ export async function startJobs(
     if (out.expired || out.trimmed) log.info("query cache purged", out);
   });
   await boss.schedule(CACHE_PURGE_QUEUE, "*/15 * * * *");
+
+  await boss.createQueue(IMAGES_PURGE_QUEUE, { policy: "stately" });
+  await boss.work(IMAGES_PURGE_QUEUE, async () => {
+    const n = await purgeImages(sql);
+    if (n) log.info("unused report images purged", { n });
+  });
+  await boss.schedule(IMAGES_PURGE_QUEUE, "29 * * * *");
 
   sources.enqueue = async () => {
     await boss.send(SCAN_QUEUE, {});

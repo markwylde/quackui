@@ -1,8 +1,8 @@
-import type { RenderPayload } from "@quackui/shared";
 import { useCallback, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PRINT_ROOT_CLASS, PrintLayout } from "./PrintLayout";
+import type { PrintPayload } from "./payloads";
 import { waitForPrintReady } from "./ready";
 
 let active: Promise<void> | null = null;
@@ -13,7 +13,7 @@ let active: Promise<void> | null = null;
  * it is mounted the print stylesheet shows only the layout.
  */
 export function printReport(
-  payload: RenderPayload,
+  payload: PrintPayload,
   opts: { print?: () => void; timeoutMs?: number } = {},
 ): Promise<void> {
   if (active) return active;
@@ -56,7 +56,7 @@ export function usePrint() {
     preparing: false,
     error: null,
   });
-  const print = useCallback(async (payload: () => RenderPayload) => {
+  const print = useCallback(async (payload: () => PrintPayload) => {
     setState({ preparing: true, error: null });
     try {
       await printReport(payload());

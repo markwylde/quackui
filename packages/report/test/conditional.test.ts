@@ -244,6 +244,7 @@ describe("scales", () => {
 
 test("crosstab measures are scaled separately; totals only by included rules", () => {
   const b = CrosstabBlockSchema.parse({
+    tabId: "tab1",
     id: "x",
     layout: { x: 0, y: 0, w: 480, h: 240 },
     type: "crosstab",

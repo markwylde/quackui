@@ -13,6 +13,7 @@ use([LinesChart, GeoComponent, SVGRenderer]);
 test("the geographic lines adapter renders valid recorded coordinates on the local World revision", async () => {
   const asset = { kind: "builtin", id: "world", revision: 1 } as const;
   const block = ChartBlockSchema.parse({
+    tabId: "tab1",
     id: "lines",
     type: "chart",
     chart: "geoLines",

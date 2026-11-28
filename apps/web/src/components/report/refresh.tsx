@@ -1,14 +1,24 @@
 import { type BlockContext, type BlockSpecs, blockQueries, type DrillState } from "@quackui/report";
-import type {
-  Block,
-  ModelDefinition,
-  QueryBatchResponse,
-  QuerySpec,
-  ReportDefinition,
+import {
+  type Block,
+  type DataBlock,
+  isDataBlock,
+  type ModelDefinition,
+  type QueryBatchResponse,
+  type QuerySpec,
+  type ReportDefinition,
 } from "@quackui/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
-import { createContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
 import { CommandError } from "@/browser/commands";
 import { ApiError, api } from "@/lib/api";
@@ -26,7 +36,7 @@ import {
 } from "./results";
 
 type PlannedBlock = {
-  block: Block;
+  block: DataBlock;
   specs: BlockSpecs;
   key: string;
   parts: [SpecName, number][];
@@ -45,6 +55,7 @@ function buildPlan(
   const indexes = new Map<string, number>();
   const blocks = new Map<string, PlannedBlock>();
   for (const block of definition.blocks) {
+    if (!isDataBlock(block)) continue;
     const q = blockQueries(block, definition, model, { answers, drill: drills?.[block.id] });
     if (q.kind !== "ready") continue;
     const parts: PlannedBlock["parts"] = queryParts(q.specs).map(([name, spec]) => {
@@ -312,14 +323,52 @@ export function useReportRefresh({
     run: () => void run().catch(() => {}),
     keywords: "reload requery",
   };
+  const errorTabs = useErrorTabs(
+    plan,
+    (specs) => view.blockState(specs) ?? readBlockPreview(qc, modelId, specs, scope),
+  );
   return {
     run,
     view,
+    errorTabs,
     status,
     command,
     canRefresh: plan.specs.length > 0,
     error: failure && (failure.key === null || failure.key === plan.key) ? failure.text : null,
   };
+}
+
+/** The tabs with a block whose data failed to load: refreshed, or when its tab was shown. */
+function useErrorTabs(plan: Plan, read: (specs: BlockSpecs) => BlockState): ReadonlySet<string> {
+  const qc = useQueryClient();
+  const now = useRef(read);
+  now.current = read;
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stop = qc.getQueryCache().subscribe(() => {
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          changed();
+        }, 50);
+      });
+      return () => {
+        clearTimeout(timer);
+        stop();
+      };
+    },
+    [qc],
+  );
+  const failing = useSyncExternalStore(subscribe, () =>
+    JSON.stringify([
+      ...new Set(
+        [...plan.blocks.values()].flatMap((b) =>
+          now.current(b.specs).status === "error" ? [b.block.tabId] : [],
+        ),
+      ),
+    ]),
+  );
+  return useMemo(() => new Set<string>(JSON.parse(failing)), [failing]);
 }
 
 function RefreshAge({

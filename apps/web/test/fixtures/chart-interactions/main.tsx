@@ -5,6 +5,7 @@ import { TemplateChart } from "../../../src/components/report/charts/TemplateCha
 import "../../../src/styles.css";
 
 const base = ChartBlockSchema.parse({
+  tabId: "tab1",
   id: "c",
   type: "chart",
   chart: "sunburst",

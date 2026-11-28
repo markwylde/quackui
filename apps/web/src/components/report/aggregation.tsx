@@ -11,9 +11,9 @@ import {
 import {
   AGGREGATION_NAME,
   type Aggregation,
-  type Block,
   CHART_TEMPLATES,
   type ChartRoleId,
+  type DataBlock,
   dimensionAggregations,
   isLegacyChartType,
   type ModelDefinition,
@@ -42,7 +42,7 @@ export type AggregationChoice = {
  * Empty when there is nothing to choose.
  */
 export function aggregationChoices(
-  block: Block,
+  block: DataBlock,
   id: string,
   fields: Map<string, FieldInfo>,
   model: ModelDefinition,
@@ -145,10 +145,10 @@ export function aggregationChoices(
 
 /** The block with a measure switched to another aggregation, or null when nothing changes. */
 export function applyAggregation(
-  block: Block,
+  block: DataBlock,
   id: string,
   choice: AggregationChoice,
-): Block | null {
+): DataBlock | null {
   if (choice.checked || choice.disabled || !choice.ref) return null;
   const next =
     choice.chartSlot && block.type === "chart"

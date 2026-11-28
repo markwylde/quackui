@@ -6,17 +6,24 @@ import {
   CALC_LIMITS,
   type Calculation,
   type ChartType,
+  type DataBlock,
+  type DataBlockType,
   DEFAULT_TABLE_LIMIT,
   defaultChartConfig,
   type Filter,
   type LayoutMode,
   MAX_BLOCK_FIELDS,
   MAX_REPORT_BLOCKS,
+  MAX_REPORT_TABS,
+  MAX_TAB_BLOCKS,
+  MAX_TAB_NAME,
   type ModelDefinition,
   parseMeasureRef,
   type ReportDefinition,
   type ReportFilter,
+  type ReportTab,
   type TableColumn,
+  type TabSection,
 } from "@quackui/shared";
 import { withMeasureFormats } from "./conditional.ts";
 import {
@@ -28,7 +35,7 @@ import {
   ZONE_ROLE,
   type Zone,
 } from "./fields.ts";
-import { clampRect, compact, convertLayout, rectFits } from "./layout.ts";
+import { clampRect, compact, convertLayout, rectFits, tabBlocks } from "./layout.ts";
 import { calculationProblems, fieldUses } from "./validate.ts";
 
 export type FieldRef = { kind: "dimension" | "measure" | "hierarchy"; id: string };
@@ -40,6 +47,50 @@ export type ResolvedField = {
 };
 
 export const BLOCK_LIMIT_MESSAGE = `A report holds at most ${MAX_REPORT_BLOCKS} blocks`;
+export const TAB_BLOCK_LIMIT_MESSAGE = `A tab holds at most ${MAX_TAB_BLOCKS} blocks`;
+export const TAB_LIMIT_MESSAGE = `A report holds at most ${MAX_REPORT_TABS} tabs`;
+
+/** Why a block can't be added to a tab, or null when there is room. */
+export function blockLimitProblem(def: ReportDefinition, tabId: string): string | null {
+  if (def.blocks.length >= MAX_REPORT_BLOCKS) return BLOCK_LIMIT_MESSAGE;
+  return tabBlocks(def, tabId).length >= MAX_TAB_BLOCKS ? TAB_BLOCK_LIMIT_MESSAGE : null;
+}
+
+const foldName = (s: string) => s.trim().toLowerCase();
+
+/** Why a tab can't have a name, or null. Names are unique in the report ignoring case. */
+export function tabNameProblem(
+  def: Pick<ReportDefinition, "tabs">,
+  name: string,
+  exceptId?: string,
+): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "A tab needs a name";
+  if (trimmed.length > MAX_TAB_NAME) return `A tab name holds at most ${MAX_TAB_NAME} characters`;
+  return def.tabs.some((t) => t.id !== exceptId && foldName(t.name) === foldName(trimmed))
+    ? `Another tab is already called "${trimmed}"`
+    : null;
+}
+
+/** "Page 2", or a copy's "Sales (copy)", that no tab has yet. */
+export function freeTabName(def: Pick<ReportDefinition, "tabs">, copyOf?: string): string {
+  for (let i = copyOf === undefined ? def.tabs.length + 1 : 1; ; i++) {
+    const suffix = i === 1 ? " (copy)" : ` (copy ${i})`;
+    const name =
+      copyOf === undefined
+        ? `Page ${i}`
+        : `${copyOf.slice(0, MAX_TAB_NAME - suffix.length)}${suffix}`;
+    if (!tabNameProblem(def, name)) return name;
+  }
+}
+
+/** Why a tab can't be duplicated, or null. */
+export function duplicateTabProblem(def: ReportDefinition, tabId: string): string | null {
+  if (def.tabs.length >= MAX_REPORT_TABS) return TAB_LIMIT_MESSAGE;
+  return def.blocks.length + tabBlocks(def, tabId).length > MAX_REPORT_BLOCKS
+    ? BLOCK_LIMIT_MESSAGE
+    : null;
+}
 
 /** A dragged or picked field as a model item id; hierarchies become their top level. */
 export function resolveField(
@@ -78,8 +129,15 @@ export function nextId(prefix: string, taken: Iterable<string>): string {
   for (let i = 1; ; i++) if (!used.has(`${prefix}${i}`)) return `${prefix}${i}`;
 }
 
-export function newBlock(type: BlockType, id: string, layout: BlockLayout): Block {
-  const base = { id, layout, filters: [], sort: [] };
+export function newBlock<T extends BlockType>(
+  type: T,
+  id: string,
+  layout: BlockLayout,
+  tabId: string,
+): Extract<Block, { type: T }>;
+export function newBlock(type: BlockType, id: string, layout: BlockLayout, tabId: string): Block {
+  const content = { id, tabId, layout };
+  const base = { ...content, filters: [], sort: [] };
   switch (type) {
     case "table":
       return { ...base, type, columns: [], limit: DEFAULT_TABLE_LIMIT };
@@ -94,18 +152,22 @@ export function newBlock(type: BlockType, id: string, layout: BlockLayout): Bloc
         measures: [],
         totals: { rows: true, columns: true, grand: true },
       };
+    case "text":
+      return { ...content, type, markdown: "" };
+    case "image":
+      return { ...content, type, imageId: null, alt: "", decorative: false, fit: "contain" };
   }
 }
 
 /** The zones a block type has, in field-bar order. */
-export const BLOCK_ZONES: Record<BlockType, Zone[]> = {
+export const BLOCK_ZONES: Record<DataBlockType, Zone[]> = {
   table: ["columns"],
   chart: ["category", "series", "measures"],
   crosstab: ["rows", "crossColumns", "measures"],
 };
 
 /** The ids in a zone. */
-export function zoneIds(block: Block, zone: Zone): string[] {
+export function zoneIds(block: DataBlock, zone: Zone): string[] {
   switch (zone) {
     case "columns":
       return block.type === "table" ? tableFields(block) : [];
@@ -122,11 +184,11 @@ export function zoneIds(block: Block, zone: Zone): string[] {
   }
 }
 
-function otherZoneIds(block: Block, zone: Zone): string[] {
+function otherZoneIds(block: DataBlock, zone: Zone): string[] {
   return BLOCK_ZONES[block.type].filter((z) => z !== zone).flatMap((z) => zoneIds(block, z));
 }
 
-function withZone(block: Block, zone: Zone, ids: string[]): Block {
+function withZone(block: DataBlock, zone: Zone, ids: string[]): DataBlock {
   const kept = new Set([...otherZoneIds(block, zone), ...ids]);
   // Sorts on fields that left the block go with them.
   const sort = block.sort.filter((s) => kept.has(s.field));
@@ -158,7 +220,7 @@ export const ZONE_CAP: Partial<Record<Zone, number>> = { category: 1, series: 1 
 
 /** Why a field can't go in a zone, or null when it can. */
 export function refuseDrop(
-  block: Block,
+  block: DataBlock,
   zone: Zone,
   field: ResolvedField,
   label: string,
@@ -186,7 +248,7 @@ export function refuseDrop(
 }
 
 /** Adds a field to a zone at an index (end by default), replacing it in single-field zones. */
-export function addToZone(block: Block, zone: Zone, id: string, index?: number): Block {
+export function addToZone(block: DataBlock, zone: Zone, id: string, index?: number): DataBlock {
   const current = zoneIds(block, zone);
   let ids: string[];
   if (ZONE_CAP[zone] === 1) ids = [id];
@@ -200,12 +262,17 @@ export function addToZone(block: Block, zone: Zone, id: string, index?: number):
 }
 
 /** Inserts a field into a table's columns at a position. */
-export function insertColumn(block: Block, id: string, index: number): Block {
+export function insertColumn(block: DataBlock, id: string, index: number): DataBlock {
   return block.type === "table" ? addToZone(block, "columns", id, index) : block;
 }
 
 /** Removes a field; a measure's block filters go with it (they need it shown). */
-export function removeFromZone(block: Block, zone: Zone, id: string, isMeasure: boolean): Block {
+export function removeFromZone(
+  block: DataBlock,
+  zone: Zone,
+  id: string,
+  isMeasure: boolean,
+): DataBlock {
   const kept = withZone(
     block,
     zone,
@@ -217,12 +284,12 @@ export function removeFromZone(block: Block, zone: Zone, id: string, isMeasure: 
 }
 
 /** Removes a field from whichever zone holds it. */
-export function removeField(block: Block, id: string, isMeasure: boolean): Block {
+export function removeField(block: DataBlock, id: string, isMeasure: boolean): DataBlock {
   const zone = BLOCK_ZONES[block.type].find((z) => zoneIds(block, z).includes(id));
   return zone ? removeFromZone(block, zone, id, isMeasure) : block;
 }
 
-export function moveInZone(block: Block, zone: Zone, id: string, delta: -1 | 1): Block {
+export function moveInZone(block: DataBlock, zone: Zone, id: string, delta: -1 | 1): DataBlock {
   const ids = [...zoneIds(block, zone)];
   const i = ids.indexOf(id);
   const j = i + delta;
@@ -232,7 +299,7 @@ export function moveInZone(block: Block, zone: Zone, id: string, delta: -1 | 1):
 }
 
 /** Moves a field already in a zone to an insertion index (as counted before the move). */
-export function moveToIndex(block: Block, zone: Zone, id: string, index: number): Block {
+export function moveToIndex(block: DataBlock, zone: Zone, id: string, index: number): DataBlock {
   const ids = zoneIds(block, zone);
   const from = ids.indexOf(id);
   if (from < 0) return block;
@@ -247,17 +314,17 @@ export function moveToIndex(block: Block, zone: Zone, id: string, index: number)
  * follow. Returns the block itself when `to` is already in it or `from` isn't.
  */
 export function setAggregation(
-  block: Block,
+  block: DataBlock,
   from: string,
   to: string,
   /** False when a dimension gains or loses its aggregation: its filters keep their meaning. */
   moveFilters = true,
-): Block {
+): DataBlock {
   if (from === to || !blockFields(block).includes(from) || blockFields(block).includes(to))
     return block;
   const swap = (id: string) => (id === from ? to : id);
   // Rename sorts first: setting a zone prunes sorts on fields it no longer holds.
-  let out: Block = {
+  let out: DataBlock = {
     ...block,
     sort: block.sort.map((s) => (s.field === from ? { ...s, field: to } : s)),
     filters: moveFilters
@@ -285,7 +352,7 @@ export function setAggregation(
   return out;
 }
 
-export function setChartType(block: Block, chart: ChartType): Block {
+export function setChartType(block: DataBlock, chart: ChartType): DataBlock {
   if (block.type !== "chart") return block;
   if (chart !== "pie") return { ...block, chart };
   const measures = block.measures.slice(0, 1);
@@ -306,7 +373,7 @@ export type ColumnPatch = Partial<Omit<TableColumn, "field">>;
  * A table column with some settings changed; `undefined` in the patch clears a setting and empty
  * header text means the field's label. Returns the block itself when nothing changes.
  */
-export function setColumn(block: Block, field: string, patch: ColumnPatch): Block {
+export function setColumn(block: DataBlock, field: string, patch: ColumnPatch): DataBlock {
   if (block.type !== "table") return block;
   const i = block.columns.findIndex((c) => c.field === field);
   const col = block.columns[i];
@@ -330,12 +397,12 @@ export type DropTarget =
   | { kind: "data" };
 
 export type DropResult =
-  | { ok: true; block: Block; zone: Zone; replaced: string | null }
+  | { ok: true; block: DataBlock; zone: Zone; replaced: string | null }
   | { ok: false; message: string };
 
 /** The outcome of dropping a field on a block (D3 / D10.6). */
 export function dropOn(
-  block: Block,
+  block: DataBlock,
   target: DropTarget,
   dropped: ResolvedField,
   label: (id: string) => string,
@@ -378,7 +445,7 @@ export function dropOn(
  * header text, format and conditional formatting belonged to the old field and go.
  */
 function replaceIn(
-  block: Block,
+  block: DataBlock,
   { zone, field: old, isMeasure }: { zone: Zone; field: string; isMeasure: boolean },
   dropped: ResolvedField,
   label: (id: string) => string,
@@ -419,7 +486,16 @@ export type Action =
   | { type: "block"; id: string; block: Block }
   | { type: "place"; block: Block }
   | { type: "remove"; id: string }
-  | { type: "duplicate"; id: string; newId: string; layout: BlockLayout }
+  | { type: "duplicate"; id: string; newId: string; layout: BlockLayout; tabId?: string }
+  /** Moves a block to another tab. */
+  | { type: "moveBlock"; id: string; tabId: string; layout: BlockLayout }
+  | { type: "addTab"; tab: ReportTab; index?: number }
+  | { type: "renameTab"; tabId: string; name: string }
+  | { type: "moveTab"; tabId: string; index: number }
+  /** A copy of a tab with its blocks, after the original. */
+  | { type: "duplicateTab"; tabId: string; newId: string }
+  | { type: "removeTab"; tabId: string }
+  | { type: "section"; tabId: string; section: TabSection | undefined }
   | { type: "front"; id: string }
   | { type: "back"; id: string }
   | { type: "layout"; id: string; rect: BlockLayout }
@@ -429,20 +505,28 @@ export type Action =
   /** The report's own calculations, as checked by `calculationEdit`. */
   | { type: "calculations"; calculations: Calculation[] };
 
-/** Rects for a definition after one block moved or resized: compacted in grid mode. */
+/** Rects for a definition after one block moved or resized: its tab is compacted in grid mode. */
 function relayout(def: ReportDefinition, id: string, rect: BlockLayout): ReportDefinition {
   const mode = def.layout.mode;
   const blocks = def.blocks.map((b) => (b.id === id ? { ...b, layout: clampRect(rect, mode) } : b));
   if (mode !== "grid") return { ...def, blocks };
-  const pinned = blocks.findIndex((b) => b.id === id);
+  const tabId = blocks.find((b) => b.id === id)?.tabId;
+  const mine = blocks.filter((b) => b.tabId === tabId);
   const rects = compact(
-    blocks.map((b) => b.layout),
-    pinned,
+    mine.map((b) => b.layout),
+    mine.findIndex((b) => b.id === id),
   );
   // Pushing a block below the bottom of the grid is refused rather than saved out of bounds.
   if (!rects.every((r) => rectFits(r, "grid"))) return def;
-  return { ...def, blocks: blocks.map((b, i) => ({ ...b, layout: rects[i] as BlockLayout })) };
+  const byId = new Map(mine.map((b, i) => [b.id, rects[i] as BlockLayout]));
+  return { ...def, blocks: blocks.map((b) => ({ ...b, layout: byId.get(b.id) ?? b.layout })) };
 }
+
+/** A copied chart keeps drawing as its original does. */
+const copied = (src: Block): Block =>
+  src.type === "chart" && !src.chartConfig
+    ? { ...src, chartConfig: defaultChartConfig("legacy") }
+    : src;
 
 /**
  * The definition after an action. Refused or empty actions return `def` itself, so callers can
@@ -460,7 +544,8 @@ export function reduce(def: ReportDefinition, a: Action): ReportDefinition {
         ? def
         : { ...def, blocks: def.blocks.map((b, i) => (i === idx ? a.block : b)) };
     case "place": {
-      if (def.blocks.length >= MAX_REPORT_BLOCKS) return def;
+      if (blockLimitProblem(def, a.block.tabId)) return def;
+      if (!def.tabs.some((t) => t.id === a.block.tabId)) return def;
       const added = { ...def, blocks: [...def.blocks, a.block] };
       return relayout(added, a.block.id, a.block.layout);
     }
@@ -468,11 +553,10 @@ export function reduce(def: ReportDefinition, a: Action): ReportDefinition {
       return idx < 0 ? def : { ...def, blocks: def.blocks.filter((_, i) => i !== idx) };
     case "duplicate": {
       const src = def.blocks[idx];
-      if (!src || def.blocks.length >= MAX_REPORT_BLOCKS) return def;
-      const copy =
-        src.type === "chart" && !src.chartConfig
-          ? { ...src, id: a.newId, layout: a.layout, chartConfig: defaultChartConfig("legacy") }
-          : { ...src, id: a.newId, layout: a.layout };
+      const tabId = a.tabId ?? src?.tabId ?? "";
+      if (!src || !def.tabs.some((t) => t.id === tabId) || blockLimitProblem(def, tabId))
+        return def;
+      const copy: Block = { ...copied(src), id: a.newId, tabId, layout: a.layout };
       return relayout({ ...def, blocks: [...def.blocks, copy] }, a.newId, a.layout);
     }
     case "front":
@@ -481,7 +565,72 @@ export function reduce(def: ReportDefinition, a: Action): ReportDefinition {
       if (!b) return def;
       const rest = def.blocks.filter((_, i) => i !== idx);
       const blocks = a.type === "front" ? [...rest, b] : [b, ...rest];
-      return blocks.every((x, i) => x === def.blocks[i]) ? def : { ...def, blocks };
+      // Only the order within the block's own tab shows.
+      const before = tabBlocks(def, b.tabId);
+      return blocks.filter((x) => x.tabId === b.tabId).every((x, i) => x === before[i])
+        ? def
+        : { ...def, blocks };
+    }
+    case "moveBlock": {
+      const b = def.blocks[idx];
+      if (!b || b.tabId === a.tabId || !def.tabs.some((t) => t.id === a.tabId)) return def;
+      if (tabBlocks(def, a.tabId).length >= MAX_TAB_BLOCKS) return def;
+      const rest = def.blocks.filter((_, i) => i !== idx);
+      const moved = { ...def, blocks: [...rest, { ...b, tabId: a.tabId, layout: a.layout }] };
+      const next = relayout(moved, b.id, a.layout);
+      return next === moved && def.layout.mode === "grid" ? def : next;
+    }
+    case "addTab": {
+      if (def.tabs.length >= MAX_REPORT_TABS || def.tabs.some((t) => t.id === a.tab.id)) return def;
+      if (tabNameProblem(def, a.tab.name)) return def;
+      const at = Math.max(0, Math.min(a.index ?? def.tabs.length, def.tabs.length));
+      return { ...def, tabs: [...def.tabs.slice(0, at), a.tab, ...def.tabs.slice(at)] };
+    }
+    case "renameTab": {
+      const tab = def.tabs.find((t) => t.id === a.tabId);
+      const name = a.name.trim();
+      if (!tab || tab.name === name || tabNameProblem(def, name, tab.id)) return def;
+      return { ...def, tabs: def.tabs.map((t) => (t === tab ? { ...t, name } : t)) };
+    }
+    case "moveTab": {
+      const tab = def.tabs.find((t) => t.id === a.tabId);
+      if (!tab) return def;
+      const rest = def.tabs.filter((t) => t !== tab);
+      const at = Math.max(0, Math.min(a.index, rest.length));
+      const tabs = [...rest.slice(0, at), tab, ...rest.slice(at)];
+      return tabs.every((t, i) => t === def.tabs[i]) ? def : { ...def, tabs };
+    }
+    case "duplicateTab": {
+      const at = def.tabs.findIndex((t) => t.id === a.tabId);
+      const tab = def.tabs[at];
+      if (!tab || def.tabs.some((t) => t.id === a.newId) || duplicateTabProblem(def, tab.id))
+        return def;
+      const taken = new Set(def.blocks.map((b) => b.id));
+      const copies = tabBlocks(def, tab.id).map((b): Block => {
+        const id = nextId("b", taken);
+        taken.add(id);
+        return { ...copied(b), id, tabId: a.newId };
+      });
+      const copy = { ...tab, id: a.newId, name: freeTabName(def, tab.name) };
+      return {
+        ...def,
+        tabs: [...def.tabs.slice(0, at + 1), copy, ...def.tabs.slice(at + 1)],
+        blocks: [...def.blocks, ...copies],
+      };
+    }
+    case "removeTab":
+      if (def.tabs.length <= 1 || !def.tabs.some((t) => t.id === a.tabId)) return def;
+      return {
+        ...def,
+        tabs: def.tabs.filter((t) => t.id !== a.tabId),
+        blocks: def.blocks.filter((b) => b.tabId !== a.tabId),
+      };
+    case "section": {
+      const tab = def.tabs.find((t) => t.id === a.tabId);
+      if (!tab || JSON.stringify(tab.section) === JSON.stringify(a.section)) return def;
+      const { section: _old, ...rest } = tab;
+      const next = a.section ? { ...rest, section: a.section } : rest;
+      return { ...def, tabs: def.tabs.map((t) => (t === tab ? next : t)) };
     }
     case "layout": {
       const b = def.blocks[idx];

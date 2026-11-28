@@ -146,6 +146,7 @@ const run = (over: Partial<RunDetail> = {}): RunDetail => ({
       durationMs: 42,
       rowCount: 12,
       truncated: false,
+      limitedPartitions: null,
       resultOmitted: false,
       errorCode: null,
       error: null,

@@ -135,9 +135,9 @@ test("turn into follows the conversion matrix", () => {
 
 test("new table blocks start with the default row limit; charts and crosstabs do not", () => {
   const layout = { x: 0, y: 0, w: 480, h: 240 };
-  const t = newBlock("table", "b1", layout);
+  const t = newBlock("table", "b1", layout, "tab1");
   expect(t.type === "table" && t.limit).toBe(DEFAULT_TABLE_LIMIT);
-  const c = newBlock("chart", "b2", layout);
+  const c = newBlock("chart", "b2", layout, "tab1");
   expect(c.type === "chart" && c.limit).toBeUndefined();
 });
 

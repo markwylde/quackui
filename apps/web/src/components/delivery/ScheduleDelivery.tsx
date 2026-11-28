@@ -2,7 +2,7 @@ import { ALERT_OP_TEXT, alertMeasures, type FieldIndex } from "@quackui/report";
 import {
   ALERT_OPS,
   type AlertOp,
-  type Block,
+  isDataBlock,
   MAX_DELIVERIES,
   type ReportDefinition,
 } from "@quackui/shared";
@@ -135,7 +135,8 @@ export function AlertSection({
 }) {
   const ids = useId();
   const options = def.blocks
-    .map((block: Block) => ({ block, measures: alertMeasures(block, fields) }))
+    .filter(isDataBlock)
+    .map((block) => ({ block, measures: alertMeasures(block, fields) }))
     .filter((o) => o.measures.length);
   const measuresOf = (id: string) => options.find((o) => o.block.id === id)?.measures ?? [];
   const start = (blockId: string): AlertDraft => ({

@@ -7,6 +7,7 @@ import { templatePlot } from "../src/components/report/charts/templateOptions";
 const slot = (id: string, field = id) => [{ id, field }];
 const block = (chart: ChartTemplateId, bindings: ChartBlock["bindings"]) =>
   ChartBlockSchema.parse({
+    tabId: "tab1",
     id: "fixture",
     type: "chart",
     chart,

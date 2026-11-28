@@ -42,6 +42,7 @@ function checkPayload(payload: unknown): asserts payload is RenderPayload {
     typeof p.title !== "string" ||
     typeof p.producedAt !== "string" ||
     !Array.isArray(p.definition?.blocks) ||
+    !Array.isArray(p.definition?.tabs) ||
     !p.definition?.layout ||
     typeof p.blocks !== "object" ||
     typeof p.labels !== "object" ||

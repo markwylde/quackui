@@ -99,6 +99,27 @@ Colours follow the light and dark themes and can't be customised. Runs keep the 
 with. Excel files show highlights as cell styles, with a comment on each cell a rule matched; PDF and
 Print show them as on screen, in light colours; CSV holds values only.
 
+## Tabs, sections, text and images
+
+- **Tabs** split a report into pages of up to 20 blocks (10 tabs, 60 blocks in all). Reading and runs
+  show one tab at a time and keep it in the address; a tab's data is queried when it is first shown.
+  Refresh Data, runs and exports cover every tab.
+- **Sections** repeat a tab once per value of a dimension, each with only that value's data, sort, top
+  N and totals. Set them under **Section by** in Properties with nothing selected. At most 100 sections
+  show on screen and in a PDF; CSV and Excel files hold all of them, with the section as the first
+  column.
+- **Text** blocks take Markdown: headings, bold, italic, code, lists and links. HTML shows as text.
+- **Image** blocks show a PNG, JPEG or WebP uploaded to the report: at most 2 MiB and 4096 pixels per
+  side each, 50 images and 20 MiB per report. Images are stored in Postgres as uploaded, including any
+  EXIF metadata, and served only to people who can view the report. Ones neither the report nor a kept
+  run uses are deleted after a day.
+
+Agents use the browser commands `tabs.*`, `blocks.moveToTab`, `texts.*` and `images.*`; block commands
+given no `tabId` act on the active tab, and `reports.results` takes a `section` value.
+
+Older QuackUI clients can't save a report that uses any of this; the server refuses the save instead
+of dropping it.
+
 ## Calculated fields
 
 A calculation is a field defined by a formula over other fields, such as
@@ -179,7 +200,7 @@ Users created by SSO have no password until an admin sets one in File › Users.
 ## Export and print
 
 Every table, crosstab and chart can be downloaded as **CSV** or **Excel** from its menu, and a
-whole report as **Excel** (one sheet per block, plus an Information sheet) or **PDF** from the
+whole report as **Excel** (one sheet per data block, plus an Information sheet) or **PDF** from the
 Home ribbon. A finished run exports the same way, from the results it stored, without running a
 query. **Print** prints what is on screen with the browser's print dialog.
 
@@ -192,8 +213,10 @@ query. **Print** prints what is on screen with the browser's print dialog.
   cut is named `…-incomplete.csv`.
 - Text that a spreadsheet could run as a formula (`=`, `+`, `-`, `@`, …) starts with an apostrophe
   in CSV; Excel files store it as plain text and hold no formulas.
-- PDFs are drawn by the internal `renderer` service (headless Chromium). It has no published port
-  and no access to the database or your data folder, and loads nothing from the network. If it is
+- PDFs hold every tab, with its text and images. They are drawn by the internal `renderer` service
+  (headless Chromium). It has no published port and no access to the database or your data folder,
+  and loads nothing from the network: a report's images are sent with the job, which is at most 96 MB
+  (`QUACKUI_RENDERER_MAX_MB`). If it is
   down, PDF export says so and Excel and CSV keep working. Chromium's sandbox stays on; it needs
   user namespaces, so the renderer container runs without Docker's default AppArmor profile
   unless `QUACKUI_RENDERER_APPARMOR` names a host profile that allows them.

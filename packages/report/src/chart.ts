@@ -1,4 +1,5 @@
 import type { ChartBlock, QueryResult, ResultValue } from "@quackui/shared";
+import { isCut } from "./truncation.ts";
 
 export const MAX_CHART_CATEGORIES = 100;
 export const MAX_CHART_SERIES = 12;
@@ -101,7 +102,7 @@ export function chartData(block: ChartBlock, result: QueryResult): ChartData {
     truncated: allCats.length > cats.length || totalSeries > series.length,
     totalCategories: allCats.length,
     totalSeries,
-    incomplete: result.truncated,
+    incomplete: isCut(result),
     dropped,
     nonNumeric,
   };

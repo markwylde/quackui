@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { MAX_CROSSTAB_COLUMNS } from "@quackui/report";
-import { type Block, CHART_TEMPLATE_IDS, CHART_TEMPLATES, type ChartBlock } from "@quackui/shared";
+import {
+  CHART_TEMPLATE_IDS,
+  CHART_TEMPLATES,
+  type ChartBlock,
+  type DataBlock,
+} from "@quackui/shared";
 import {
   blockNotices,
   buildBlock,
@@ -119,7 +124,7 @@ describe("errors and missing data", () => {
     const chart = {
       ...block({ id: "u", type: "chart", chart: "column" }),
       unavailableChart: { reason: "template" },
-    } as Block;
+    } as DataBlock;
     const out = buildBlock(chart, 0, {
       status: "ok",
       results: { main: result([["d:c", "dimension"]], [["x"]]) },
@@ -226,7 +231,7 @@ describe("crosstab blocks", () => {
   });
 
   test("a server cut is declared even when the crosstab has Max rows", () => {
-    const top = { ...xt, limit: 1 } as Block;
+    const top = { ...xt, limit: 1 } as DataBlock;
     const cut = { ...main, truncated: true };
     const out = buildBlock(top, 0, { status: "ok", results: { main: cut } });
     expect(out.notices.map((n) => n.code)).toEqual(["query_row_limit"]);
@@ -259,7 +264,11 @@ describe("crosstab blocks", () => {
   });
 
   test("Max rows applies to the grid", () => {
-    const top = { ...xt, limit: 1, totals: { rows: false, columns: false, grand: false } } as Block;
+    const top = {
+      ...xt,
+      limit: 1,
+      totals: { rows: false, columns: false, grand: false },
+    } as DataBlock;
     const out = buildBlock(top, 0, { status: "ok", results: { main } });
     expect(out.table?.rows).toEqual([["N", 1, 2]]);
     expect(out.notices).toEqual([]);

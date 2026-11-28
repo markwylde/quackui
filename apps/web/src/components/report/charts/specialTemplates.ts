@@ -4,6 +4,7 @@ import {
   chartDateUtc,
   chartModelSeriesId,
   chartRoleFields,
+  isCut,
   valueLabel,
 } from "@quackui/report";
 import type {
@@ -104,7 +105,7 @@ export function riverTemplate(block: ChartBlock, result: QueryResult): TemplateP
   const seriesTypes = ["themeRiver"];
   const incomplete =
     "The theme river needs the complete date and stream matrix. Available rows are shown below.";
-  if (result.truncated || result.rows.length > LIMIT)
+  if (isCut(result) || result.rows.length > LIMIT)
     return { rows: [], seriesTypes, warnings: [incomplete] };
   const date = chartColumn(block, result, "date");
   const stream = chartColumn(block, result, "stream");

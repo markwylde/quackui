@@ -75,6 +75,7 @@ export const EXPORT_NOTICE_CODES = [
   "block_failed",
   /** A block has no data to export (not set up, unavailable chart, waiting for a prompt...). */
   "block_unavailable",
+  "sections_limited",
   /** A run kept no rows for the block. */
   "rows_not_kept",
   /** The caller's rows are limited by row security. */
@@ -120,7 +121,11 @@ export type ExportFact = { label: string; value: string };
 /** What a render-only page needs to draw a report (design D3). */
 export type RenderBlockData =
   | { status: "ok"; results: Partial<Record<RunPart, QueryResult>> }
-  | { status: "unavailable"; message: string };
+  /** `omitted`: a run didn't keep its rows, so its tab's sections may be incomplete. */
+  | { status: "unavailable"; message: string; omitted?: boolean };
+
+/** The largest render job in MB: results, plus a report's images (20 MiB) as base64. */
+export const RENDER_PAYLOAD_MB = 96;
 
 export type RenderPayload = {
   title: string;

@@ -1,7 +1,7 @@
 import { calculationClosure } from "@quackui/formula";
 import {
-  type Block,
   CHART_TEMPLATES,
+  type DataBlock,
   type Filter,
   isLegacyChartType,
   MAX_QUERY_FILTERS,
@@ -31,10 +31,10 @@ export type BlockSpecs = {
 };
 
 export type BlockQueries =
-  | { kind: "ready"; block: Block; specs: BlockSpecs }
-  | { kind: "incomplete"; block: Block; needs: string[] }
-  | { kind: "waiting"; block: Block; prompts: string[] }
-  | { kind: "invalid"; block: Block; message: string };
+  | { kind: "ready"; block: DataBlock; specs: BlockSpecs }
+  | { kind: "incomplete"; block: DataBlock; needs: string[] }
+  | { kind: "waiting"; block: DataBlock; prompts: string[] }
+  | { kind: "invalid"; block: DataBlock; message: string };
 
 const strip = (f: Filter): Filter => ({
   field: f.field,
@@ -76,6 +76,7 @@ export function withCalculations(
     ...spec.measures,
     ...spec.filters.map((f) => f.field),
     ...spec.sort.map((s) => s.field),
+    ...(spec.partition ? [spec.partition] : []),
   ];
   const calculations = calculationClosure(ids, report.calculations ?? []);
   return calculations.length ? { ...spec, calculations } : spec;
@@ -90,7 +91,7 @@ function split(ids: string[], fields: FieldIndex) {
 
 /** Turns a block of a report into the query specs it needs, after prompts and drill. */
 export function blockQueries(
-  original: Block,
+  original: DataBlock,
   report: ReportDefinition,
   model: ModelDefinition,
   ctx: BlockContext = {},
@@ -114,6 +115,7 @@ export function blockQueries(
       block,
       message: `This block would need ${filters.length} filters; the limit is ${MAX_QUERY_FILTERS}`,
     };
+  const partition = report.tabs.find((t) => t.id === original.tabId)?.section?.field;
   const timeZone = ctx.timeZone ?? report.timeZone;
   const spec = (
     dimensions: string[],
@@ -128,6 +130,7 @@ export function blockQueries(
         filters,
         sort,
         ...(limit !== undefined ? { limit } : {}),
+        ...(partition ? { partition } : {}),
         ...(timeZone ? { timeZone } : {}),
       },
       report,

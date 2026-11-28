@@ -25,7 +25,13 @@ export type Compiled = {
   sql: string;
   params: FilterValue[];
   columns: CompiledColumn[];
+  /** The most rows to return; the query reads one more to tell whether it was cut. */
   limit: number;
+  /**
+   * Partitioned queries: the partition's column, and whether the rows end with an extra column
+   * saying that the row's partition was cut by the per-partition limit.
+   */
+  partition?: { column: number; cutColumn: boolean };
 };
 
 const isTimestamp = (type: string | null) => !!type && /^(TIMESTAMP|DATETIME)/i.test(type.trim());
@@ -391,7 +397,19 @@ export function render(plan: Plan): Compiled {
       ),
     ].join("\n  ");
   }
-  const passCol = (k: number) => `p${passOf.get(k)}.m${k}`;
+  // With the partition as the only dimension, each value stands for an ungrouped query, whose
+  // counts are 0 (not empty) for a fact table without rows.
+  const partitionOnly = plan.spec.partitionAdded && dims.length === 1 && plan.passes.length > 1;
+  const passCol = (k: number) => {
+    const at = passOf.get(k) as number;
+    const sql = `p${at}.m${k}`;
+    const agg = (measures[k] as QMeasure).aggregation;
+    return partitionOnly &&
+      !plan.passes[at]?.latestOver &&
+      (agg === "count" || agg === "count_distinct")
+      ? `coalesce(${sql}, 0)`
+      : sql;
+  };
   const outputSql = plan.resolved.outputs.map((o) => {
     if (o.kind === "plain") return passCol(o.leaf);
     const sql = exprSql(o.expr, p, (x) => {
@@ -414,18 +432,38 @@ export function render(plan: Plan): Compiled {
     ...plan.spec.dimensions.map((id, i) => [id, i] as const),
     ...plan.spec.measures.map((id, k) => [id, dims.length + k] as const),
   ]);
-  const order = plan.spec.sort.map(
-    (s) => `c${fieldIndex.get(s.field)} ${s.dir.toUpperCase()} NULLS LAST`,
-  );
-  const sorted = new Set(plan.spec.sort.map((s) => s.field));
+  const { partition, partitionLimit } = plan.spec;
+  const sort = plan.spec.sort.filter((s) => s.field !== partition);
+  const order = sort.map((s) => `c${fieldIndex.get(s.field)} ${s.dir.toUpperCase()} NULLS LAST`);
+  const sorted = new Set(sort.map((s) => s.field));
+  if (partition !== undefined) sorted.add(partition);
   plan.spec.dimensions.forEach((id, i) => {
     if (!sorted.has(id)) order.push(`c${i} ASC NULLS LAST`);
   });
 
-  const sql = [
-    `WITH ${ctes.join(",\n")}`,
+  const partCol = partition === undefined ? null : `c${fieldIndex.get(partition)}`;
+  const rows = [
     `SELECT * FROM (\n  SELECT ${select.join(", ")}\n  ${body}\n) r`,
     where.length ? `WHERE ${where.join("\n  AND ")}` : "",
+  ].filter(Boolean);
+  let from = rows;
+  if (partCol !== null && partitionLimit !== undefined) {
+    // The limit applies within each partition, after measure filters. `cut` marks the partitions
+    // it shortened, without keeping their extra rows.
+    const inPartition = `PARTITION BY ${partCol}${order.length ? ` ORDER BY ${order.join(", ")}` : ""}`;
+    from = [
+      `SELECT ${select.map((_, i) => `c${i}`).join(", ")}, n > ${partitionLimit} AS cut FROM (`,
+      `  SELECT *, row_number() OVER (${inPartition}) AS rn, count(*) OVER (PARTITION BY ${partCol}) AS n FROM (`,
+      ...rows.map((r) => `    ${r.replaceAll("\n", "\n    ")}`),
+      "  ) f",
+      `) q WHERE rn <= ${partitionLimit}`,
+    ];
+  }
+  if (partCol !== null) order.unshift(`${partCol} ASC NULLS LAST`);
+
+  const sql = [
+    `WITH ${ctes.join(",\n")}`,
+    ...from,
     order.length ? `ORDER BY ${order.join(", ")}` : "",
     `LIMIT ${plan.spec.limit + 1}`,
   ]
@@ -448,5 +486,18 @@ export function render(plan: Plan): Compiled {
       };
     }),
   ];
-  return { sql, params: p.values, columns, limit: plan.spec.limit };
+  return {
+    sql,
+    params: p.values,
+    columns,
+    limit: plan.spec.limit,
+    ...(partition === undefined
+      ? {}
+      : {
+          partition: {
+            column: fieldIndex.get(partition) as number,
+            cutColumn: partitionLimit !== undefined,
+          },
+        }),
+  };
 }
