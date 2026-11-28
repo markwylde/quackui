@@ -1,4 +1,5 @@
 import {
+  type AlertResult,
   type QueryResult,
   ReportDefinitionReadSchema,
   type ResolvedPeriodInfo,
@@ -25,7 +26,7 @@ import {
   requireReport,
 } from "../access/index.ts";
 import { type RunAccessRow, runDataChecker } from "../access/rows.ts";
-import { type Ctx, errors, type Handler, json } from "../http.ts";
+import { type Ctx, errors, type Handler, hasRole, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 
 type RunRow = {
@@ -123,9 +124,10 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
     period_zone: string | null;
     as_of: Date | null;
     resolved_periods: unknown;
+    alert_result: unknown;
   }[] = await sql`
     SELECT answers, definition, labels, report_revision, model_id, model_version,
-      period_zone, as_of, resolved_periods
+      period_zone, as_of, resolved_periods, alert_result
     FROM report_runs WHERE id = ${id}`;
   const queries: {
     seq: number;
@@ -159,6 +161,8 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
     run: {
       ...summary(row, withheld),
       canCancel: row.requested_by === a.id || lvl >= EDIT,
+      alert: withheld ? null : parseJson<AlertResult>(e.alert_result),
+      canSend: !withheld && lvl >= EDIT && hasRole(a, "editor"),
       answers: (parseJson<RunAnswers>(e.answers) ?? {}) as RunAnswers,
       definition: ReportDefinitionReadSchema.parse(parseJson(e.definition)),
       labels: parseJson<RunLabels>(e.labels) ?? null,
@@ -332,7 +336,7 @@ export function runRoutes(handler: Handler) {
       GET: handler({ access: "viewer" }, async (ctx) => {
         const id = idParam(ctx.params, "Report");
         await requireReport(ctx.deps.sql, actor(ctx), id, "view");
-        return { schedules: await ctx.deps.schedules.list(id) };
+        return { schedules: await ctx.deps.schedules.list(id, actor(ctx)) };
       }),
       POST: handler({ access: "editor", body: ScheduleRequestSchema }, async (ctx, body) => {
         const id = idParam(ctx.params, "Report");
@@ -343,7 +347,7 @@ export function runRoutes(handler: Handler) {
           "edit",
           "You can't change this report's schedules",
         );
-        const schedule = await ctx.deps.schedules.create(id, body, ctx.user?.id ?? null);
+        const schedule = await ctx.deps.schedules.create(id, body, actor(ctx));
         return json({ schedule }, { status: 201 });
       }),
     },
@@ -363,7 +367,7 @@ export function runRoutes(handler: Handler) {
         await requireSchedule(ctx.deps.sql, actor(ctx), id);
         const guard = (tx: SQL) => requireSchedule(tx, actor(ctx), id);
         return {
-          schedule: await ctx.deps.schedules.update(id, body, ctx.user?.id ?? null, guard),
+          schedule: await ctx.deps.schedules.update(id, body, actor(ctx), guard),
         };
       }),
       DELETE: handler({ access: "editor" }, async (ctx) => {

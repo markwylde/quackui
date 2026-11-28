@@ -182,7 +182,7 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ report: ReportD
  * Measure column kinds from the version's source catalogs, so formulas over Min or Max of a
  * text or date column type-check as they will run. Sources without a catalog are left out.
  */
-async function measureKinds(
+export async function measureKinds(
   tx: SQL,
   modelId: string,
   version: number,

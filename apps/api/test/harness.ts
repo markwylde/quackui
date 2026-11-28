@@ -4,6 +4,9 @@ import { ensureBootstrapAdmin } from "../src/auth/bootstrap.ts";
 import { type OidcFetch, OidcService } from "../src/auth/oidc.ts";
 import { purgeEndedSessions, sessionPolicy } from "../src/auth/session.ts";
 import { type Config, loadConfig } from "../src/config.ts";
+import { type Network, systemNetwork } from "../src/delivery/client.ts";
+import { DestinationService } from "../src/delivery/destinations.ts";
+import { DeliveryService } from "../src/delivery/service.ts";
 import type { PdfRenderer } from "../src/export/renderer.ts";
 import { ExportService } from "../src/export/service.ts";
 import type { SampleState } from "../src/http.ts";
@@ -53,6 +56,8 @@ export type TestApp = {
   runs: RunService;
   schedules: ScheduleService;
   exports: ExportService;
+  destinations: DestinationService;
+  deliveries: DeliveryService;
   /** pg-boss, when started with `jobs: true`. */
   boss: Awaited<ReturnType<typeof startJobs>> | null;
   /** fetch against the app with a same-origin Origin header on mutating requests. */
@@ -78,6 +83,8 @@ export async function startApp(
     db?: Awaited<ReturnType<typeof freshDatabase>>;
     /** Stands in for the PDF renderer service. */
     renderer?: PdfRenderer;
+    /** Stands in for DNS and the outside world (test/fake-network.ts). */
+    network?: Network;
   } = {},
 ): Promise<TestApp & { db: Awaited<ReturnType<typeof freshDatabase>>; oidc: OidcService | null }> {
   const db = opts.db ?? (await freshDatabase());
@@ -100,9 +107,13 @@ export async function startApp(
   const sources = new SourcesService(db.sql, config, { introspectTimeoutMs: 60_000 });
   const queries = new QueryService(db.sql, config.query, sources);
   const runs = new RunService(db.sql, config.runs, queries);
-  const schedules = new ScheduleService(db.sql, runs);
+  const schedules = new ScheduleService(db.sql, runs, config.publicUrl);
   const exports = new ExportService(db.sql, config.exports, queries, opts.renderer);
-  const boss = opts.jobs ? await startJobs(db.sql, sources, queries, runs, schedules) : null;
+  const destinations = new DestinationService(db.sql, config, opts.network ?? systemNetwork);
+  const deliveries = new DeliveryService(db.sql, config, destinations, exports);
+  const boss = opts.jobs
+    ? await startJobs(db.sql, sources, queries, runs, schedules, deliveries)
+    : null;
   server.reload({
     routes: createRoutes({
       sql: db.sql,
@@ -113,6 +124,8 @@ export async function startApp(
       runs,
       schedules,
       exports,
+      destinations,
+      deliveries,
       oidc,
     }),
     fetch: () => notFound(),
@@ -152,6 +165,8 @@ export async function startApp(
     runs,
     schedules,
     exports,
+    destinations,
+    deliveries,
     boss,
     req,
     login,

@@ -51,6 +51,12 @@ const ConfigSchema = z.object({
   QUACKUI_RENDERER_URL: z.url().default("http://renderer:3100"),
   QUACKUI_RENDERER_TOKEN: z.string().min(16).optional(),
   QUACKUI_RENDERER_TOKEN_FILE: z.string().min(1).default("/run/quackui-renderer/token"),
+  QUACKUI_SECRET_KEY: z.string().optional(),
+  QUACKUI_DELIVERY_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
+  QUACKUI_DELIVERY_TIMEOUT_S: z.coerce.number().int().min(1).max(600).default(30),
+  QUACKUI_DELIVERY_MAX_ATTACHMENT_MB: z.coerce.number().int().min(1).max(100).default(10),
+  QUACKUI_DELIVERY_WEBHOOK_MAX_KB: z.coerce.number().int().min(1).max(102_400).default(1024),
+  QUACKUI_DELIVERY_ALLOWED_HOSTS: z.string().optional(),
   QUACKUI_OIDC_ISSUER: z.url().optional(),
   QUACKUI_OIDC_CLIENT_ID: z.string().min(1).optional(),
   QUACKUI_OIDC_CLIENT_SECRET: z.string().min(1).optional(),
@@ -106,6 +112,15 @@ export type ExportConfig = {
   rendererTokenFile: string;
 };
 
+export type DeliveryConfig = {
+  concurrency: number;
+  timeoutMs: number;
+  maxAttachmentBytes: number;
+  webhookMaxBytes: number;
+  /** Lower-case host names whose webhooks may use private addresses. */
+  allowedHosts: string[];
+};
+
 export type QueryConfig = {
   timeoutMs: number;
   batchTimeoutMs: number;
@@ -136,6 +151,9 @@ export type Config = {
   query: QueryConfig;
   runs: RunConfig;
   exports: ExportConfig;
+  deliveries: DeliveryConfig;
+  /** The key stored secrets are encrypted with, or null when not configured. */
+  secretKey: Uint8Array | null;
   /** Single sign-on, or null when not configured. */
   oidc: OidcConfig | null;
   passwordLogin: "all" | "admins";
@@ -202,9 +220,42 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       rendererToken: c.QUACKUI_RENDERER_TOKEN ?? null,
       rendererTokenFile: c.QUACKUI_RENDERER_TOKEN_FILE,
     },
+    deliveries: {
+      concurrency: c.QUACKUI_DELIVERY_CONCURRENCY,
+      timeoutMs: c.QUACKUI_DELIVERY_TIMEOUT_S * 1000,
+      maxAttachmentBytes: c.QUACKUI_DELIVERY_MAX_ATTACHMENT_MB * 1024 * 1024,
+      webhookMaxBytes: c.QUACKUI_DELIVERY_WEBHOOK_MAX_KB * 1024,
+      allowedHosts: parseAllowedHosts(c.QUACKUI_DELIVERY_ALLOWED_HOSTS),
+    },
+    secretKey: parseSecretKey(c.QUACKUI_SECRET_KEY),
     oidc,
     passwordLogin: c.QUACKUI_PASSWORD_LOGIN,
   };
+}
+
+function parseSecretKey(raw: string | undefined): Uint8Array | null {
+  if (raw === undefined) return null;
+  const text = raw.trim();
+  const key = /^[A-Za-z0-9+/]{43}=$/.test(text) ? Buffer.from(text, "base64") : null;
+  // Never echo the value: it may be a nearly right key.
+  if (key?.byteLength !== 32)
+    throw new ConfigError(
+      "Invalid configuration:\n  QUACKUI_SECRET_KEY: must be 32 random bytes in base64 (openssl rand -base64 32)",
+    );
+  return new Uint8Array(key);
+}
+
+function parseAllowedHosts(raw: string | undefined): string[] {
+  const hosts = (raw ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  for (const h of hosts)
+    if (!/^[a-z0-9_]([a-z0-9._-]*[a-z0-9_])?$/.test(h))
+      throw new ConfigError(
+        `Invalid configuration:\n  QUACKUI_DELIVERY_ALLOWED_HOSTS: '${h}' is not a host name`,
+      );
+  return hosts;
 }
 
 function parseOidc(c: z.infer<typeof ConfigSchema>): OidcConfig | null {

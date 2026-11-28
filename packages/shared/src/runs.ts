@@ -1,4 +1,13 @@
 import { z } from "zod";
+import {
+  ALERT_OUTCOMES,
+  ALERT_REASONS,
+  AlertResultSchema,
+  AlertSchema,
+  MAX_DELIVERIES,
+  ScheduleDeliveryRequestSchema,
+  ScheduleDeliverySchema,
+} from "./delivery.ts";
 import { FilterValueSchema, QueryResultSchema, ResolvedPeriodSchema } from "./query.ts";
 import { PromptAnswerSchema, ReportDefinitionReadSchema } from "./reports.ts";
 
@@ -97,6 +106,10 @@ export const RunDetailSchema = RunSummarySchema.extend({
   periodZone: z.string().nullable(),
   asOf: z.string().nullable(),
   resolvedPeriods: z.array(ResolvedPeriodSchema).nullable(),
+  /** The scheduled run's alert and its outcome; null when it has none or it isn't shown. */
+  alert: AlertResultSchema.nullable().optional(),
+  /** Whether the caller may send the run and read its delivery history. */
+  canSend: z.boolean().optional(),
   queries: z.array(RunQueryInfoSchema),
   logs: z.array(RunLogSchema),
 });
@@ -132,6 +145,10 @@ export const ScheduleRequestSchema = z.object({
   timezone: z.string().trim().min(1).max(100),
   answers: RunAnswersSchema.default({}),
   enabled: z.boolean().default(true),
+  /** Left out of an update, the schedule's deliveries are kept; an empty list removes them. */
+  deliveries: z.array(ScheduleDeliveryRequestSchema).max(MAX_DELIVERIES).optional(),
+  /** Left out of an update, the alert is kept; null removes it. */
+  alert: AlertSchema.nullable().optional(),
 });
 export type ScheduleRequest = z.input<typeof ScheduleRequestSchema>;
 
@@ -150,6 +167,25 @@ export const ScheduleSchema = z.object({
   owner: Person,
   /** False when the owner is disabled or can no longer edit the report's schedules. */
   ownerCanRun: z.boolean(),
+  /** Only for callers who may change the schedule. */
+  deliveries: z.array(ScheduleDeliverySchema).optional(),
+  alert: AlertSchema.nullable().optional(),
+  /** The alert in words. */
+  alertText: z.string().nullable().optional(),
+  /** Why the alert no longer fits the report or model, or null. */
+  alertProblem: z.string().nullable().optional(),
+  /** The newest outcome, only for callers who may read that run's results. */
+  lastAlert: z
+    .object({
+      runId: z.string(),
+      outcome: z.enum(ALERT_OUTCOMES),
+      reason: z.enum(ALERT_REASONS).nullable(),
+      at: z.string(),
+    })
+    .nullable()
+    .optional(),
+  /** Row security is on for the report's model, so ineligible targets get no data. */
+  restricted: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

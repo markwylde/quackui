@@ -1110,6 +1110,22 @@ describe.skipIf(!hasDb)("access control", () => {
       "POST /api/runs/:id/cancel": { kind: "item", role: "viewer" },
       "POST /api/reports/:id/export": { kind: "item", role: "viewer", body: { format: "xlsx" } },
       "POST /api/runs/:id/export": { kind: "item", role: "viewer", body: { format: "xlsx" } },
+      "GET /api/runs/:id/deliveries": { kind: "item", role: "editor" },
+      "POST /api/runs/:id/deliveries": {
+        kind: "item",
+        role: "editor",
+        body: { destinationId: "00000000-0000-4000-8000-000000000000" },
+      },
+      "POST /api/deliveries/:id/retry": { kind: "item", role: "editor" },
+      "GET /api/destinations": { kind: "open" },
+      "POST /api/destinations": { kind: "open" },
+      "PUT /api/destinations/:id": {
+        kind: "item",
+        role: "admin",
+        body: { type: "slack", name: "x" },
+      },
+      "DELETE /api/destinations/:id": { kind: "item", role: "admin" },
+      "POST /api/destinations/:id/test": { kind: "item", role: "admin", body: {} },
       "POST /api/schedules/preview": { kind: "open" },
       "PUT /api/schedules/:id": { kind: "item", role: "editor", body: sched },
       "DELETE /api/schedules/:id": { kind: "item", role: "editor" },
@@ -1151,11 +1167,17 @@ describe.skipIf(!hasDb)("access control", () => {
         await body(req(`/api/reports/${hr}/schedules`, { json: sched, cookie: app.admin }))
       ).schedule;
       const src = await sourceByPath(app, "samples/web_analytics.duckdb");
+      const [delivery] = await app.sql`
+        INSERT INTO deliveries (run_id, trigger, destination_revision, destination_name,
+          destination_type, content, status)
+        VALUES (${run.id}, 'manual', 1, 'Hook', 'webhook', '{}'::jsonb, 'failed') RETURNING id`;
       const g = await group("Hidden group");
       const visibleFolder = (await folderList(ed.cookie)).find((x) => x.kind === "private")?.id;
       const hidden: Record<string, string> = {
         "/api/reports/": hr,
         "/api/runs/": run.id,
+        "/api/deliveries/": delivery.id,
+        "/api/destinations/": crypto.randomUUID(),
         "/api/schedules/": s.id,
         "/api/models/": hiddenModel,
         "/api/sources/": src.id,
