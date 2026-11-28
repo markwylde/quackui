@@ -39,7 +39,10 @@ export function CalculationEditor({
   readOnly,
   refusal,
   onDelete,
+  kinds,
 }: {
+  /** Measure column kinds from the source catalogs, when known. */
+  kinds?: Record<string, "text" | "number" | "date" | "boolean" | null>;
   /** Offers Delete; returns a refusal message when it can't be deleted (for example, in use). */
   onDelete?: () => string | undefined;
   model: ModelDefinition;
@@ -79,9 +82,10 @@ export function CalculationEditor({
   const selfId = initial?.id ?? "__draft__";
   const result = useMemo(() => {
     if (!text.trim()) return null;
-    const analyzer = new Analyzer(modelEnv(base, { extra }), labelResolver(fields));
+    const env = modelEnv(base, { extra, columnKind: (m) => kinds?.[m.id] ?? null });
+    const analyzer = new Analyzer(env, labelResolver(fields));
     return analyzer.check(text, role, selfId);
-  }, [text, role, base, extra, fields, selfId]);
+  }, [text, role, base, extra, fields, selfId, kinds]);
   const trimmed = label.trim();
   const labelClash = fields.some(
     (f) => f.id !== initial?.id && f.label.trim().toLowerCase() === trimmed.toLowerCase(),
@@ -208,7 +212,10 @@ export function CalculationEditor({
                 {role === "measure" ? "Measure" : "Dimension"} · {KIND_LABEL[result.analysis.kind]}
               </span>
             ) : (
-              <span className="text-bad">{result.error.message}</span>
+              <span className="text-bad">
+                {result.error.message}
+                {text.trim() ? ` (at character ${result.error.start + 1})` : ""}
+              </span>
             )}
           </p>
         </div>

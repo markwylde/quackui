@@ -84,8 +84,17 @@ export function useDimensionValues(modelId: string, field: string, enabled: bool
     { dimensions: [field], measures: [], filters: [], sort: [{ field, dir: "asc" }], limit: 500 },
     { calculations: [...calculations] },
   );
+  // The open model version (shared with the report's own query): a new version, such as an
+  // edited model calculation, lists fresh values.
+  const model = useQuery({
+    queryKey: ["model", modelId],
+    queryFn: () => api.getModel(modelId),
+    staleTime: Number.POSITIVE_INFINITY,
+    enabled,
+  });
+  const version = model.data?.model.currentVersion ?? null;
   return useQuery({
-    queryKey: ["values", modelId, field, spec.calculations ?? null],
+    queryKey: ["values", modelId, version, field, spec.calculations ?? null],
     enabled,
     staleTime: 5 * 60_000,
     queryFn: async ({ signal }) => {

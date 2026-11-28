@@ -102,7 +102,11 @@ function changeLocalBinding(
   alias?: string,
   base?: ModelDefinition,
 ): MergeDraft {
-  const definition = emptyModelDefinition();
+  const definition: ModelDefinition = {
+    ...emptyModelDefinition(),
+    // Calculations reference fields by id, never aliases, so they carry over unchanged.
+    ...(draft.definition.calculations ? { calculations: draft.definition.calculations } : {}),
+  };
   const rewrite = (ref: TableRef): TableRef =>
     alias && ref.alias === binding.alias ? { ...ref, alias } : ref;
   const baseItems = base && new Map(modelItems(base).map((entry) => [entry.item.id, entry]));

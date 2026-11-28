@@ -209,7 +209,7 @@ export function ReportEditing({
     notify(next ? `Saved ${next.label}` : "Calculation deleted");
     return undefined;
   };
-  const problems = useMemo(() => validateReport(def, model), [def, model]);
+  const problems = useMemo(() => validateReport(def, model, kinds), [def, model, kinds]);
   const calcProblems = useMemo(
     () => new Map(problems.filter((p) => p.itemId).map((p) => [p.itemId as string, p.message])),
     [problems],
@@ -868,6 +868,7 @@ export function ReportEditing({
           model={model}
           scope="report"
           others={calcs}
+          kinds={kinds}
           initial={editingCalc === "new" ? undefined : editingCalc}
           readOnly={editingModelCalc}
           onSave={(c) => editCalculation(c.id, c)}

@@ -19,6 +19,7 @@ import {
   blockZones,
   type FieldIndex,
   type FieldInfo,
+  type MeasureKinds,
   reportFieldIndex,
   ZONE_LABEL,
   ZONE_ROLE,
@@ -183,8 +184,13 @@ export function fieldUses(def: ReportDefinition, id: string, label: (id: string)
   return uses;
 }
 
-export function validateReport(def: ReportDefinition, model: ModelDefinition): ReportProblem[] {
-  const fields = reportFieldIndex(model, def);
+export function validateReport(
+  def: ReportDefinition,
+  model: ModelDefinition,
+  /** Measure column kinds from the source catalogs, when known (formulas type-check by them). */
+  kinds?: MeasureKinds,
+): ReportProblem[] {
+  const fields = reportFieldIndex(model, def, kinds);
   const problems: ReportProblem[] = calculationProblems(def, model, fields);
   const add = (p: ReportProblem) => problems.push(p);
 
@@ -352,4 +358,34 @@ export function validateBlock(block: Block, fields: Map<string, FieldInfo>): Rep
     if (bad) add({ ...bad, itemId: f.field });
   }
   return problems;
+}
+
+/**
+ * Report calculations kept under the same id whose role or result type changed while the new
+ * definition still uses them: refused on save, as the editor refuses them (with the uses).
+ */
+export function calculationChangeProblems(
+  previous: Pick<ReportDefinition, "calculations"> | undefined,
+  next: ReportDefinition,
+  model: ModelDefinition,
+  kinds?: MeasureKinds,
+): ReportProblem[] {
+  const before = new Map((previous?.calculations ?? []).map((c) => [c.id, c]));
+  if (!before.size || !next.calculations?.length) return [];
+  const old = reportFieldIndex(model, previous ?? {}, kinds);
+  const now = reportFieldIndex(model, next, kinds);
+  const out: ReportProblem[] = [];
+  for (const c of next.calculations) {
+    const was = before.get(c.id) && old.get(c.id);
+    const is = now.get(c.id);
+    if (!was || !is || (was.role === is.role && was.kind === is.kind)) continue;
+    const uses = fieldUses(next, c.id, (id) => now.get(id)?.label ?? id);
+    if (!uses.length) continue;
+    out.push({
+      code: "calculation_in_use",
+      itemId: c.id,
+      message: `"${c.label}" is used by ${uses.join(", ")}, so its role and result type can't change`,
+    });
+  }
+  return out;
 }

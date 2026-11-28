@@ -275,6 +275,18 @@ const Description = z.string().trim().max(2000).nullable().optional();
 const WriteFeaturesSchema = z.array(z.string().min(1).max(64)).max(64).optional();
 export const CLIENT_WRITE_FEATURES: string[] = [...WRITE_FEATURES];
 
+/** Free text and values in a definition: never field references. */
+const TEXT_KEYS = new Set(["title", "label", "description", "name", "values", "prompt", "text"]);
+
+/** True when any string in a field-reference position names a model calculation. */
+function refersToModelCalc(v: unknown, key?: string): boolean {
+  if (key && TEXT_KEYS.has(key)) return false;
+  if (typeof v === "string") return v.startsWith("mc:");
+  if (Array.isArray(v)) return v.some((x) => refersToModelCalc(x));
+  const r = record(v);
+  return !!r && Object.entries(r).some(([k, x]) => refersToModelCalc(x, k));
+}
+
 /** Write features a stored or submitted definition uses, read from raw JSON. */
 export function writeFeaturesUsed(definition: unknown): string[] {
   const def = record(definition);
@@ -284,8 +296,8 @@ export function writeFeaturesUsed(definition: unknown): string[] {
   const usesPeriod =
     filters(def.filters).some((f) => record(f)?.op === "in_period") ||
     blocks.some((b) => filters(record(b)?.filters).some((f) => record(f)?.op === "in_period"));
-  // Report calculations, or any reference to a model calculation (`mc:` ids).
-  const usesCalcs = filters(def.calculations).length > 0 || /"mc:/.test(JSON.stringify(definition));
+  // Report calculations, or any field reference to a model calculation (`mc:` ids).
+  const usesCalcs = filters(def.calculations).length > 0 || refersToModelCalc(definition);
   return [
     ...(usesPeriod || def.timeZone !== undefined ? ["relativeDates"] : []),
     ...(usesCalcs ? ["calculations"] : []),

@@ -347,7 +347,7 @@ export function resolve(
       const agg = id.slice(tilde + 1) as Aggregation;
       const a = calcAnalysis(baseCalc.id);
       const okAgg =
-        (AGGREGATION_LABEL as Record<string, string>)[agg] !== undefined &&
+        Object.hasOwn(AGGREGATION_LABEL, agg) &&
         a?.role === "dimension" &&
         (a.kind === "number" || (agg !== "sum" && agg !== "avg"));
       if (a && !okAgg) {
@@ -361,7 +361,10 @@ export function resolve(
       }
       const m = exprMeasure(baseCalc.id, a, agg);
       resolved.dimensionMeasureIds.add(m.id);
-      resolved.outputs.push({ kind: "plain", leaf: addPass(m) });
+      const leaf = addPass(m);
+      // Requested directly too: errors about it name the measure, not a calculation.
+      resolved.owners.delete(leaf);
+      resolved.outputs.push({ kind: "plain", leaf });
       continue;
     }
     const m = lookupMeasure(id);
@@ -374,7 +377,10 @@ export function resolve(
       resolved.outputs.push({ kind: "plain", leaf: -1 });
       continue;
     }
-    resolved.outputs.push({ kind: "plain", leaf: addPass(m) });
+    const leaf = addPass(m);
+    // Requested directly too: errors about it name the measure, not a calculation.
+    resolved.owners.delete(leaf);
+    resolved.outputs.push({ kind: "plain", leaf });
   }
   for (const item of [...resolved.dims, ...resolved.measures]) {
     const column = "column" in item ? item.column : null;
@@ -387,12 +393,6 @@ export function resolve(
     add(
       "too_large",
       `This query's calculations need more than ${CALC_LIMITS.hiddenLeaves} aggregates`,
-    );
-  const ops = [...usedCalcs.values()].reduce((n, a) => n + a.ops, 0);
-  if (ops > CALC_LIMITS.queryOps)
-    add(
-      "too_large",
-      `This query's calculations are too large: over ${CALC_LIMITS.queryOps} operations`,
     );
 
   /** Kind of a requested measure, for filters. */
@@ -502,6 +502,49 @@ export function resolve(
     if (d) resolved.dimFilters.push({ dim: d, filter: f });
     else resolved.measureFilters.push({ index: mIndex, ...outputKind(mIndex), filter: f });
   }
+  // After filters, so calculations used only to filter count too.
+  // Columns read row by row inside calculations, so a dropped column is a problem, not a
+  // DuckDB error.
+  const missing = new Set<string>();
+  const walk = (e: Expr, owner: string) => {
+    switch (e.t) {
+      case "dim":
+      case "rowcol": {
+        const item = e.t === "dim" ? dimById.get(e.id) : measureById.get(e.measure);
+        const column = item?.column;
+        if (item && column && !columnType(catalogs, item.table, column) && !missing.has(item.id)) {
+          missing.add(item.id);
+          add(
+            "missing_column",
+            `Column ${column} of "${item.label}", used by "${labelOf(owner)}", no longer exists`,
+            owner,
+          );
+        }
+        return;
+      }
+      case "neg":
+      case "not":
+        return walk(e.arg, owner);
+      case "bin":
+        walk(e.left, owner);
+        return walk(e.right, owner);
+      case "fn":
+        for (const x of e.args) walk(x, owner);
+        return;
+      default:
+        return;
+    }
+  };
+  for (const [id, a] of usedCalcs) {
+    walk(a.expr, id);
+    for (const leaf of a.leaves.values()) if (leaf.kind === "aggregate") walk(leaf.of, id);
+  }
+  const ops = [...usedCalcs.values()].reduce((n, a) => n + a.ops, 0);
+  if (ops > CALC_LIMITS.queryOps)
+    add(
+      "too_large",
+      `This query's calculations are too large: over ${CALC_LIMITS.queryOps} operations`,
+    );
 
   const sorted = new Set<string>();
   for (const s of spec.sort) {

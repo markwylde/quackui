@@ -110,6 +110,8 @@ export function identityProblems(
     ...def.hierarchies.map((h) => h.id),
     ...(scope === "report" ? (def.calculations ?? []).map((c) => c.id) : []),
   ]);
+  // `<id>~<aggregation>` names an aggregation of `<id>`, so no model id may already read so.
+  for (const id of [...taken]) if (id.includes("~")) taken.add(id.slice(0, id.lastIndexOf("~")));
   const problems: IdProblem[] = [];
   const seen = new Set<string>();
   for (const c of calcs) {

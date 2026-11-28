@@ -73,6 +73,7 @@ import {
   draftResult,
   fieldNotes,
   fieldResults,
+  formulaLanguageNotes,
   layoutNotes,
   periodNotes,
   reportBlockResult,
@@ -231,6 +232,7 @@ const calculationInput = z.strictObject({
   description: z.string().max(1000).optional(),
 });
 const calculationNotes = [
+  ...formulaLanguageNotes,
   "Formulas name fields in brackets by ID or by label (labels are stored as IDs). Model calculations (mc:) are read-only here.",
   "Changes are one undoable edit. Deleting, or changing the role or result type of, a calculation in use is refused with its uses.",
 ];

@@ -152,6 +152,8 @@ test("resolves competing source aliases before fields and rewrites only local re
     semanticItemKey({ kind: "dimensions", item: lookupMonth }, local.definition, local.sources),
   );
 
+  const kept = { id: "mc:kept", label: "Kept", role: "measure" as const, formula: "1" };
+  for (const d of [base, local, published]) d.definition.calculations = [kept];
   const first = mergeModelDrafts(base, local, published);
   const conflict = first.conflicts[0];
   if (!conflict) throw new Error("Expected a source alias collision");
@@ -163,11 +165,14 @@ test("resolves competing source aliases before fields and rewrites only local re
   expect(discarded.draft.review?.offered).toEqual([]);
   expect(discarded.draft.review?.dismissed).toEqual([]);
   expect(discarded.conflicts).toEqual([]);
+  // Remapping aliases never drops calculations.
+  expect(discarded.draft.definition.calculations).toEqual([kept]);
 
   const restored = mergeModelDrafts(base, local, published, {
     [conflict.key]: { alias: "local_lookup" },
   });
   expect(restored.conflicts).toEqual([]);
+  expect(restored.draft.definition.calculations).toEqual([kept]);
   expect(restored.draft.definition.joins[0]?.to.table.alias).toBe("local_lookup");
   expect(restored.draft.definition.dimensions).toContainEqual(lookupDay);
   expect(restored.draft.definition.dimensions).toContainEqual(

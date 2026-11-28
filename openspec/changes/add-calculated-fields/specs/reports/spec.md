@@ -10,7 +10,7 @@ Editors and admins SHALL be able to create, edit and delete a report's own calcu
 - **THEN** the table shows each category's margin percentage, and Reading shows the same after saving
 
 ### Requirement: Calculations behave as fields
-A calculation SHALL be usable wherever a field of its role and type is, including blocks, filters, prompts and their value lists, sorts, column settings, chart bindings, runs and alerts. A numeric dimension calculation SHALL offer numeric dimension aggregations. A measure calculation SHALL offer no aggregation choice and SHALL be non-additive.
+A calculation SHALL be usable wherever a field of its role and type is, including blocks, filters, prompts and their value lists, sorts, column settings, chart bindings and runs. A numeric dimension calculation SHALL offer numeric dimension aggregations. A measure calculation SHALL offer no aggregation choice and SHALL be non-additive.
 
 #### Scenario: Filter by a price band
 - **WHEN** a report filter is Price band in (Premium)

@@ -179,6 +179,8 @@ describe("editing", () => {
     expect(asDim.ok).toBe(false);
     const relabel = calculationEdit(r, model, "rc:margin", { ...margin, label: "Per customer" });
     expect(relabel.ok).toBe(true);
+    const two = report({ calculations: [margin, double], blocks: [] });
+    expect(calculationEdit(two, model, "rc:margin", { ...margin, label: "double" }).ok).toBe(false);
     const bad = calculationEdit(r, model, "rc:new", calc("rc:new", "measure", "[m:gone]", "New"));
     expect(bad.ok).toBe(false);
     const added = calculationEdit(r, model, "rc:band", band);

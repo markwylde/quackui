@@ -80,3 +80,11 @@ export const reportBlockResult = {
   relatedCommands: ["reports.fields", "reports.inspectDraft"],
   notes: fieldNotes,
 };
+
+/** The formula language, for calculation command help. */
+export const formulaLanguageNotes = [
+  'Language: numbers, "text", true, false, null, date("YYYY-MM-DD"); + - * /; = != < <= > >=; and, or, not; functions if, coalesce, nullif, is_null, abs, round, floor, ceil, concat, upper, lower, trim, length, substring, contains, year, quarter, month, day, days_between; sum, avg, min, max, count, count_distinct over row values; row([measure]) reads a measure\'s value on each row.',
+  "Division by zero and non-finite results are empty. Formulas never become SQL.",
+  'Dimension example (row by row): if([List price] >= 100, "Premium", "Standard").',
+  "Measure example (after aggregation): [Margin] / [Net amount] * 100.",
+];

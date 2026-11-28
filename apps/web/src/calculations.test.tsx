@@ -133,3 +133,11 @@ describe("field tree", () => {
     expect(added).toHaveBeenCalled();
   });
 });
+
+describe("model edits", () => {
+  test("removing a table or source keeps calculations, to be flagged rather than lost", async () => {
+    const { removeAlias, removeTable } = await import("./components/model/edit");
+    expect(removeTable(model, "t:s").calculations).toEqual(model.calculations);
+    expect(removeAlias(model, "s").calculations).toEqual(model.calculations);
+  });
+});

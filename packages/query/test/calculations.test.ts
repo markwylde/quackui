@@ -288,6 +288,49 @@ describe("checks", () => {
     expect(Array.isArray(p) && p[0]?.message).toContain("too large");
   });
 
+  test("arguments rendered more than once can't grow the SQL without bound", async () => {
+    const f = await edgeModel();
+    const calcs = [rc("s0", "dimension", "length([d:pname])")];
+    for (let i = 1; i < 10; i++)
+      calcs.push(rc(`s${i}`, "dimension", `length(substring("abc", [rc:s${i - 1}]))`));
+    const started = performance.now();
+    const p = problems(f, { dimensions: ["rc:s9"], calculations: calcs });
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(Array.isArray(p) && p[0]?.code).toBe("calculation_too_large");
+  });
+
+  test("calculations used only in filters count toward the query's size", async () => {
+    const f = await edgeModel();
+    // Each is within its own limits; together they pass the query-wide budget.
+    const big = Array.from({ length: 150 }, () => "[d:pname]").join(",");
+    const calcs = Array.from({ length: 12 }, (_, i) =>
+      rc(`f${i}`, "dimension", `length(concat(${big}))`),
+    );
+    const p = problems(f, {
+      measures: ["m:qty"],
+      calculations: calcs,
+      filters: calcs.map((c) => ({ field: c.id, op: "gt", values: [0] })),
+    });
+    expect(Array.isArray(p) && p.map((x) => x.code)).toContain("too_large");
+  });
+
+  test("a dropped column behind a calculation is a problem, not a DuckDB error", async () => {
+    const f = await edgeModel();
+    const d = f.def.dimensions.find((x) => x.id === "d:pname");
+    if (!d) throw new Error("d:pname");
+    const catalogs = structuredClone(f.catalogs);
+    for (const t of catalogs[d.table.alias]?.catalog.tables ?? [])
+      if (t.name === d.table.table) t.columns = t.columns.filter((c) => c.name !== d.column);
+    const c = rc("u", "dimension", "upper([d:pname])");
+    const out = compile(
+      f.def,
+      catalogs,
+      QuerySpecSchema.parse({ dimensions: [c.id], calculations: [c] }),
+      { maxRows: 10, rowFilter: UNRESTRICTED },
+    );
+    expect("problems" in out && out.problems.map((p) => p.code)).toContain("missing_column");
+  });
+
   test("the cache key input follows the formula", () => {
     const a = normalise(
       QuerySpecSchema.parse({ measures: ["rc:a"], calculations: [rc("a", "measure", "[m:qty]")] }),

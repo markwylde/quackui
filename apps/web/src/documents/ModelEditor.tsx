@@ -267,6 +267,7 @@ export function ModelEditor({
         );
         const kept = (item: { id: string }) => !oldIds.has(item.id);
         definition = {
+          ...definition,
           tables: definition.tables.filter(kept),
           dimensions: definition.dimensions.filter(kept),
           measures: definition.measures.filter(kept),
@@ -1019,6 +1020,7 @@ export function ModelEditor({
                 def={def}
                 problemsFor={problemsFor}
                 onChange={setDef}
+                catalogs={catalogs}
                 editing={editingCalc}
                 setEditing={setEditingCalc}
               />
@@ -1320,7 +1322,9 @@ function ModelCalculations({
   onChange,
   editing,
   setEditing,
+  catalogs,
 }: {
+  catalogs: SourceCatalogs | null;
   def: ModelDefinition;
   problemsFor: (id: string) => string[];
   onChange: (d: ModelDefinition) => void;
@@ -1328,6 +1332,19 @@ function ModelCalculations({
   setEditing: (c: Calculation | "new" | null) => void;
 }) {
   const calcs = def.calculations ?? [];
+  // Column kinds of measures, so Min or Max of text or dates type-check as they will run.
+  const kinds = useMemo(() => {
+    const out: Record<string, ReturnType<typeof kindOfType>> = {};
+    for (const m of def.measures) {
+      if (m.column === null) continue;
+      const table = catalogs?.[m.table.alias]?.catalog.tables.find(
+        (t) => t.schema === m.table.schema && t.name === m.table.table,
+      );
+      const col = table?.columns.find((c) => c.name === m.column);
+      if (col) out[m.id] = kindOfType(col.type);
+    }
+    return out;
+  }, [def.measures, catalogs]);
   const put = (c: Calculation) => {
     const next = calcs.some((x) => x.id === c.id)
       ? calcs.map((x) => (x.id === c.id ? c : x))
@@ -1354,6 +1371,7 @@ function ModelCalculations({
         <CalculationEditor
           model={def}
           scope="model"
+          kinds={kinds}
           initial={editing === "new" ? undefined : editing}
           onSave={put}
           onClose={() => setEditing(null)}

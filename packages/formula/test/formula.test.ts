@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { Measure } from "@quackui/shared";
 import {
   Analyzer,
   calculationClosure,
@@ -316,6 +317,14 @@ describe("identity and labels", () => {
       ["mc:wrong", "calculation_id"],
       ["rc:ok", "duplicate_id"],
     ]);
+    // A model id that reads as an aggregation of the calculation's id is taken too.
+    const odd = {
+      ...model,
+      measures: [...model.measures, { ...(model.measures[0] as Measure), id: "rc:price~sum" }],
+    };
+    expect(identityProblems([calc("rc:price", "measure", "[m:net]")], odd, "report")).toHaveLength(
+      1,
+    );
   });
 
   test("ids to labels and back; relabelling keeps references", () => {

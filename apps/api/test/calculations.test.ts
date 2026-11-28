@@ -272,6 +272,24 @@ describe.skipIf(!hasDb)("calculations API", () => {
     });
     expect(old.status).toBe(409);
 
+    // An in-use calculation can't change its result type under the same id.
+    const retyped = await app.req(`/api/reports/${report.id}`, {
+      method: "PUT",
+      json: {
+        name: "Calcs",
+        revision: report.revision,
+        writeFeatures: FEATURES,
+        definition: {
+          ...definition,
+          calculations: [{ ...margin }, { ...band, formula: `[${listPrice}] * 2` }],
+        },
+      },
+      cookie: editor,
+    });
+    expect(retyped.status).toBe(400);
+    const retypeProblems = (await readJson(retyped)).error.details.problems as { code: string }[];
+    expect(retypeProblems.map((p) => p.code)).toContain("calculation_in_use");
+
     // A run keeps the calculation's values and labels with the run.
     const started = await app.req(`/api/reports/${report.id}/runs`, {
       json: { answers: {} },

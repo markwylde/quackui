@@ -43,7 +43,7 @@ const calc = await window.quack.invoke("reports.setCalculation", {
 await window.quack.invoke("tables.add", { docId, fieldIds: [calc.value.id] });
 ```
 
-Formulas name fields in brackets by ID or label; they are stored with IDs. Each change is one undoable edit. `reports.deleteCalculation` refuses a calculation that blocks, filters or other calculations use, and lists those uses. Model calculations (`mc:` IDs) appear in `reports.fields` but are changed only in the model editor.
+Formulas name fields in brackets by ID or label; they are stored with IDs. Each change is one undoable edit. `reports.deleteCalculation` refuses a calculation that blocks, filters or other calculations use, and lists those uses. Model calculations (`mc:` IDs) appear in `reports.fields`; admins change them in the model editor with `models.checkFormula`, `models.setCalculation` and `models.deleteCalculation`, then `models.save`.
 
 ## Pending decisions
 

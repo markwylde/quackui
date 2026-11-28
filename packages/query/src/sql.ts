@@ -89,6 +89,16 @@ function filterSql(
   }
 }
 
+/** Longest SQL one calculation may render to; repeated arguments can't grow past it. */
+export const MAX_EXPR_SQL = 200_000;
+
+/** A calculation whose SQL would be too large; `compile` reports it as a problem. */
+export class ExprTooLarge extends Error {
+  constructor() {
+    super("This calculation is too large to run; simplify its formula");
+  }
+}
+
 /**
  * Renders a formula expression. `leaf` gives the SQL of an expanded reference: a column on a
  * row, or a pass measure in the outer query. Numbers are DOUBLE, division by zero is empty, and
@@ -100,6 +110,12 @@ export function exprSql(
   leaf: (e: Extract<Expr, { t: "dim" | "rowcol" | "leaf" }>) => string,
 ): string {
   const go = (x: Expr): string => {
+    const sql = node(x);
+    // Checked per node, so a nested repeat aborts before it can grow large.
+    if (sql.length > MAX_EXPR_SQL) throw new ExprTooLarge();
+    return sql;
+  };
+  const node = (x: Expr): string => {
     switch (x.t) {
       case "lit":
         if (x.value === null) return "NULL";

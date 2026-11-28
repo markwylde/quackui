@@ -1,4 +1,16 @@
 import {
+  Analyzer,
+  baseId,
+  labelResolver,
+  modelEnv,
+  namedFields,
+  referencedIds,
+  toIds,
+} from "@quackui/formula";
+import {
+  CALC_LIMITS,
+  type Calculation,
+  CalculationSchema,
   DimensionSchema,
   HierarchySchema,
   JoinSchema,
@@ -8,12 +20,14 @@ import {
   type ModelDetailResponse,
   ModelSourceBindingSchema,
   ModelTableSchema,
+  newCalculationId,
 } from "@quackui/shared";
 import { flushSync } from "react-dom";
 import { z } from "zod";
 import type { Draft } from "@/documents/ModelEditor";
 import { commandBinding, commandsFor } from "./binding";
 import { CommandError } from "./commands";
+import { formulaLanguageNotes } from "./report-help";
 import { getBrowserWorkspace } from "./workspace";
 
 const itemSchemas = {
@@ -222,6 +236,143 @@ define(
       }),
     );
     return sources;
+  },
+);
+const role = z.enum(["dimension", "measure"]);
+const calculationNotes = [
+  ...formulaLanguageNotes,
+  "Formulas name fields in brackets by ID or label; they are stored with IDs (mc: calculation IDs).",
+  "Deleting a calculation another model calculation uses is refused. Reports that use one are flagged when the model is saved.",
+];
+define(
+  "models.checkFormula",
+  doc.extend({ formula: z.string().max(CALC_LIMITS.formulaChars), role }),
+  "Check a model formula",
+  {
+    description: "The result type, or the problem and where it is",
+    schema: z.union([
+      z.object({ ok: z.literal(true), kind: z.enum(["text", "number", "date", "boolean"]) }),
+      z.object({ ok: z.literal(false), message: z.string(), start: z.number(), end: z.number() }),
+    ]),
+    relatedCommands: ["models.setCalculation", "models.inspectDraft"],
+    notes: calculationNotes,
+  },
+  "Reads the draft; changes nothing",
+  { docId, formula: "[Net amount] / [Quantity]", role: "measure" },
+  (context, { docId, formula, role }) => {
+    target(context, docId);
+    const def = context.draft.definition;
+    const r = new Analyzer(modelEnv(def), labelResolver(namedFields(def))).check(formula, role);
+    return r.ok
+      ? { ok: true as const, kind: r.analysis.kind }
+      : { ok: false as const, message: r.error.message, start: r.error.start, end: r.error.end };
+  },
+);
+define(
+  "models.setCalculation",
+  doc.extend({
+    calculation: z.strictObject({
+      id: z
+        .string()
+        .regex(/^mc:[^~]+$/)
+        .optional()
+        .describe("An existing model calculation to replace; omit to create one"),
+      label: z.string().trim().min(1).max(200),
+      role,
+      formula: z.string().min(1).max(CALC_LIMITS.formulaChars),
+      description: z.string().max(1000).optional(),
+    }),
+  }),
+  "Create or change a model calculation",
+  {
+    description: "The calculation as stored",
+    schema: CalculationSchema,
+    relatedCommands: ["models.checkFormula", "models.deleteCalculation", "models.save"],
+    notes: calculationNotes,
+  },
+  "Changes the draft; refused when the formula has a problem",
+  {
+    docId,
+    calculation: { label: "Net per unit", role: "measure", formula: "[Net amount] / [Quantity]" },
+  },
+  (context, { docId, calculation: input }) => {
+    target(context, docId);
+    const def = context.draft.definition;
+    const calcs = def.calculations ?? [];
+    if (input.id && !calcs.some((c) => c.id === input.id))
+      throw new CommandError("not_found", "Calculation is not in this model.");
+    if (!input.id && calcs.length >= CALC_LIMITS.modelCalculations)
+      throw new CommandError(
+        "calculation_refused",
+        `A model can have at most ${CALC_LIMITS.modelCalculations} calculations`,
+      );
+    const fold = (x: string) => x.trim().toLowerCase();
+    const others = [...def.dimensions, ...def.measures, ...calcs].filter((x) => x.id !== input.id);
+    if (others.some((x) => fold(x.label) === fold(input.label)))
+      throw new CommandError(
+        "calculation_refused",
+        `Another field is already called "${input.label}"`,
+      );
+    const rest = { ...def, calculations: calcs.filter((c) => c.id !== input.id) };
+    const formula = toIds(input.formula, namedFields(rest));
+    if (formula === null) throw new CommandError("invalid_formula", "This formula can't be read.");
+    const taken = new Set([
+      ...def.tables.map((t) => t.id),
+      ...def.joins.map((j) => j.id),
+      ...def.hierarchies.map((h) => h.id),
+      ...others.map((x) => x.id),
+    ]);
+    const next: Calculation = {
+      id: input.id ?? newCalculationId("mc:", input.label, taken),
+      label: input.label,
+      role: input.role,
+      formula,
+      ...(input.description ? { description: input.description } : {}),
+    };
+    const checked = new Analyzer(modelEnv(rest)).check(formula, input.role, next.id);
+    if (!checked.ok) throw new CommandError("invalid_formula", checked.error.message);
+    const calculations = input.id
+      ? calcs.map((c) => (c.id === input.id ? next : c))
+      : [...calcs, next];
+    flushSync(() => context.update({ ...context.draft, definition: { ...def, calculations } }));
+    return next;
+  },
+);
+define(
+  "models.deleteCalculation",
+  doc.extend({ calculationId: z.string().min(1) }),
+  "Delete a model calculation",
+  {
+    description: "The deleted calculation's ID",
+    schema: z.object({ calculationId: z.string() }),
+    relatedCommands: ["models.inspectDraft", "models.setCalculation"],
+    notes: calculationNotes,
+  },
+  "Changes the draft; refused while another model calculation uses it",
+  { docId, calculationId: "mc:net_per_unit" },
+  (context, { docId, calculationId }) => {
+    target(context, docId);
+    const def = context.draft.definition;
+    const calcs = def.calculations ?? [];
+    if (!calcs.some((c) => c.id === calculationId))
+      throw new CommandError("not_found", "Calculation is not in this model.");
+    const users = calcs.filter(
+      (c) =>
+        c.id !== calculationId && referencedIds(c.formula).some((r) => baseId(r) === calculationId),
+    );
+    if (users.length)
+      throw new CommandError("calculation_refused", "Other calculations use this one.", {
+        uses: users.map((c) => c.label),
+      });
+    const rest = calcs.filter((c) => c.id !== calculationId);
+    const { calculations: _old, ...without } = def;
+    flushSync(() =>
+      context.update({
+        ...context.draft,
+        definition: rest.length ? { ...def, calculations: rest } : without,
+      }),
+    );
+    return { calculationId };
   },
 );
 define(

@@ -535,6 +535,15 @@ export function calculationEdit(
       message: `A report can have at most ${CALC_LIMITS.reportCalculations} calculations`,
       uses: [],
     };
+  const fold = (x: string) => x.trim().toLowerCase();
+  const clash = [
+    ...model.dimensions,
+    ...model.measures,
+    ...(model.calculations ?? []),
+    ...calculations.filter((c) => c.id !== next.id),
+  ].find((x) => x.id !== next.id && fold(x.label) === fold(next.label));
+  if (clash)
+    return { ok: false, message: `Another field is already called "${clash.label}"`, uses: [] };
   const after = reportFieldIndex(model, { calculations }, kinds);
   const checked = after.check(next.id);
   if (!checked?.ok)

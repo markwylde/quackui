@@ -110,3 +110,10 @@ Each scheduled run SHALL record its alert, outcome and any reason. The run docum
 #### Scenario: Outside recipient without row security
 - **WHEN** an alert fires on a model without row security for a user who may not read the run
 - **THEN** their message carries a link and no condition, outcome or values
+
+### Requirement: Alerts on calculations (from add-calculated-fields)
+An alert condition SHALL accept a calculated field of a matching role and type wherever it accepts a model field, and SHALL evaluate the calculation as it was saved with the report or model version the run used.
+
+#### Scenario: Margin alert
+- **WHEN** an alert fires when Margin % is below 10 and a run's Margin % is 8
+- **THEN** the alert delivers, naming Margin %

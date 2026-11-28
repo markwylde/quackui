@@ -46,3 +46,7 @@ Requires changes 1–4 (folders and permissions, row-level security, OIDC SSO, r
 ## 8. Relative date periods
 
 - [ ] 8.1 (from add-relative-date-filters 4.2) State dates only in data-carrying messages; verify delivery tests for full and link-only messages and that a moving period keeps `on_change` state
+
+## 9. Calculated fields
+
+- [ ] 9.1 (from add-calculated-fields 4.3 and 5.1) Accept calculations in alert conditions and deliveries; verify an alert on one authored calculation through a scheduled run

@@ -41,7 +41,7 @@ Add `calculations` to `writeFeatures` (introduced by `add-relative-date-filters`
 Function behaviour is fixed in the spec so SQL rendering and type checks can be tested against it. Text functions use DuckDB's character-based, case-sensitive behaviour. A calculated measure is `non_additive`, so chart roles needing an additive measure (hierarchy leaf weights) refuse it. Aggregating a numeric dimension calculation follows the existing dimension-aggregation rules.
 
 ### D8. Export, delivery and alerts
-Live export, run export and the PDF renderer payload carry computed values and labels (a field index including report and model calculations) and never re-evaluate formulas. Delivered files follow. An alert may watch a calculated measure with no extra evaluation logic. Calculation labels become file headers, so export's formula guard covers them.
+Live export, run export and the PDF renderer payload carry computed values and labels (a field index including report and model calculations) and never re-evaluate formulas. Delivered files follow. An alert may watch a calculated measure with no extra evaluation logic. Calculation labels become file headers, so export's formula guard covers them. Export and alerts are not built yet, so this decision is carried by `export-report-data` (7.1) and `add-scheduled-delivery-and-alerts` (9.1); runs already record calculation labels and values.
 
 ## Risks / Trade-offs
 

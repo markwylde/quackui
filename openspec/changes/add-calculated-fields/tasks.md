@@ -23,11 +23,11 @@
 
 - [x] 4.1 Extend report schema, field index, validation, `blockQueries`, drill, Turn into, run labels and duplicate; verify package and run integration tests, including legacy reports, relabelled references, prompt answers (`validateAnswer`), ECharts bindings and the additive-role refusal
 - [x] 4.2 Add `calculations` to `writeFeatures` for report and model saves; verify undeclared saves get 409 `unsupported_write_features` and change nothing
-- [x] 4.3 Use the shared dependency collector in every query builder, including filter and prompt value lists and the schedule dialog; verify one authored calculation through picker, preview, drill, scheduled run and alert
+- [x] 4.3 Use the shared dependency collector in every query builder, including filter and prompt value lists and the schedule dialog; verify one authored calculation through picker, preview, drill and scheduled run (alerts: `add-scheduled-delivery-and-alerts` 9.1)
 - [x] 4.4 Add report calculation management with undo and in-use refusal; verify component tests
 - [x] 4.5 Add browser commands and help, and update `apps/web/browser-commands.md` and README; verify command and coverage tests
 
 ## 5. Integration
 
-- [x] 5.1 Carry calculation labels and values through live export, run export and the PDF payload; verify CSV, XLSX and PDF tests, including a formula-like label (N/A: export and PDF (#4) and alerts (#5) are not built yet; run snapshots already carry calculation labels)
-- [ ] 5.2 Add a Playwright flow creating "Margin %", saving, reading and running it; run typecheck, lint, `scripts/test.sh` and `scripts/e2e.sh`
+- [x] 5.1 Moved to `export-report-data` (task 7.1) and `add-scheduled-delivery-and-alerts` (task 9.1), with their requirements; neither feature exists yet. Runs already record calculation labels and values
+- [x] 5.2 Add a Playwright flow creating "Margin %", saving, reading and running it; run typecheck, lint, `scripts/test.sh` and `scripts/e2e.sh`
