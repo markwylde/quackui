@@ -1,0 +1,615 @@
+import { type DrillState, drillUp, fieldIndex, validateAnswer } from "@quackui/report";
+import {
+  type FilterValue,
+  type ModelDefinition,
+  type PromptAnswer,
+  PromptAnswerSchema,
+  type ReportDefinition,
+  type ReportDetail,
+  type ReportFilter,
+} from "@quackui/shared";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Boxes,
+  CalendarClock,
+  Copy,
+  History,
+  PanelBottom,
+  Pencil,
+  Play,
+  Trash2,
+} from "lucide-react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { hasRole } from "@/auth";
+import { CommandError } from "@/browser/commands";
+import { askToDelete, useDecisions } from "@/browser/decisions";
+import { useDocumentReady } from "@/browser/document-ready";
+import { useReportViewCommands } from "@/browser/report";
+import { inspectTableRendering } from "@/browser/report-rendering";
+import { BlockBody, blockTitle } from "@/components/report/BlockView";
+import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
+import { ValuesInput } from "@/components/report/filters";
+import { REPORTS_KEY, useLabels, useReportWithModel } from "@/components/report/hooks";
+import {
+  type RefreshPublication,
+  ReportRefreshView,
+  useReportRefresh,
+} from "@/components/report/refresh";
+import { plural } from "@/components/status";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { ApiError, api } from "@/lib/api";
+import { timeAgo } from "@/lib/format";
+import { RUNS_KEY } from "@/lib/keys";
+import { useShell } from "@/shell/context";
+import {
+  DocBody,
+  DocError,
+  DocHeader,
+  DocLoading,
+  useDocSearch,
+  useDocTitle,
+} from "@/shell/DocFrame";
+import { DocRibbon, type ModeControl, type RibbonTab } from "@/shell/Ribbon";
+import { Status } from "@/shell/Status";
+import { useDoc } from "@/shell/slots";
+import { useWorkspace, useWorkspaceState } from "@/shell/workspace";
+import { ReportEditing } from "./ReportEditing";
+import { type BottomTab, ReportBottomPane } from "./ReportPanes";
+
+const PARAM = (id: string) => `p.${id}`;
+
+/** Prompt answers from the address, keeping only those that fit their prompt. */
+export function readAnswers(
+  params: URLSearchParams,
+  def: ReportDefinition,
+  model: ModelDefinition,
+): { answers: Record<string, PromptAnswer | undefined>; ignored: string[] } {
+  const answers: Record<string, PromptAnswer | undefined> = {};
+  const ignored: string[] = [];
+  for (const f of def.filters) {
+    if (!f.prompt) continue;
+    const raw = params.get(PARAM(f.id));
+    if (raw === null) continue;
+    try {
+      const parsed = PromptAnswerSchema.safeParse(JSON.parse(raw));
+      if (!parsed.success) throw new Error("bad");
+      const v = parsed.data;
+      if (v === null) {
+        if (f.prompt.required) throw new Error("required");
+        answers[f.id] = null;
+      } else if (validateAnswer(f, v, model)) throw new Error("bad");
+      else answers[f.id] = v;
+    } catch {
+      ignored.push(f.prompt.label);
+    }
+  }
+  return { answers, ignored };
+}
+
+/** A report: Reading lays out the saved page; Editing is the canvas. Both keep runs and schedules below. */
+export function ReportDocument() {
+  const doc = useDoc();
+  const shell = useShell();
+  const { report, model } = useReportWithModel(doc.ref);
+  useDocTitle(report.data?.name);
+  const canEdit = hasRole(shell.user, "editor");
+  const [publication, setPublication] = useState<RefreshPublication | null>(null);
+  const [params, setParams] = useDocSearch();
+  const bottom: BottomTab = params.get("pane") === "schedules" ? "schedules" : "history";
+  const setBottom = useCallback(
+    (t: BottomTab) => {
+      const p = new URLSearchParams(params);
+      if (t === "schedules") p.set("pane", "schedules");
+      else p.delete("pane");
+      setParams(p);
+    },
+    [params, setParams],
+  );
+  const mode: ModeControl = { mode: doc.mode, canEdit, onChange: (m) => shell.setMode(doc.id, m) };
+
+  const error = (!report.data && report.error) || (!model.data && model.error) || null;
+  useDocumentReady(!!report.data && !!model.data, error);
+  if (error)
+    return <DocError error={error} what="report" onClose={() => void shell.closeDoc(doc.id)} />;
+  const r = report.data;
+  const modelVersion = model.data?.version;
+  if (!r || !modelVersion) return <DocLoading what="report" />;
+  const modelDef = modelVersion.definition;
+
+  const pane = (
+    <ReportBottomPane
+      reportId={r.id}
+      reportName={r.name}
+      modelId={r.model.id}
+      def={r.definition}
+      model={modelDef}
+      canEdit={canEdit}
+      tab={bottom}
+      onTab={setBottom}
+    />
+  );
+  if (doc.mode === "edit" && canEdit)
+    return (
+      <>
+        {pane}
+        {/* Keyed by report only: a newer revision never replaces the draft without asking. */}
+        <ReportEditing
+          key={r.id}
+          initial={r}
+          model={modelDef}
+          sources={modelVersion.sources}
+          modelVersion={modelVersion.version}
+          publication={publication}
+          setPublication={setPublication}
+          mode={mode}
+        />
+      </>
+    );
+  return (
+    <>
+      {pane}
+      <ReportReading
+        report={r}
+        model={modelDef}
+        modelVersion={modelVersion.version}
+        publication={publication}
+        setPublication={setPublication}
+        mode={mode}
+        params={params}
+        setParams={setParams}
+        showSchedules={() => setBottom("schedules")}
+        showHistory={() => setBottom("history")}
+      />
+    </>
+  );
+}
+
+function ReportReading({
+  report: r,
+  model,
+  modelVersion,
+  publication,
+  setPublication,
+  mode,
+  params,
+  setParams,
+  showSchedules,
+  showHistory,
+}: {
+  report: ReportDetail;
+  model: ModelDefinition;
+  modelVersion: number;
+  publication: RefreshPublication | null;
+  setPublication: (publication: RefreshPublication) => void;
+  mode: ModeControl;
+  params: URLSearchParams;
+  setParams: (p: URLSearchParams) => void;
+  showSchedules: () => void;
+  showHistory: () => void;
+}) {
+  const renderedBlocks = useRef(new Map<string, HTMLElement>());
+  const doc = useDoc();
+  const shell = useShell();
+  const ws = useWorkspace();
+  const qc = useQueryClient();
+  const bottomHidden = useWorkspaceState((s) => s.panes.bottom.hidden);
+  const canEdit = hasRole(shell.user, "editor");
+  const def = r.definition;
+  const { label, promptLabel } = useLabels(model, def);
+  const { answers, ignored } = useMemo(() => readAnswers(params, def, model), [params, def, model]);
+  const [drills, setDrills] = useState<Record<string, DrillState | null>>({});
+  const decisions = useDecisions();
+  const [actual, setActual] = useState(false);
+  const [fit, setFit] = useState(1);
+  const prompts = def.filters.filter((f) => f.prompt);
+  const refresh = useReportRefresh({
+    docId: doc.id,
+    modelId: r.model.id,
+    version: modelVersion,
+    model,
+    definition: def,
+    answers,
+    drills,
+    publication,
+    setPublication,
+    blockName: (block) => blockTitle(block, label),
+  });
+
+  const runNow = useMutation({
+    mutationFn: () => {
+      const given: Record<string, PromptAnswer> = {};
+      for (const [k, v] of Object.entries(answers)) if (v !== undefined) given[k] = v;
+      return api.startRun(r.id, given);
+    },
+    onSuccess: (run) => {
+      void qc.invalidateQueries({ queryKey: RUNS_KEY });
+      shell.openDoc({ kind: "run", ref: run.id }, "read");
+    },
+  });
+  const duplicate = useMutation({
+    mutationFn: () => api.duplicateReport(r.id),
+    onSuccess: async (copy) => {
+      await qc.invalidateQueries({ queryKey: REPORTS_KEY });
+      shell.openDoc({ kind: "report", ref: copy.id }, "edit");
+    },
+  });
+  const remove = useMutation({
+    mutationFn: () => api.deleteReport(r.id),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: REPORTS_KEY });
+      shell.dropDoc({ kind: "report", ref: r.id });
+    },
+  });
+  const askDelete = () => {
+    remove.reset();
+    void askToDelete(
+      decisions.ask,
+      `report:${r.id}`,
+      `Delete ${r.name}?`,
+      "The report, its run history and its schedules are removed for everyone. This can’t be undone.",
+      "Delete report",
+      () => remove.mutateAsync(),
+    ).catch(() => {});
+  };
+  const apply = (next: Record<string, PromptAnswer | undefined>) => {
+    const p = new URLSearchParams(params);
+    for (const f of prompts) {
+      const v = next[f.id];
+      if (v === undefined) p.delete(PARAM(f.id));
+      else p.set(PARAM(f.id), JSON.stringify(v));
+    }
+    setParams(p);
+  };
+  useReportViewCommands(
+    doc.active
+      ? {
+          docId: doc.id,
+          definition: def,
+          modelId: r.model.id,
+          model,
+          qc,
+          answers,
+          drills,
+          refresh: refresh.run,
+          refreshView: refresh.view,
+          canRefresh: refresh.canRefresh,
+          inspectRendering: (blockId) => inspectTableRendering(renderedBlocks.current.get(blockId)),
+          setAnswers(next) {
+            for (const [id, answer] of Object.entries(next)) {
+              const prompt = prompts.find((filter) => filter.id === id);
+              if (
+                !prompt?.prompt ||
+                (answer === null ? prompt.prompt.required : !!validateAnswer(prompt, answer, model))
+              )
+                throw new CommandError("invalid_input", `Invalid answer for prompt ${id}.`);
+            }
+            apply(next);
+          },
+          setDrill: (blockId, drill) =>
+            setDrills((previous) => ({ ...previous, [blockId]: drill })),
+          zoom: (zoom) => setActual(zoom === 1),
+        }
+      : null,
+  );
+  const showPane = (fn: () => void) => () => {
+    fn();
+    if (bottomHidden) ws.setPane("bottom", { hidden: false });
+  };
+  const viewOnly = !canEdit ? "Editors and admins change reports" : null;
+
+  const tabs: RibbonTab[] = [
+    {
+      id: "home",
+      label: "Home",
+      groups: [
+        {
+          label: "Run",
+          commands: [
+            {
+              id: "report.run",
+              label: "Run now",
+              icon: Play,
+              accent: true,
+              disabled: runNow.isPending ? "Starting…" : null,
+              run: () => runNow.mutate(),
+              keywords: "snapshot",
+            },
+            refresh.command,
+          ],
+        },
+        {
+          label: "Report",
+          commands: [
+            {
+              id: "report.edit",
+              label: "Edit",
+              icon: Pencil,
+              disabled: viewOnly,
+              run: () => shell.setMode(doc.id, "edit"),
+            },
+            {
+              id: "report.duplicate",
+              label: "Duplicate",
+              icon: Copy,
+              disabled: viewOnly ?? (duplicate.isPending ? "Duplicating…" : null),
+              run: () => duplicate.mutate(),
+            },
+            {
+              id: "report.delete",
+              label: "Delete",
+              icon: Trash2,
+              disabled: viewOnly,
+              run: askDelete,
+            },
+            {
+              id: "report.model",
+              label: "Open model",
+              icon: Boxes,
+              run: () => shell.openDoc({ kind: "model", ref: r.model.id }, "read"),
+            },
+          ],
+        },
+        {
+          label: "Keep",
+          commands: [
+            {
+              id: "report.schedules",
+              label: "Schedules",
+              icon: CalendarClock,
+              run: showPane(showSchedules),
+            },
+            {
+              id: "report.history",
+              label: "History",
+              icon: History,
+              run: showPane(showHistory),
+              keywords: "runs",
+            },
+          ],
+        },
+        {
+          label: "Show",
+          commands: [
+            {
+              id: "report.bottom",
+              label: "Bottom pane",
+              icon: PanelBottom,
+              pressed: !bottomHidden,
+              run: () => ws.setPane("bottom", { hidden: !bottomHidden }),
+            },
+          ],
+        },
+      ],
+    },
+  ];
+
+  return (
+    <ReportRefreshView.Provider value={refresh.view}>
+      <DocRibbon tabs={tabs} mode={mode} />
+      <Status
+        items={[
+          { text: plural(def.blocks.length, "block") },
+          { text: def.layout.mode === "free" ? "Free-form" : "Grid" },
+          { text: `${r.model.name} · revision ${r.revision}` },
+          {
+            text: `Saved ${timeAgo(r.updatedAt)}${r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}`,
+          },
+          refresh.status,
+        ]}
+        zoom={
+          def.layout.mode === "free"
+            ? {
+                actual,
+                pct: Math.round((actual ? 1 : Math.min(fit, 1)) * 100),
+                onChange: setActual,
+              }
+            : null
+        }
+      />
+      {prompts.length > 0 && (
+        <PromptBar
+          key={params.toString()}
+          prompts={prompts}
+          answers={answers}
+          model={model}
+          modelId={r.model.id}
+          onApply={apply}
+        />
+      )}
+      <DocBody>
+        <DocHeader
+          title={r.name}
+          meta={
+            <>
+              {r.description ? `${r.description} · ` : ""}
+              {r.model.name} · revision {r.revision} · saved {timeAgo(r.updatedAt)}
+              {r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}
+            </>
+          }
+        />
+        {runNow.error && (
+          <Alert>
+            {runNow.error instanceof ApiError ? runNow.error.message : "Couldn’t start a run"}
+          </Alert>
+        )}
+        {refresh.error && <Alert>{refresh.error}</Alert>}
+        {duplicate.error && (
+          <Alert>
+            {duplicate.error instanceof ApiError
+              ? duplicate.error.message
+              : "Couldn’t duplicate the report"}
+          </Alert>
+        )}
+        {ignored.length > 0 && (
+          <p role="status" className="text-xs text-warn-fg">
+            Ignored answers that don’t fit: {ignored.join(", ")}.
+          </p>
+        )}
+        {def.blocks.length === 0 ? (
+          <p className="py-14 text-center text-fg-3">
+            This report has no blocks yet.{canEdit ? " Switch to Editing to add some." : ""}
+          </p>
+        ) : (
+          <ReportLayoutView
+            blocks={def.blocks}
+            layout={def.layout}
+            actual={actual}
+            onFit={setFit}
+            render={(b) => {
+              const drill = drills[b.id] ?? null;
+              return (
+                <section
+                  ref={(element) => {
+                    if (element) renderedBlocks.current.set(b.id, element);
+                    else renderedBlocks.current.delete(b.id);
+                  }}
+                  aria-label={blockTitle(b, label)}
+                  className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
+                >
+                  <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
+                    {blockTitle(b, label)}
+                  </h2>
+                  {drill && (
+                    <Breadcrumb
+                      drill={drill}
+                      onUp={(depth) => setDrills({ ...drills, [b.id]: drillUp(drill, depth) })}
+                    />
+                  )}
+                  <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
+                    <BlockBody
+                      modelId={r.model.id}
+                      model={model}
+                      report={def}
+                      block={b}
+                      answers={answers}
+                      drill={drill}
+                      onDrill={(next) => setDrills({ ...drills, [b.id]: next })}
+                      mode="viewer"
+                      label={label}
+                      promptLabel={promptLabel}
+                    />
+                  </div>
+                </section>
+              );
+            }}
+          />
+        )}
+      </DocBody>
+      {remove.error && <Alert>{"Couldn’t delete the report"}</Alert>}
+    </ReportRefreshView.Provider>
+  );
+}
+
+/** The prompts bar above a report in Reading: answer, Apply, Reset to default. */
+function PromptBar({
+  prompts,
+  answers,
+  model,
+  modelId,
+  onApply,
+}: {
+  prompts: ReportFilter[];
+  answers: Record<string, PromptAnswer | undefined>;
+  model: ModelDefinition;
+  modelId: string;
+  onApply: (next: Record<string, PromptAnswer | undefined>) => void;
+}) {
+  const fields = fieldIndex(model);
+  const [draft, setDraft] = useState(answers);
+  const current = (f: ReportFilter): FilterValue[] => {
+    const a = draft[f.id];
+    return a === null ? [] : (a ?? f.values ?? []);
+  };
+  const invalid = prompts.some((f) => {
+    const v = draft[f.id];
+    return Array.isArray(v) && v.length > 0 && !!validateAnswer(f, v, model);
+  });
+  const changed = JSON.stringify(draft) !== JSON.stringify(answers);
+  const answered = Object.values(answers).some((v) => v !== undefined);
+  return (
+    <form
+      aria-label="Prompts"
+      className="flex shrink-0 flex-wrap items-end gap-x-4 gap-y-2.5 border-b border-line bg-surface px-6 py-2.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onApply(draft);
+      }}
+    >
+      {prompts.map((f) => {
+        const field = fields.get(f.field);
+        if (!field) return null;
+        return (
+          <fieldset key={f.id} className="flex flex-col gap-1">
+            <legend className="pb-1 text-xs font-medium text-fg-2">
+              {f.prompt?.label}
+              {f.prompt?.required ? " *" : ""}
+            </legend>
+            <div className="flex items-center gap-1 [&_input]:w-56">
+              <ValuesInput
+                modelId={modelId}
+                field={{ ...field, label: f.prompt?.label ?? field.label }}
+                op={f.op}
+                values={current(f)}
+                onChange={(v) => setDraft({ ...draft, [f.id]: v.length ? v : undefined })}
+              />
+              {!f.prompt?.required && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDraft({ ...draft, [f.id]: null })}
+                  aria-label={`Clear ${f.prompt?.label}`}
+                >
+                  Clear
+                </Button>
+              )}
+            </div>
+          </fieldset>
+        );
+      })}
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={invalid || !changed}>
+          Apply
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!answered}
+          onClick={() => {
+            setDraft({});
+            onApply({});
+          }}
+        >
+          Reset to default
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Breadcrumb({ drill, onUp }: { drill: DrillState; onUp: (depth: number) => void }) {
+  return (
+    <nav
+      aria-label="Drill path"
+      className="flex flex-wrap items-center gap-1 px-3 pb-2 text-xs text-fg-3"
+    >
+      <button type="button" className="underline" onClick={() => onUp(0)}>
+        All
+      </button>
+      {drill.steps.map((s, i) => (
+        <span key={JSON.stringify([i, s.value])} className="flex items-center gap-1">
+          ›
+          {i < drill.steps.length - 1 ? (
+            <button type="button" className="underline" onClick={() => onUp(i + 1)}>
+              {String(s.value)}
+            </button>
+          ) : (
+            <span className="font-medium text-fg">{String(s.value)}</span>
+          )}
+        </span>
+      ))}
+    </nav>
+  );
+}

@@ -1,0 +1,140 @@
+## Purpose
+Makes DuckDB files available to QuackUI as Sources: found on the data folder or uploaded, introspected read-only, fingerprinted, and browsable, so models can be built on them.
+
+## ADDED Requirements
+
+### Requirement: Discovery of data-folder files
+The system SHALL discover DuckDB database files anywhere under `/data`, recursively and including `/data/samples`, and register each as a source without user action. Discovery SHALL run at startup (whether or not samples are enabled), again when sample generation finishes, every 10 minutes, and when an admin requests a rescan.
+
+#### Scenario: Samples become sources
+- **WHEN** sample generation completes on a fresh install
+- **THEN** `retail.duckdb` and `web_analytics.duckdb` appear as sources without any user action
+
+#### Scenario: Samples disabled
+- **WHEN** QuackUI starts with `QUACKUI_SAMPLES=false` and a DuckDB file already in `./data`
+- **THEN** that file appears as a source without an admin rescan
+
+#### Scenario: Nested file found
+- **WHEN** a user copies a DuckDB file to `./data/finance/2025/ledger.duckdb` on the host and an admin rescans
+- **THEN** a source for `finance/2025/ledger.duckdb` appears
+
+### Requirement: Discovery filters
+A file SHALL count as a DuckDB database only if it has a `.duckdb`, `.ddb` or `.db` extension and a valid DuckDB file header. Discovery SHALL skip hidden files and directories, temporary sample files, and any symbolic link that resolves outside `/data`.
+
+#### Scenario: Non-DuckDB file ignored
+- **WHEN** `./data/notes.db` is a SQLite database or a text file
+- **THEN** no source is registered for it
+
+#### Scenario: Symlink escaping the data folder
+- **WHEN** `./data/escape.duckdb` is a symbolic link to a file outside `/data`
+- **THEN** no source is registered for it
+
+### Requirement: Missing and changed files
+A source SHALL be `ready` only after a successful introspection.
+- **Missing:** a registered source whose file is no longer present, whether it is a data-folder file or an upload, SHALL be marked `missing` and kept with its last catalog.
+- **Re-introspected:** a source SHALL be introspected again when its file reappears, when its size or modification time changes, and on every scan while it is in `error`.
+
+#### Scenario: File removed
+- **WHEN** a discovered file is deleted from `./data` and a rescan runs
+- **THEN** its source shows status `missing` and still shows its last known tables
+
+#### Scenario: Error retried
+- **WHEN** a file could not be opened because another process held it for writing, and the lock is later released without the file changing
+- **THEN** the next scan introspects it and it becomes `ready`
+
+#### Scenario: Uploaded file removed
+- **WHEN** an uploaded source's file is removed from the uploads volume and a rescan runs
+- **THEN** the source shows status `missing`
+
+#### Scenario: File modified
+- **WHEN** a table is added to a discovered file and a rescan runs
+- **THEN** the source's catalog includes the new table
+
+### Requirement: Upload
+Admins SHALL be able to upload a DuckDB file. It is stored under `/uploads` and registered as an uploaded source named after the original file name. Uploads larger than the configured maximum (default 2 GB) SHALL be rejected with 413, and uploads within it SHALL succeed through the public web origin. A file that cannot be opened as a DuckDB database SHALL be rejected with 400 and not kept. A partial or failed upload SHALL leave no file behind. Editors and viewers SHALL NOT be able to upload.
+
+#### Scenario: Upload a database
+- **WHEN** an admin uploads `sales_2024.duckdb`
+- **THEN** a source named `sales_2024.duckdb` with location `uploads` appears and its tables can be browsed
+
+#### Scenario: Large upload through the web origin
+- **WHEN** an admin uploads a 200 MB DuckDB file through the public web port with the default limit
+- **THEN** the upload succeeds
+
+#### Scenario: Not a DuckDB file
+- **WHEN** an admin uploads a CSV renamed to `data.duckdb`
+- **THEN** the upload is rejected with an explanation and no file remains in `/uploads`
+
+#### Scenario: Editor cannot upload
+- **WHEN** an editor attempts an upload
+- **THEN** the request is rejected with 403
+
+### Requirement: Deleting uploaded sources
+Admins SHALL be able to delete an uploaded source, which removes its file. Deletion SHALL be refused with 409, naming the model, while any version of any model references the source. Data-folder sources SHALL NOT be deletable through QuackUI; they disappear only when their file is removed from `/data`.
+
+#### Scenario: Delete unused upload
+- **WHEN** an admin deletes an uploaded source no model uses
+- **THEN** the source and its file are removed
+
+#### Scenario: Delete upload in use
+- **WHEN** an admin deletes an uploaded source that any version of a model uses
+- **THEN** the request is rejected with 409 naming the model, and nothing is removed
+
+### Requirement: Read-only introspection
+The system SHALL open source files read-only, with extension loading and external file access disabled, and SHALL never modify them. A file that cannot be opened (corrupt, locked by a writer, unsupported version) SHALL put that source in status `error` with the reason, without affecting other sources.
+
+#### Scenario: File unchanged on disk
+- **WHEN** a source is introspected
+- **THEN** the file's bytes and modification time are unchanged afterwards
+
+#### Scenario: Symlink swapped after discovery
+- **WHEN** a discovered file is replaced by a symbolic link to a file outside `/data` before it is introspected
+- **THEN** the target is not opened and the source shows status `error`
+
+#### Scenario: Corrupt file
+- **WHEN** a discovered file has a DuckDB header but corrupt contents
+- **THEN** that source shows status `error` with a reason, and other sources are introspected normally
+
+### Requirement: Catalog contents
+For each source the system SHALL record a catalog of:
+- schemas and tables, with comments and row counts;
+- columns, with name, type, nullability and comment;
+- primary keys, unique constraints and foreign keys;
+- per-column statistics estimated from a sample of at most 100,000 rows per table: approximate distinct count, null fraction, and minimum and maximum for numeric and date columns.
+
+#### Scenario: Catalog of the retail sample
+- **WHEN** a user opens the retail source
+- **THEN** they see its tables with row counts, every column's type and comment, and the foreign keys from `sales` to its dimensions
+
+### Requirement: Schema fingerprint
+Each catalog SHALL carry a schema fingerprint derived only from the structure: schemas, tables, columns, types, keys and constraints. Changes to row data or statistics SHALL NOT change it. Any structural change SHALL change it.
+
+#### Scenario: Data-only change
+- **WHEN** rows are inserted into an existing table of a source and it is re-introspected
+- **THEN** its schema fingerprint is unchanged
+
+#### Scenario: Structural change
+- **WHEN** a column is dropped from a source table and it is re-introspected
+- **THEN** its schema fingerprint changes
+
+### Requirement: Source access by role
+Every signed-in user SHALL be able to list sources and browse their catalogs. Only admins SHALL be able to rescan, upload or delete. Sources SHALL be referenced in the API only by id, never by a client-supplied path.
+
+#### Scenario: Viewer browses catalog
+- **WHEN** a viewer opens the Sources page
+- **THEN** they see the sources and can browse tables and columns, but no Rescan, Upload or Delete actions
+
+#### Scenario: Path not accepted
+- **WHEN** a client calls a source endpoint with a file path instead of a source id
+- **THEN** the request is rejected and no file outside the source registry is read
+
+### Requirement: Sources screens
+The Sources page SHALL list every source with name, location (`data` or `uploads`), relative path, size, table count, status and last scan time. A source detail view SHALL list its tables (with row counts and comments) and, per table, its columns (type, nullability, comment, primary key, unique and foreign key markers, approximate distinct count), plus its relationships. A rescan or upload SHALL update the list without reloading the page.
+
+#### Scenario: Browse a table
+- **WHEN** a user opens the `sales` table in the retail source
+- **THEN** they see each column's type, comment and key markers, and which dimension each foreign key points to
+
+#### Scenario: Error shown
+- **WHEN** a source is in status `error`
+- **THEN** the list and detail view show the reason

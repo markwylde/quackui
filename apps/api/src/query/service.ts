@@ -1,0 +1,563 @@
+import { realpath, stat } from "node:fs/promises";
+import { isContained, type SourceCatalogs, validate } from "@quackui/catalog";
+import { type Compiled, compile, ENGINE_VERSION, type NormalisedSpec } from "@quackui/query";
+import type {
+  FilterValue,
+  ModelDefinition,
+  Problem,
+  QueryBatchOutcome,
+  QueryBatchRequest,
+  QueryResult,
+  QuerySpec,
+  SourceChange,
+  SqlPreview,
+} from "@quackui/shared";
+import type { SQL } from "bun";
+import type { QueryConfig } from "../config.ts";
+import { HttpError } from "../http.ts";
+import { log } from "../log.ts";
+import { catalogOf, parseJson, type SourceWithCatalogRow } from "../sources/repo.ts";
+import type { SourcesService } from "../sources/service.ts";
+import type { QueryJob, QueryReply } from "./worker.ts";
+
+export const CANCEL_GRACE_MS = 2000;
+
+/** Workers that had to be terminated because they ignored a cancel (each may leak threads). */
+export const workerStats = { forcedTerminations: 0 };
+
+type Binding = { alias: string; source_id: string; saved_fp: string };
+export type Loaded = {
+  modelId: string;
+  version: number;
+  definition: ModelDefinition;
+  catalogs: SourceCatalogs;
+  sources: { alias: string; row: SourceWithCatalogRow; path: string; roots: string[] }[];
+};
+
+class Busy extends HttpError {
+  constructor() {
+    super(503, "busy", "Too many queries are running; try again in a few seconds");
+  }
+}
+
+/** FIFO admission: `running` slots plus a bounded waiting line. */
+export class Limiter {
+  private active = 0;
+  private waiting: { resolve: () => void; reject: (e: unknown) => void }[] = [];
+  constructor(
+    private readonly slots: number,
+    private readonly queue: number,
+  ) {}
+
+  get running() {
+    return this.active;
+  }
+  get queued() {
+    return this.waiting.length;
+  }
+
+  /** Wait for a slot; gives up with 504 after `waitMs` and with 499 when `signal` aborts. */
+  async acquire(signal?: AbortSignal, waitMs = Number.POSITIVE_INFINITY): Promise<() => void> {
+    if (signal?.aborted) throw new HttpError(499, "cancelled", "The request was cancelled");
+    if (this.active < this.slots) {
+      this.active++;
+      return this.releaser();
+    }
+    if (this.waiting.length >= this.queue) throw new Busy();
+    await new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const leave = (err: HttpError) => {
+        const i = this.waiting.indexOf(entry);
+        if (i < 0) return; // already handed a slot
+        this.waiting.splice(i, 1);
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        reject(err);
+      };
+      const onAbort = () => leave(new HttpError(499, "cancelled", "The request was cancelled"));
+      const entry = {
+        resolve: () => {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        },
+        reject,
+      };
+      this.waiting.push(entry);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (Number.isFinite(waitMs))
+        timer = setTimeout(
+          () =>
+            leave(new HttpError(504, "query_timeout", "The query waited too long for a free slot")),
+          Math.max(0, waitMs),
+        );
+    });
+    return this.releaser();
+  }
+
+  private releaser() {
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      const next = this.waiting.shift();
+      if (next) next.resolve();
+      else this.active--;
+    };
+  }
+}
+
+/** Run one job in a Worker: cancel on timeout/abort, terminate only if it won't stop. */
+export function runQueryWorker(
+  job: QueryJob,
+  opts: { timeoutMs: number; signal?: AbortSignal },
+): Promise<QueryReply | { ok: false; code: "timeout" | "aborted"; error: string }> {
+  if (opts.signal?.aborted)
+    return Promise.resolve({ ok: false, code: "aborted", error: "aborted" });
+  return new Promise((resolve) => {
+    const worker = new Worker(new URL("./worker.ts", import.meta.url).href);
+    let settled = false;
+    let reason: "timeout" | "aborted" | null = null;
+    let grace: Timer | undefined;
+    const finish = (
+      reply: QueryReply | { ok: false; code: "timeout" | "aborted"; error: string },
+    ) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      opts.signal?.removeEventListener("abort", onAbort);
+      resolve(reply);
+    };
+    const cancel = (why: "timeout" | "aborted") => {
+      if (reason) return;
+      reason = why;
+      worker.postMessage("cancel");
+      grace = setTimeout(() => {
+        workerStats.forcedTerminations++;
+        log.error("query worker did not stop after cancel; terminated (restart the API soon)");
+        worker.terminate();
+        finish({ ok: false, code: why, error: why });
+      }, CANCEL_GRACE_MS);
+    };
+    const onAbort = () => cancel("aborted");
+    const timer = setTimeout(() => cancel("timeout"), opts.timeoutMs);
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    worker.onmessage = (ev: MessageEvent) => {
+      const reply = ev.data as QueryReply;
+      worker.terminate();
+      finish(reason && !reply.ok ? { ok: false, code: reason, error: reason } : reply);
+    };
+    worker.onerror = (ev) => {
+      worker.terminate();
+      finish({ ok: false, code: "failed", error: ev.message });
+    };
+    worker.postMessage(job);
+  });
+}
+
+const sha256 = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
+
+async function sourceIdentity(path: string, roots: string[]) {
+  const canonical = await realpath(path);
+  if (!isContained(canonical, roots)) {
+    throw new HttpError(409, "source_not_ready", "A source file is outside the allowed folders");
+  }
+  const file = await stat(canonical, { bigint: true });
+  return [
+    canonical,
+    ...[file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].map(String),
+  ] as const;
+}
+
+async function batchSourceState(loaded: Loaded): Promise<string> {
+  const state = await Promise.all(
+    loaded.sources.map(async ({ path, roots }) => {
+      const main = await sourceIdentity(path, roots);
+      const wal = await sourceIdentity(`${main[0]}.wal`, roots).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      });
+      return [main, wal];
+    }),
+  );
+  return JSON.stringify(state);
+}
+
+function blockQueryError(error: unknown): QueryBatchOutcome | undefined {
+  if (
+    error instanceof HttpError &&
+    (error.code === "invalid_query" || error.code === "query_too_large")
+  ) {
+    return { error: { code: error.code, message: error.message, details: error.details } };
+  }
+}
+
+/** Stop waiting on metadata reads when the batch has already been cancelled. */
+async function untilAborted<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+  const { promise, reject } = Promise.withResolvers<never>();
+  const abort = () => reject(signal.reason);
+  if (signal.aborted) abort();
+  else signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([operation, promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+export class QueryService {
+  readonly limiter: Limiter;
+
+  constructor(
+    private readonly sql: SQL,
+    private readonly config: QueryConfig,
+    private readonly sources: SourcesService,
+  ) {
+    this.limiter = new Limiter(config.concurrency, config.queue);
+  }
+
+  /** Load the current version and check it can run: 404, then 409s in the documented order. */
+  async load(modelId: string, expectedVersion?: number, signal?: AbortSignal): Promise<Loaded> {
+    const [m]: { current_version: number }[] = await this.sql`
+      SELECT current_version FROM models WHERE id = ${modelId}`;
+    signal?.throwIfAborted();
+    if (!m) throw new HttpError(404, "not_found", "Model not found");
+    const version = m.current_version;
+    if (expectedVersion !== undefined && expectedVersion !== version) {
+      throw new HttpError(409, "model_version_mismatch", "The report's model has changed", {
+        currentVersion: version,
+      });
+    }
+    const [v]: { definition: unknown }[] = await this.sql`
+      SELECT definition FROM model_versions WHERE model_id = ${modelId} AND version = ${version}`;
+    signal?.throwIfAborted();
+    const bindings: Binding[] = await this.sql`
+      SELECT alias, source_id, fingerprint AS saved_fp FROM model_version_sources
+      WHERE model_id = ${modelId} AND version = ${version} ORDER BY alias`;
+    signal?.throwIfAborted();
+    const rows: SourceWithCatalogRow[] = await this.sql`
+      SELECT s.*, c.catalog, c.stats FROM sources s LEFT JOIN source_catalogs c ON c.source_id = s.id
+      WHERE s.id IN ${this.sql(bindings.map((b) => b.source_id))}`;
+    signal?.throwIfAborted();
+
+    const notReady: { alias: string; sourceId: string; status: string }[] = [];
+    const changes: SourceChange[] = [];
+    const catalogs: SourceCatalogs = {};
+    const sources: Loaded["sources"] = [];
+    for (const b of bindings) {
+      const row = rows.find((r) => r.id === b.source_id);
+      const { catalog, stats } = row ? catalogOf(row) : { catalog: null, stats: null };
+      if (!row || row.status !== "ready" || !catalog) {
+        notReady.push({ alias: b.alias, sourceId: b.source_id, status: row?.status ?? "missing" });
+        continue;
+      }
+      if (row.fingerprint !== b.saved_fp)
+        changes.push({ alias: b.alias, sourceId: b.source_id, reason: "schema_changed" });
+      catalogs[b.alias] = { catalog, stats };
+      sources.push({
+        alias: b.alias,
+        row,
+        path: this.sources.pathOf(row),
+        roots: this.sources.rootsFor(row),
+      });
+    }
+    if (notReady.length)
+      throw new HttpError(
+        409,
+        "source_not_ready",
+        `Source ${notReady.map((s) => `"${s.alias}" is ${s.status}`).join(", ")}; it must be ready`,
+        { sources: notReady },
+      );
+    if (changes.length)
+      throw new HttpError(409, "model_needs_review", "The model needs review: a source changed", {
+        changes,
+      });
+    const definition = parseJson<ModelDefinition>(v?.definition) as ModelDefinition;
+    const problems = validate(definition, catalogs).filter((p) => p.code !== "unreviewed");
+    if (problems.length)
+      throw new HttpError(
+        409,
+        "model_needs_review",
+        "The model needs review: it no longer matches its sources",
+        { changes: [], problems },
+      );
+    return { modelId, version, definition, catalogs, sources };
+  }
+
+  compile(loaded: Loaded, spec: QuerySpec): { compiled: Compiled; spec: NormalisedSpec } {
+    const out = compile(loaded.definition, loaded.catalogs, spec, { maxRows: this.config.maxRows });
+    if ("problems" in out) throw invalidQuery(out.problems);
+    return out;
+  }
+
+  async preview(modelId: string, spec: QuerySpec): Promise<SqlPreview> {
+    const loaded = await this.load(modelId);
+    const { compiled } = this.compile(loaded, spec);
+    return { sql: compiled.sql, params: compiled.params, modelVersion: loaded.version };
+  }
+
+  protected async fileState(loaded: Loaded) {
+    return Promise.all(
+      loaded.sources.map(async (s) => {
+        const st = await stat(s.path).catch(() => null);
+        return [s.alias, s.row.id, s.row.fingerprint, st?.size ?? null, st?.mtimeMs ?? null];
+      }),
+    );
+  }
+
+  async run(
+    modelId: string,
+    spec: QuerySpec,
+    opts: { cache?: "use" | "refresh"; signal?: AbortSignal } = {},
+  ): Promise<QueryResult> {
+    const loaded = await this.load(modelId);
+    const { compiled, spec: normalised } = this.compile(loaded, spec);
+    const files = await this.fileState(loaded);
+    const key = sha256(
+      JSON.stringify([
+        ENGINE_VERSION,
+        modelId,
+        loaded.version,
+        normalised,
+        normalised.limit,
+        [...files].sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      ]),
+    );
+    const caching = this.config.cacheTtlMs > 0;
+    if (caching && opts.cache !== "refresh") {
+      const [hit]: { result: unknown }[] = await this.sql`
+        UPDATE query_cache SET hits = hits + 1
+        WHERE key = ${key} AND expires_at > now() RETURNING result`;
+      if (hit) return { ...(parseJson<QueryResult>(hit.result) as QueryResult), cached: true };
+    }
+
+    const result = await this.execute(loaded, compiled, opts.signal);
+
+    if (caching) {
+      const after = await this.fileState(loaded);
+      const text = JSON.stringify(result);
+      const bytes = Buffer.byteLength(text);
+      if (JSON.stringify(after) !== JSON.stringify(files))
+        log.info("query result not cached: a source file changed while it ran", { modelId });
+      else if (bytes <= this.config.cacheMaxBytes)
+        await this.sql`
+          INSERT INTO query_cache (key, model_id, model_version, result, bytes, expires_at)
+          VALUES (${key}, ${modelId}, ${loaded.version}, ${text}::jsonb, ${bytes},
+                  now() + ${`${this.config.cacheTtlMs} milliseconds`}::interval)
+          ON CONFLICT (key) DO UPDATE SET result = EXCLUDED.result, bytes = EXCLUDED.bytes,
+            created_at = now(), expires_at = EXCLUDED.expires_at`;
+    }
+    return result;
+  }
+
+  /** Stage the complete JSON body so partial outcomes are never sent to the caller. */
+  async runBatch(
+    modelId: string,
+    request: QueryBatchRequest,
+    client?: AbortSignal,
+  ): Promise<string> {
+    const started = performance.now();
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), this.config.batchTimeoutMs);
+    const signal = client ? AbortSignal.any([client, deadline.signal]) : deadline.signal;
+    const checkDeadline = () => {
+      if (client?.aborted) throw new HttpError(499, "cancelled", "The request was cancelled");
+      if (deadline.signal.aborted || performance.now() - started >= this.config.batchTimeoutMs) {
+        throw new HttpError(504, "query_timeout", "The report refresh timed out");
+      }
+    };
+    try {
+      checkDeadline();
+      const loaded = await untilAborted(
+        this.load(modelId, request.expectedModelVersion, signal),
+        signal,
+      );
+      checkDeadline();
+      const baseline = await untilAborted(batchSourceState(loaded), signal).catch(() => {
+        throw new HttpError(409, "source_not_ready", "A connected source file can't be read");
+      });
+      const assertStable = async () => {
+        checkDeadline();
+        const state = await untilAborted(batchSourceState(loaded), signal).catch(() => undefined);
+        checkDeadline();
+        if (state !== baseline) {
+          throw new HttpError(409, "source_changed", "A connected source changed during refresh");
+        }
+      };
+      const queries = request.specs.map((spec) => {
+        checkDeadline();
+        try {
+          return this.prepare(loaded, spec);
+        } catch (error) {
+          const outcome = blockQueryError(error);
+          if (!outcome) throw error;
+          return outcome;
+        }
+      });
+      const parts: string[] = [];
+      const sizes: { index: number; bytes: number }[] = [];
+      const limitBytes = this.config.batchMaxResultBytes;
+      const prefix = '{"outcomes":[';
+      const suffix = (completedAt: string) => `],"completedAt":${JSON.stringify(completedAt)}}`;
+      let bytes = Buffer.byteLength(prefix + suffix(new Date().toISOString()));
+      await assertStable();
+      for (const [index, query] of queries.entries()) {
+        let outcome: QueryBatchOutcome;
+        if ("run" in query) {
+          try {
+            outcome = { result: await query.run(signal) };
+          } catch (error) {
+            await assertStable();
+            const localError = blockQueryError(error);
+            if (!localError) {
+              if (!(error instanceof HttpError)) throw error;
+              throw new HttpError(error.status, error.code, error.message, {
+                ...(typeof error.details === "object" ? error.details : {}),
+                queryIndex: index,
+              });
+            }
+            outcome = localError;
+          }
+        } else {
+          outcome = query;
+        }
+        await assertStable();
+        const part = JSON.stringify(outcome);
+        const size = Buffer.byteLength(part);
+        if ("result" in outcome) sizes.push({ index, bytes: size });
+        bytes += size + (index ? 1 : 0);
+        if (bytes > limitBytes) {
+          const largest = sizes.sort((a, b) => b.bytes - a.bytes).slice(0, 3);
+          throw new HttpError(422, "batch_result_too_large", "The combined results are too large", {
+            limitBytes,
+            largest,
+          });
+        }
+        parts.push(part);
+      }
+      await assertStable();
+      const body = prefix + parts.join(",") + suffix(new Date().toISOString());
+      checkDeadline();
+      return body;
+    } catch (error) {
+      checkDeadline();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Executes a compiled query in a worker (no cache), under the limiter and the query timeout. */
+  async execute(loaded: Loaded, compiled: Compiled, signal?: AbortSignal): Promise<QueryResult> {
+    const started = performance.now();
+    const release = await this.limiter.acquire(signal, this.config.timeoutMs);
+    let reply: Awaited<ReturnType<typeof runQueryWorker>>;
+    try {
+      const remaining = this.config.timeoutMs - (performance.now() - started);
+      if (remaining <= 0) throw new HttpError(504, "query_timeout", "The query took too long");
+      reply = await runQueryWorker(
+        {
+          attachments: loaded.sources.map((s) => ({
+            alias: s.alias,
+            path: s.path,
+            roots: s.roots,
+          })),
+          sql: compiled.sql,
+          params: compiled.params,
+          readRows: compiled.limit + 1,
+          maxBytes: this.config.maxResultBytes,
+          memoryMb: this.config.memoryMb,
+          threads: this.config.threads,
+        },
+        { timeoutMs: remaining, signal: signal },
+      );
+    } finally {
+      release();
+    }
+    if (!reply.ok) throw this.mapFailure(reply, loaded);
+
+    const truncated = reply.rows.length > compiled.limit;
+    const rows = truncated ? reply.rows.slice(0, compiled.limit) : reply.rows;
+    const result: QueryResult = {
+      columns: compiled.columns.map((c, i) => ({ ...c, type: reply.types[i] ?? "VARCHAR" })),
+      rows,
+      rowCount: rows.length,
+      truncated,
+      sql: compiled.sql,
+      params: compiled.params,
+      durationMs: Math.round(performance.now() - started),
+      cached: false,
+      modelVersion: loaded.version,
+      ranAt: new Date().toISOString(),
+    };
+    return result;
+  }
+
+  /**
+   * Compiles a spec against an already loaded (pinned) model version, exposing its SQL before
+   * it runs. Used by report runs so every query of a run uses one model version.
+   */
+  prepare(
+    loaded: Loaded,
+    spec: QuerySpec,
+  ): { sql: string; params: FilterValue[]; run: (signal?: AbortSignal) => Promise<QueryResult> } {
+    const { compiled } = this.compile(loaded, spec);
+    return {
+      sql: compiled.sql,
+      params: compiled.params,
+      run: (signal) => this.execute(loaded, compiled, signal),
+    };
+  }
+
+  private mapFailure(
+    reply: Exclude<QueryReply, { ok: true }> | { ok: false; code: string; error: string },
+    loaded: Loaded,
+  ) {
+    switch (reply.code) {
+      case "timeout":
+        return new HttpError(504, "query_timeout", "The query took too long and was stopped");
+      case "aborted":
+      case "cancelled":
+        return new HttpError(499, "cancelled", "The request was cancelled");
+      case "too_large":
+        return new HttpError(
+          422,
+          "query_too_large",
+          "The result is too large; add filters or a limit",
+        );
+      case "containment":
+        log.warn("query refused a source outside its folder", {
+          model: loaded.modelId,
+          err: reply.error,
+        });
+        void this.sources.requestScan().catch(() => {});
+        return new HttpError(
+          409,
+          "source_not_ready",
+          "A source file can't be read; it will be rescanned",
+        );
+      default:
+        log.error("query failed", { model: loaded.modelId, err: reply.error });
+        return new HttpError(500, "query_failed", "The query failed");
+    }
+  }
+
+  /** Delete expired entries, then the oldest until the total fits the cap. */
+  async purge(): Promise<{ expired: number; trimmed: number }> {
+    const expired = await this.sql`DELETE FROM query_cache WHERE expires_at <= now() RETURNING key`;
+    const trimmed = await this.sql`
+      DELETE FROM query_cache WHERE key IN (
+        SELECT key FROM (
+          SELECT key, sum(bytes) OVER (ORDER BY created_at DESC, key) AS running FROM query_cache
+        ) t WHERE running > ${this.config.cacheTotalBytes}
+      ) RETURNING key`;
+    return { expired: expired.length, trimmed: trimmed.length };
+  }
+}
+
+export function invalidQuery(problems: Problem[]) {
+  return new HttpError(400, "invalid_query", problems[0]?.message ?? "The query is not valid", {
+    problems,
+  });
+}

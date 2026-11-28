@@ -1,0 +1,28 @@
+{
+  "name": "@quackui/report",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./chart-option-paths": "./src/chart-option-paths.ts",
+    "./chart-option-work": "./src/chart-option-work.ts",
+    "./chart-option-write": "./src/chart-option-write.ts",
+    "./chart-options": "./src/chart-options.ts",
+    "./chart-option-index": "./src/chart-option-index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@quackui/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@duckdb/node-api": "2.0.1-r.1",
+    "@quackui/catalog": "workspace:*",
+    "@quackui/config": "workspace:*",
+    "@quackui/query": "workspace:*",
+    "@quackui/seed": "workspace:*"
+  }
+}

@@ -1,0 +1,421 @@
+import { PASSWORD_MIN_LENGTH, ROLES, type Role, type User } from "@quackui/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
+import { ME_KEY } from "@/auth";
+import { useFileListCommands } from "@/browser/file-list";
+import { ROLE_TONE, shortDate } from "@/components/status";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogActions } from "@/components/ui/dialog";
+import { Field, Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { ApiError, api } from "@/lib/api";
+import { USERS_KEY } from "@/lib/keys";
+import { useShell } from "@/shell/context";
+import {
+  Cell,
+  type Column,
+  DataGrid,
+  FilePage,
+  FilterInput,
+  PreviewActions,
+  PreviewEmpty,
+  PreviewHeader,
+  PreviewRow,
+  PreviewSection,
+  useSelected,
+} from "@/shell/ListPreview";
+import { matches } from "@/shell/Palette";
+import { ROLE_LABEL } from "@/shell/TitleBar";
+
+const ROLE_HELP: Record<Role, string> = {
+  admin: "Manages users, sources and models",
+  editor: "Creates and edits reports",
+  viewer: "Reads and runs shared reports",
+};
+
+const message = (err: unknown) => (err instanceof ApiError ? err.message : "Something went wrong");
+
+export function UsersPage() {
+  const shell = useShell();
+  const users = useQuery({ queryKey: USERS_KEY, queryFn: api.listUsers });
+  const [q, setQ] = useState("");
+  const [adding, setAdding] = useState(false);
+  const rows = (users.data ?? []).filter((u) => matches(q, `${u.displayName} ${u.email}`));
+  const [selected, select] = useSelected(rows.map((u) => u.id));
+  useFileListCommands({
+    ids: rows.map((row) => row.id),
+    selected,
+    select,
+    filters: { query: q },
+    setFilters(input) {
+      if (input.query !== undefined) setQ(input.query);
+    },
+  });
+  const current = rows.find((u) => u.id === selected) ?? null;
+  const activeAdmins = (users.data ?? []).filter((u) => u.role === "admin" && !u.disabled).length;
+
+  const columns: Column<User>[] = [
+    {
+      key: "user",
+      label: "User",
+      width: "minmax(0,2fr)",
+      render: (u) => (
+        <Cell
+          strong
+          main={`${u.displayName}${u.id === shell.user.id ? " (you)" : ""}`}
+          sub={u.email}
+        />
+      ),
+    },
+    {
+      key: "role",
+      label: "Role",
+      width: "minmax(0,0.8fr)",
+      render: (u) => (
+        <span>
+          <Badge tone={ROLE_TONE[u.role]}>{ROLE_LABEL[u.role]}</Badge>
+        </span>
+      ),
+    },
+    {
+      key: "status",
+      label: "Status",
+      width: "minmax(0,0.8fr)",
+      render: (u) => (
+        <span>
+          <Badge tone={u.disabled ? "neutral" : "green"}>
+            {u.disabled ? "Disabled" : "Active"}
+          </Badge>
+        </span>
+      ),
+    },
+    {
+      key: "added",
+      label: "Added",
+      width: "minmax(0,1fr)",
+      render: (u) => <Cell main={shortDate(u.createdAt)} />,
+    },
+  ];
+
+  return (
+    <FilePage
+      title="Users"
+      sub="People who can sign in, and what they can do. Viewers read and run; editors also build reports; admins manage everything."
+      actions={<Button onClick={() => setAdding(true)}>Add user</Button>}
+      filters={
+        <FilterInput
+          label="Filter users"
+          value={q}
+          onChange={setQ}
+          placeholder="Filter by name or email"
+        />
+      }
+      preview={
+        current ? (
+          <UserPreview
+            key={current.id}
+            user={current}
+            isYou={current.id === shell.user.id}
+            lastAdmin={current.role === "admin" && !current.disabled && activeAdmins <= 1}
+          />
+        ) : (
+          <PreviewEmpty>Select a user to change their role or reset their password.</PreviewEmpty>
+        )
+      }
+    >
+      {users.error && <Alert>{message(users.error)}</Alert>}
+      <DataGrid
+        label="Users"
+        columns={columns}
+        rows={rows}
+        rowKey={(u) => u.id}
+        rowLabel={(u) => `${u.displayName}, ${ROLE_LABEL[u.role]}${u.disabled ? ", disabled" : ""}`}
+        selected={selected}
+        onSelect={select}
+        loading={users.isPending}
+        empty="No users match this filter."
+      />
+      <AddUserDialog open={adding} onClose={() => setAdding(false)} onAdded={(u) => select(u.id)} />
+    </FilePage>
+  );
+}
+
+function UserPreview({
+  user,
+  isYou,
+  lastAdmin,
+}: {
+  user: User;
+  isYou: boolean;
+  lastAdmin: boolean;
+}) {
+  const qc = useQueryClient();
+  const [dialog, setDialog] = useState<"role" | "reset" | null>(null);
+  const toggle = useMutation({
+    mutationFn: () => api.updateUser(user.id, { disabled: !user.disabled }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: USERS_KEY }),
+  });
+  const reason = isYou
+    ? "You’re the only active admin. Add another admin first."
+    : "This is the only active admin. Add another admin first.";
+
+  return (
+    <>
+      <PreviewHeader
+        title={`${user.displayName}${isYou ? " (you)" : ""}`}
+        badge={{ label: ROLE_LABEL[user.role], tone: ROLE_TONE[user.role] }}
+        meta={`${user.email} · added ${shortDate(user.createdAt)}`}
+      />
+      {lastAdmin && (
+        <Alert tone="info" title={isYou ? "You’re the only active admin" : "The only active admin"}>
+          QuackUI always keeps one active admin, so this account’s role can’t be changed and it
+          can’t be disabled until there’s another.
+        </Alert>
+      )}
+      {user.mustChangePassword && (
+        <Alert tone="warning">
+          They’ll be asked to choose a new password when they next sign in.
+        </Alert>
+      )}
+      <PreviewActions>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-disabled={lastAdmin || undefined}
+          title={lastAdmin ? reason : undefined}
+          onClick={() => !lastAdmin && setDialog("role")}
+        >
+          Change role
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => setDialog("reset")}>
+          Reset password
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className={user.disabled ? undefined : "text-bad"}
+          aria-disabled={(lastAdmin && !user.disabled) || toggle.isPending || undefined}
+          title={lastAdmin && !user.disabled ? reason : undefined}
+          onClick={() => !(lastAdmin && !user.disabled) && !toggle.isPending && toggle.mutate()}
+        >
+          {user.disabled ? "Enable" : "Disable"}
+        </Button>
+      </PreviewActions>
+      {toggle.error && <Alert>{message(toggle.error)}</Alert>}
+      <PreviewSection title="Details">
+        <PreviewRow k="Email" v={user.email} />
+        <PreviewRow
+          k="Role"
+          v={`${ROLE_LABEL[user.role]} · ${ROLE_HELP[user.role].toLowerCase()}`}
+        />
+        <PreviewRow k="Status" v={user.disabled ? "Disabled" : "Active"} />
+        <PreviewRow k="Added" v={shortDate(user.createdAt)} />
+      </PreviewSection>
+      {dialog === "role" && <RoleDialog user={user} onClose={() => setDialog(null)} />}
+      <ResetPasswordDialog
+        user={dialog === "reset" ? user : null}
+        onClose={() => setDialog(null)}
+      />
+    </>
+  );
+}
+
+function AddUserDialog({
+  open,
+  onClose,
+  onAdded,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onAdded: (u: User) => void;
+}) {
+  const qc = useQueryClient();
+  const blank = { email: "", displayName: "", role: "viewer" as Role, password: "" };
+  const [form, setForm] = useState(blank);
+  const create = useMutation({
+    mutationFn: () => api.createUser(form),
+    onSuccess: async (u) => {
+      await qc.invalidateQueries({ queryKey: USERS_KEY });
+      setForm(blank);
+      onAdded(u);
+      onClose();
+    },
+  });
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    create.mutate();
+  };
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) {
+          create.reset();
+          onClose();
+        }
+      }}
+      title="Add user"
+      description="They can sign in straight away with the password you set."
+    >
+      <form onSubmit={onSubmit} className="flex flex-col gap-3.5">
+        {create.error && <Alert>{message(create.error)}</Alert>}
+        <Field label="Name" id="new-name">
+          <Input
+            id="new-name"
+            required
+            value={form.displayName}
+            onChange={(e) => setForm({ ...form, displayName: e.target.value })}
+          />
+        </Field>
+        <Field label="Email" id="new-email">
+          <Input
+            id="new-email"
+            type="email"
+            required
+            value={form.email}
+            onChange={(e) => setForm({ ...form, email: e.target.value })}
+          />
+        </Field>
+        <Field label="Role" id="new-role" hint={ROLE_HELP[form.role]}>
+          <Select
+            id="new-role"
+            value={form.role}
+            onChange={(e) => setForm({ ...form, role: e.target.value as Role })}
+          >
+            {ROLES.map((r) => (
+              <option key={r} value={r}>
+                {ROLE_LABEL[r]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field
+          label="Initial password"
+          id="new-password"
+          hint={`At least ${PASSWORD_MIN_LENGTH} characters.`}
+        >
+          <Input
+            id="new-password"
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={PASSWORD_MIN_LENGTH}
+            value={form.password}
+            onChange={(e) => setForm({ ...form, password: e.target.value })}
+          />
+        </Field>
+        <DialogActions>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={create.isPending}>
+            {create.isPending ? "Adding…" : "Add user"}
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}
+
+function RoleDialog({ user, onClose }: { user: User; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [role, setRole] = useState<Role>(user.role);
+  const update = useMutation({
+    mutationFn: () => api.updateUser(user.id, { role }),
+    onSuccess: (updated) => {
+      qc.invalidateQueries({ queryKey: USERS_KEY });
+      if (qc.getQueryData<User>(ME_KEY)?.id === updated.id)
+        qc.invalidateQueries({ queryKey: ME_KEY });
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Change role" description={user.email}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          update.mutate();
+        }}
+        className="flex flex-col gap-3.5"
+      >
+        {update.error && <Alert>{message(update.error)}</Alert>}
+        <Field label="Role" id="role" hint={ROLE_HELP[role]}>
+          <Select id="role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+            {ROLES.map((r) => (
+              <option key={r} value={r}>
+                {ROLE_LABEL[r]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <DialogActions>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={update.isPending || role === user.role}>
+            Save role
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}
+
+function ResetPasswordDialog({ user, onClose }: { user: User | null; onClose: () => void }) {
+  const [password, setPassword] = useState("");
+  const reset = useMutation({
+    mutationFn: () => api.resetPassword((user as User).id, password),
+    onSuccess: () => {
+      setPassword("");
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      open={user !== null}
+      onOpenChange={(o) => {
+        if (!o) {
+          reset.reset();
+          onClose();
+        }
+      }}
+      title="Reset password"
+      description={`${user?.email ?? ""} will be signed out everywhere and asked to choose a new password.`}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          reset.mutate();
+        }}
+        className="flex flex-col gap-3.5"
+      >
+        {reset.error && <Alert>{message(reset.error)}</Alert>}
+        <Field
+          label="New password"
+          id="reset-password"
+          hint={`At least ${PASSWORD_MIN_LENGTH} characters.`}
+        >
+          <Input
+            id="reset-password"
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={PASSWORD_MIN_LENGTH}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </Field>
+        <DialogActions>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={reset.isPending}>
+            Reset password
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}

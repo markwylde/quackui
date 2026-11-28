@@ -1,0 +1,340 @@
+import {
+  asChartNumber,
+  chartModelSeriesId,
+  chartPrimaryDataset,
+  chartRoleFields,
+  newBlock,
+  primaryChartDatasetId,
+  type ResolvedChartMap,
+  resolveChartMap,
+  valueLabel,
+} from "@quackui/report";
+import type { ResolveChartOptionsInput } from "@quackui/report/chart-options";
+import {
+  type ChartAsset,
+  type ChartBlock,
+  type ChartOptionObject,
+  isChartOptionObject,
+  type QueryResult,
+} from "@quackui/shared";
+import type { ECElementEvent, EChartsCoreOption } from "echarts/core";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { type DrillHandler, TableView } from "../TableView";
+import { ChartPlot, ChartRenderError } from "./ChartPlot";
+import { modelDatasetRow } from "./chartDatasetProvenance";
+import {
+  type ChartSlotMemory,
+  overrideChartColors,
+  useChartPalette,
+  useChartSlots,
+} from "./chartPalette";
+import { chartText, type TooltipItem, tooltipTemplate } from "./chartRuntime";
+import { PALETTE } from "./legacyOptions";
+import { SupplementalChartData } from "./SupplementalChartData";
+import { templatePlot } from "./templateOptions";
+import { styleTemplateSeries, templatePaletteIdentities } from "./templatePalette";
+import { useResolvedChartOptions } from "./useResolvedChartOptions";
+
+function useMap(asset: ChartAsset | undefined) {
+  const [state, setState] = useState<{
+    asset: ChartAsset;
+    map?: ResolvedChartMap;
+    error?: string;
+  }>();
+  useEffect(() => {
+    let current = true;
+    if (asset) {
+      resolveChartMap(asset).then(
+        (map) => current && setState({ asset, map }),
+        (error: unknown) =>
+          current &&
+          setState({
+            asset,
+            error: error instanceof Error ? error.message : "Map could not be loaded.",
+          }),
+      );
+    }
+    return () => {
+      current = false;
+    };
+  }, [asset]);
+  return state?.asset === asset ? state : undefined;
+}
+
+export function TemplateChart({
+  block,
+  result,
+  title,
+  drill,
+  editing = false,
+  slotMemory,
+}: {
+  block: ChartBlock;
+  result: QueryResult;
+  title: string;
+  drill?: DrillHandler;
+  editing?: boolean;
+  slotMemory?: ChartSlotMemory;
+}) {
+  const id = useId();
+  const [showData, setShowData] = useState(false);
+  const asset = block.chartConfig?.asset;
+  const geographic = useMap(asset);
+  const plot = useMemo(
+    () => templatePlot(block, result, geographic?.map),
+    [block, result, geographic?.map],
+  );
+  const presetPalette = useChartPalette(block.chartConfig?.preset ?? "automatic");
+  const palette = useMemo(
+    () => overrideChartColors(presetPalette, block.chartConfig?.overrides?.color),
+    [presetPalette, block.chartConfig?.overrides?.color],
+  );
+  const series = useMemo(() => {
+    const series = Array.isArray(plot.defaults?.series) ? plot.defaults.series : [];
+    return series.filter(isChartOptionObject);
+  }, [plot]);
+  const ids = useMemo(
+    () => series.flatMap((entry) => (typeof entry.id === "string" ? [entry.id] : [])),
+    [series],
+  );
+  const identities = useMemo(() => templatePaletteIdentities(series), [series]);
+  const slots = useChartSlots(identities, block.chart, slotMemory);
+  const resolutionInput = useMemo<ResolveChartOptionsInput | undefined>(() => {
+    if (!plot.defaults) return;
+    const scale = isChartOptionObject(plot.defaults.visualMap)
+      ? plot.defaults.visualMap
+      : undefined;
+    const midpoint = block.chartConfig?.scaleMidpoint;
+    const domain =
+      scale &&
+      midpoint !== undefined &&
+      typeof scale.min === "number" &&
+      typeof scale.max === "number"
+        ? Math.max(1, Math.abs(scale.min - midpoint), Math.abs(scale.max - midpoint))
+        : undefined;
+    const spread =
+      midpoint !== undefined &&
+      domain !== undefined &&
+      Number.isFinite(midpoint - domain) &&
+      Number.isFinite(midpoint + domain)
+        ? { min: midpoint - domain, max: midpoint + domain }
+        : undefined;
+    const defaults: ChartOptionObject = !palette
+      ? { color: PALETTE, ...plot.defaults }
+      : {
+          ...plot.defaults,
+          backgroundColor: palette.background,
+          color: palette.categorical,
+          textStyle: { color: palette.text },
+          ...Object.fromEntries(
+            ["xAxis", "yAxis", "singleAxis", "parallelAxis"].flatMap((axis) => {
+              const value = plot.defaults?.[axis];
+              const styleAxis = (entry: unknown) =>
+                isChartOptionObject(entry)
+                  ? {
+                      ...entry,
+                      axisLabel: {
+                        color: palette.text,
+                        ...(isChartOptionObject(entry.axisLabel) ? entry.axisLabel : {}),
+                      },
+                      axisLine: {
+                        lineStyle: { color: palette.boundary },
+                        ...(isChartOptionObject(entry.axisLine) ? entry.axisLine : {}),
+                      },
+                    }
+                  : entry;
+              return value === undefined
+                ? []
+                : [[axis, Array.isArray(value) ? value.map(styleAxis) : styleAxis(value)]];
+            }),
+          ),
+          ...(scale
+            ? {
+                visualMap: {
+                  ...scale,
+                  ...spread,
+                  inRange: {
+                    color: spread ? palette.diverging : palette.sequential,
+                    ...(isChartOptionObject(scale.inRange) ? scale.inRange : {}),
+                  },
+                  textStyle: { color: palette.text },
+                },
+              }
+            : {}),
+          series: series.map((entry) => styleTemplateSeries(entry, { palette, slots })),
+        };
+    const primary =
+      block.chartConfig?.overrides && defaults.xAxis && defaults.yAxis
+        ? chartPrimaryDataset(result)
+        : undefined;
+    const numbers = (roles: Parameters<typeof chartRoleFields>[1][]) => {
+      const fields = roles.flatMap((role) => chartRoleFields(block, role));
+      const columns = fields.map((field) =>
+        result.columns.findIndex((column) => column.id === field),
+      );
+      return plot.rows.flatMap((row) =>
+        columns.flatMap((column) => {
+          const value = asChartNumber(result.rows[row]?.[column]);
+          return value === null ? [] : [value];
+        }),
+      );
+    };
+    const extent = (values: number[]): [number, number] => [
+      values.reduce((min, value) => Math.min(min, value), 0),
+      values.reduce((max, value) => Math.max(max, value), 0),
+    ];
+    return {
+      defaults: { ...defaults, ...(primary ? { dataset: [primary.dataset] } : {}) },
+      overrides: block.chartConfig?.overrides,
+      modelSeriesIds: ids,
+      allowedSeriesTypes: plot.seriesTypes,
+      primaryDatasetId: primary ? primaryChartDatasetId : undefined,
+      axisDomains: block.chartConfig?.overrides
+        ? {
+            "value-axis": extent(
+              numbers(["values", "open", "close", "minimum", "maximum", "low", "high"]),
+            ),
+            "x-value-axis": extent(numbers(["x"])),
+            "y-value-axis": extent(numbers(["y"])),
+          }
+        : undefined,
+    };
+  }, [plot, ids, series, slots, palette, block, result]);
+  const resolution = useResolvedChartOptions(resolutionInput);
+  const table = useMemo(() => {
+    const draft = newBlock("table", block.id, block.layout);
+    if (draft.type !== "table") throw new Error("Expected a table");
+    return { ...draft, columns: result.columns.map(({ id }) => ({ field: id })) };
+  }, [block.id, block.layout, result.columns]);
+  const field = plot.drillField;
+  const canDrill = field && drill?.can(field);
+  const rowForMark = useCallback(
+    (event: Pick<ECElementEvent, "seriesId" | "dataIndex">) => {
+      if (!event.seriesId || event.dataIndex === undefined) return;
+      const indices =
+        plot.markRows?.[event.seriesId] ??
+        (event.seriesId === chartModelSeriesId("main") ? plot.rows : []);
+      const row = indices[event.dataIndex];
+      return row === undefined ? undefined : result.rows[row];
+    },
+    [plot, result.rows],
+  );
+  const selectMark = (event: ECElementEvent, readOption: () => EChartsCoreOption) => {
+    if (!field || !drill || !canDrill || plot.nativeNavigation) return;
+    const row = rowForMark(event) ?? modelDatasetRow(readOption(), event, result);
+    if (!row) return;
+    const context = Object.fromEntries(
+      result.columns.map(({ id }, index) => [id, row[index] ?? null]),
+    );
+    const value = context[field];
+    if (value != null) drill.drill(field, value, context);
+  };
+  const tooltip = useCallback(
+    (event: TooltipItem, template?: string) => {
+      const row = rowForMark(event);
+      if (template)
+        return tooltipTemplate(
+          template,
+          event,
+          row
+            ? Object.fromEntries(
+                result.columns.map(({ label }, index) => [label, row[index] ?? null]),
+              )
+            : undefined,
+        );
+      return row
+        ? result.columns
+            .map(({ label }, index) => `${label}: ${valueLabel(row[index] ?? null)}`)
+            .join(" · ")
+        : [event.seriesName, event.name, chartText(event.value)].filter(Boolean).join(" · ");
+    },
+    [result.columns, rowForMark],
+  );
+  const failed = !!(geographic?.error || plot.error || resolution?.ok === false);
+  const plottedRows = {
+    ...result,
+    rows:
+      failed || !resolution || !plot.rows.length
+        ? result.rows
+        : (plot.dataViewRows ??
+          plot.rows.flatMap((index) => (result.rows[index] ? [result.rows[index]] : []))),
+  };
+  const options = resolution?.ok ? resolution.options : undefined;
+
+  return (
+    <figure
+      aria-label={title}
+      className="flex h-full min-h-40 flex-col"
+      style={palette ? { backgroundColor: palette.background, color: palette.text } : undefined}
+    >
+      {geographic?.error ? (
+        <p role="alert" className="px-3 py-2 text-xs text-red-700">
+          {geographic.error}
+        </p>
+      ) : asset && !geographic ? (
+        <p className="px-3 py-2 text-xs text-fg-3">Loading map…</p>
+      ) : options ? (
+        <ChartPlot
+          resolveAt={resolution?.ok ? resolution.resolveAt : undefined}
+          option={options}
+          renderer={block.chartConfig?.renderer ?? "canvas"}
+          map={geographic?.map}
+          resetKey={result}
+          onSeriesClick={canDrill ? selectMark : undefined}
+          tooltip={tooltip}
+          editing={editing}
+        />
+      ) : resolution?.ok === false ? (
+        <ChartRenderError />
+      ) : null}
+      {plot.error && (
+        <p role="alert" className="px-3 py-2 text-xs text-red-700">
+          {plot.error}
+        </p>
+      )}
+      {resolution?.ok === false &&
+        resolution.issues.map((issue) => (
+          <p key={`${issue.path}/${issue.message}`} className="px-3 py-1 text-xs text-red-700">
+            {issue.path} — {issue.message}
+          </p>
+        ))}
+      {(!asset || geographic?.map) &&
+        plot.warnings.map((warning) => (
+          <p key={warning} className="px-3 py-1 text-xs text-fg-3">
+            {warning}
+          </p>
+        ))}
+      {result.rows.length === 0 ? (
+        <p className="px-3 py-2 text-xs text-fg-3">No data</p>
+      ) : (
+        <button
+          type="button"
+          aria-controls={id}
+          aria-expanded={showData}
+          onClick={() => setShowData((shown) => !shown)}
+          className="mx-3 my-1 w-fit text-xs text-duck-700 underline"
+        >
+          {showData ? "Hide chart data" : "Show chart data"}
+        </button>
+      )}
+      <div id={id} hidden={!showData} className="max-h-48 overflow-auto">
+        {showData && (
+          <TableView
+            block={table}
+            result={plottedRows}
+            drill={
+              drill
+                ? {
+                    ...drill,
+                    can: (id) =>
+                      (id === field || !!plot.drillFields?.includes(id)) && drill.can(id),
+                  }
+                : undefined
+            }
+          />
+        )}
+        {showData && resolution?.ok && <SupplementalChartData option={resolution.options} />}
+      </div>
+    </figure>
+  );
+}

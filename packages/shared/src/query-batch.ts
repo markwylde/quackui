@@ -1,0 +1,31 @@
+import { z } from "zod";
+import { QueryResultSchema, QuerySpecSchema } from "./query.ts";
+import { MAX_REPORT_BLOCKS } from "./reports.ts";
+
+export const MAX_QUERY_BATCH_REQUEST_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_QUERY_BATCH_TIMEOUT_S = 120;
+export const MAX_QUERY_BATCH_SPECS = MAX_REPORT_BLOCKS * 4;
+
+export const QueryBatchRequestSchema = z.object({
+  expectedModelVersion: z.number().int().positive(),
+  specs: z.array(QuerySpecSchema).min(1).max(MAX_QUERY_BATCH_SPECS),
+});
+export type QueryBatchRequest = z.infer<typeof QueryBatchRequestSchema>;
+
+export const QueryBatchOutcomeSchema = z.union([
+  z.object({ result: QueryResultSchema }),
+  z.object({
+    error: z.object({
+      code: z.enum(["invalid_query", "query_too_large"]),
+      message: z.string(),
+      details: z.unknown().optional(),
+    }),
+  }),
+]);
+export type QueryBatchOutcome = z.infer<typeof QueryBatchOutcomeSchema>;
+
+export const QueryBatchResponseSchema = z.object({
+  outcomes: z.array(QueryBatchOutcomeSchema),
+  completedAt: z.iso.datetime(),
+});
+export type QueryBatchResponse = z.infer<typeof QueryBatchResponseSchema>;

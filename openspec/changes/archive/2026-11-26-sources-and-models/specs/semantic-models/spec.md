@@ -1,0 +1,166 @@
+## Purpose
+Defines Models: the semantic layer over one or more sources (facts, dimensions, measures, joins and hierarchies) that reports are built from. Models are drafted automatically with stated confidence, reviewed by a person, and versioned.
+
+## ADDED Requirements
+
+### Requirement: Model sources and aliases
+A model SHALL have a unique name, an optional description, and one or more sources, each under an alias. Aliases SHALL be unique, lowercase identifiers within the model. By default an alias SHALL be the source's file name normalised to such an identifier, with a numeric suffix added on collision. A source kept between versions SHALL keep its alias. Sources MAY be added or removed in a new version.
+
+#### Scenario: Alias normalised
+- **WHEN** an admin drafts a model from sources named `Sales 2024.duckdb` and `sales-2024.duckdb`
+- **THEN** their default aliases are `sales_2024` and `sales_2024_2`
+
+#### Scenario: Alias rename rejected
+- **WHEN** an admin saves a new version that changes the alias of a source the previous version used
+- **THEN** the save is rejected with 400
+
+#### Scenario: Multi-source model
+- **WHEN** an admin creates a model from the retail and web analytics sources
+- **THEN** the model lists both sources under aliases `retail` and `web_analytics`, and joins may connect tables across them
+
+### Requirement: Model definition contents
+A model definition SHALL consist of tables (role `fact`, `dimension` or `ignored`), dimensions, measures, joins and hierarchies. Every item SHALL have a stable id that survives relabelling.
+
+#### Scenario: Relabel keeps id
+- **WHEN** an admin renames the measure "Quantity" to "Units sold" and saves
+- **THEN** the measure keeps the same id in the new version
+
+### Requirement: Dimension and measure shape
+A dimension SHALL name a table column and a kind: `text`, `number`, `date` or `boolean`. A measure SHALL name a table column, or a row count, with an aggregation (`sum`, `avg`, `min`, `max`, `count` or `count_distinct`) and an additivity: `additive`, `semi_additive` over a date dimension, or `non_additive`. Joins SHALL be many-to-one relationships to dimension tables, possibly across sources. Hierarchies SHALL list dimensions from coarse to fine.
+
+#### Scenario: Invalid aggregation rejected
+- **WHEN** a save includes a measure with aggregation `median`
+- **THEN** the save is rejected with 400
+
+### Requirement: Inference with confidence
+When a model is drafted, the system SHALL propose table roles, dimensions, measures, joins and hierarchies using only the sources' catalogs and statistics. Each proposed item SHALL be marked `sure` or `unsure`, with a short reason a person can read. The same catalogs SHALL always produce the same draft.
+
+#### Scenario: Deterministic draft
+- **WHEN** the same sources are drafted twice without changes
+- **THEN** both drafts are identical
+
+### Requirement: Join and table-role inference
+Relationships SHALL come from declared foreign keys (`sure`) and from column-name matches to a key of the same name and compatible type (`unsure`). Tables with outgoing relationships and numeric non-key columns, or that nothing references, SHALL be facts. Referenced tables without outgoing relationships SHALL be dimensions. A relationship SHALL become a join only when its target is a dimension; a link from one fact to another SHALL NOT become a join.
+
+#### Scenario: Retail draft
+- **WHEN** an admin drafts a model from the retail sample
+- **THEN** `sales`, `returns` and `inventory_snapshots` are `sure` facts
+- **THEN** `dim_*` tables are `sure` dimensions
+- **THEN** every declared foreign key to a `dim_*` table is a `sure` join
+- **THEN** `returns.sales_line_id` is a dimension of `returns`, not a join to `sales`
+
+#### Scenario: Undeclared cross-source joins
+- **WHEN** a draft is produced from the retail and web analytics sources together
+- **THEN** `sessions` joins the retail customer and date dimensions, and `page_events` joins the retail product dimension, all matched by name and marked `unsure`
+- **THEN** `sessions` and `page_events` are facts, and `page_events.session_id` is a dimension rather than a join
+
+### Requirement: Measure and dimension inference
+In fact tables, numeric non-key columns SHALL become `sum` measures. Numeric columns whose names indicate prices, rates, ratios, percentages or averages SHALL become `avg` measures marked `unsure`. Numeric columns whose names indicate years, codes, postal codes or identifiers SHALL become dimensions, not measures. Measures on snapshot-style facts SHALL be proposed as `semi_additive` over the fact's date dimension, marked `unsure`. Every fact SHALL get a `sure` count-of-rows measure.
+
+#### Scenario: Edge cases flagged
+- **WHEN** the retail draft is produced
+- **THEN** `dim_date.year`, `dim_store.opened_year`, `dim_customer.birth_year` and `dim_customer.postal_code` are dimensions, not measures
+- **THEN** `sales.unit_price` and `dim_product.list_price` are `avg` measures with `non_additive` additivity, marked `unsure`
+- **THEN** `inventory_snapshots.on_hand_qty` is a `semi_additive` measure over `dim_date.full_date`, marked `unsure`, and the snapshot row count is a `sure` additive count
+
+### Requirement: Hierarchy inference
+A calendar hierarchy (year > quarter > month > date) SHALL be proposed for tables with those columns, with its periodic levels qualified by their ancestors. Other name chains (category > subcategory > item, country > region > city > item) SHALL be proposed only when the data shows each level, qualified by the parent's ancestors, maps to exactly one parent.
+
+#### Scenario: Hierarchies proposed
+- **WHEN** the retail draft is produced
+- **THEN** it proposes date (year > quarter > month > full date), product (category > subcategory > product name) and store (country > region > city > store name) hierarchies
+
+### Requirement: Review before saving
+The create and edit screens SHALL list `unsure` items first, each with its reason. A person SHALL be able to accept, change or remove any item and add items the draft missed. A model SHALL NOT be saved while any `unsure` item has not been reviewed (accepted, changed or removed). The API SHALL enforce this, as well as the screens.
+
+#### Scenario: Unreviewed item blocks save
+- **WHEN** an admin tries to save a draft with an unreviewed `unsure` join
+- **THEN** saving is refused and the screen points to the unreviewed item
+
+#### Scenario: Fix a guess
+- **WHEN** an admin changes `sales.unit_price` from an `avg` measure to a dimension and saves
+- **THEN** the saved model has `unit_price` as a dimension
+
+### Requirement: Validation
+Saving a model SHALL be rejected with 400 and a list of problems when its references are broken or its joins are unsafe:
+- a referenced source, table, column or hierarchy level is missing from the current catalogs;
+- a measure sums or averages a non-numeric column;
+- the model has no measures;
+- a join is unsafe, as defined in "Join safety".
+
+#### Scenario: Missing column
+- **WHEN** a save references a column that is not in the source's catalog
+- **THEN** the save is rejected with a problem naming the column
+
+### Requirement: Join safety
+A join SHALL be accepted only when it connects compatible column types to a dimension table, and its target columns are a primary key, a unique key or verified unique. Joins SHALL NOT form cycles, and no table SHALL reach the same dimension table by two different paths.
+
+#### Scenario: Join target not unique
+- **WHEN** a save adds a join from `sales.customer_id` to `dim_customer.city`
+- **THEN** the save is rejected because the target is not unique
+
+#### Scenario: Ambiguous join path
+- **WHEN** a save would give `sales` two join paths to `dim_date`
+- **THEN** the save is rejected with a problem naming both paths
+
+### Requirement: Versioning
+Each successful save SHALL create a new immutable version, numbered from 1 and increasing. The version records the definition, the author, the time, and each source's alias, identity and schema fingerprint at save time. Saving SHALL require every source to be `ready`. A save based on an outdated version SHALL be rejected with 409. Previous versions SHALL remain readable. The model's current definition SHALL be its latest version.
+
+#### Scenario: Edit creates a version
+- **WHEN** an admin edits a version-1 model and saves
+- **THEN** the model is at version 2, and version 1 is still readable and unchanged, with its original sources
+
+#### Scenario: Concurrent edits
+- **WHEN** two admins edit version 1 of a model and both save
+- **THEN** one save creates version 2 and the other is rejected with 409
+
+#### Scenario: Source not ready
+- **WHEN** an admin saves a model whose source is `missing`
+- **THEN** the save is rejected with a problem naming the source
+
+#### Scenario: Version history
+- **WHEN** a user opens a model's history
+- **THEN** they see every version with its number, author and time
+
+### Requirement: Needs review on source change
+A model SHALL show status `needs_review` while any of its sources:
+- has a schema fingerprint different from the one recorded in the model's latest version; or
+- is `missing` or in `error`.
+
+The model SHALL show which sources changed and which model items reference tables or columns that no longer exist. Saving a new valid version against the current catalogs SHALL return the model to `ok`.
+
+#### Scenario: Column dropped
+- **WHEN** a column used by a model's measure is dropped from its source and the source is rescanned
+- **THEN** the model shows `needs_review` and lists that measure as broken
+
+#### Scenario: Data-only change
+- **WHEN** only rows change in a model's source
+- **THEN** the model stays `ok`
+
+#### Scenario: Review resolves
+- **WHEN** an admin removes the broken measure and saves
+- **THEN** the model is at a new version with status `ok`
+
+### Requirement: Model access by role
+Every signed-in user SHALL be able to list models and read any version's definition and field tree. Only admins SHALL be able to create, edit, rename or delete models. Deleting a model SHALL also delete its versions.
+
+#### Scenario: Editor reads a model
+- **WHEN** an editor opens a model
+- **THEN** they see its field tree and versions but no Edit or Delete actions, and edit requests return 403
+
+### Requirement: Models screens
+The Models page SHALL list models with name, sources, current version, status and last updated time. A model detail view SHALL show the field tree that reports use:
+- dimensions grouped by table or folder, with hierarchies shown as nested levels;
+- measures with their aggregation;
+- the model's joins;
+- its version history.
+
+Admins SHALL be able to start "Create model" (choose one or more sources, then review the draft) and "Edit" (the same review screen, prefilled with the current version).
+
+#### Scenario: Create from a sample
+- **WHEN** an admin creates a model from the retail source, reviews every unsure item and saves
+- **THEN** the model appears in the list at version 1 with status `ok`, and its field tree shows the date, product and store hierarchies
+
+#### Scenario: Needs review visible
+- **WHEN** a model is `needs_review`
+- **THEN** the list shows the status and the detail view explains what changed

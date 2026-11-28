@@ -1,0 +1,64 @@
+import { RunStatusSchema } from "@quackui/shared";
+import { flushSync } from "react-dom";
+import { z } from "zod";
+import { commandBinding, commandsFor } from "./binding";
+import { CommandError, noInput } from "./commands";
+
+type Filters = {
+  query?: string;
+  modelId?: string;
+  reportId?: string;
+  status?: z.output<typeof RunStatusSchema> | "";
+};
+const list = commandBinding<{
+  ids: string[];
+  selected: string | null;
+  select: (id: string) => void;
+  filters: Filters;
+  setFilters: (filters: Filters) => void;
+  more?: () => Promise<unknown>;
+}>();
+export const useFileListCommands = list.useBinding;
+export const getFileList = list.get;
+const define = commandsFor(list);
+define(
+  "workspace.listState",
+  noInput,
+  "Inspect the visible File list",
+  "Filters, record IDs and selection",
+  "Reads records in their displayed order",
+  {},
+  ({ ids, selected, filters, more }) => ({ ids, selected, filters, hasMore: !!more }),
+);
+define(
+  "workspace.filterList",
+  z.strictObject({
+    query: z.string().optional(),
+    modelId: z.uuid().or(z.literal("")).optional(),
+    reportId: z.uuid().or(z.literal("")).optional(),
+    status: RunStatusSchema.or(z.literal("")).optional(),
+  }),
+  "Filter the visible File list",
+  "Current filter values",
+  "Updates the list and its preview",
+  { query: "sales" },
+  (context, patch) => {
+    if (Object.keys(patch).some((key) => !(key in context.filters)))
+      throw new CommandError("invalid_input", "Use filters supported by the current File list.");
+    flushSync(() => context.setFilters(patch));
+    return { ...context.filters, ...patch };
+  },
+);
+define(
+  "workspace.loadMore",
+  noInput,
+  "Load the next page of the current list",
+  "Loaded status",
+  "Appends more visible rows when a page is available",
+  {},
+  async ({ more }) => {
+    if (!more) return { loaded: false };
+    await more();
+    return { loaded: true };
+  },
+);

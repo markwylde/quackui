@@ -1,0 +1,32 @@
+# Test harness: a throwaway Postgres plus a Bun container running the test suites against the
+# repo mounted at /w. Use scripts/test.sh rather than invoking this directly.
+name: quackui-test
+
+services:
+  test-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: quackui
+      POSTGRES_PASSWORD: quackui
+      POSTGRES_DB: quackui
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quackui -d quackui"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  test:
+    image: oven/bun:1-debian
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /w
+    environment:
+      HOME: /tmp
+      TEST_DATABASE_URL: postgres://quackui:quackui@test-db:5432/quackui
+    volumes:
+      - .:/w
+    depends_on:
+      test-db:
+        condition: service_healthy
+    command: ["bun", "run", "test"]

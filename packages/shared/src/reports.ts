@@ -1,0 +1,311 @@
+import { z } from "zod";
+import { CHART_PRESETS, ChartConfigV1Schema } from "./chart-config.ts";
+import { chartOptionBytes, chartOptionLimits } from "./chart-option-safety.ts";
+import { CHART_TEMPLATE_IDS, ChartBindingsSchema } from "./chart-templates.ts";
+import {
+  BlockLayoutSchema,
+  type LEGACY_WIDTHS,
+  normalizeDefinition,
+  ReportLayoutSchema,
+} from "./layout.ts";
+
+type LegacyWidth = keyof typeof LEGACY_WIDTHS;
+
+import { ProblemSchema } from "./models.ts";
+import { FILTER_OPS, FilterSchema, FilterValueSchema, SortSchema } from "./query.ts";
+
+export const MAX_REPORT_BLOCKS = 20;
+export const MAX_REPORT_FILTERS = 20;
+export const MAX_BLOCK_FILTERS = 20;
+export const MAX_BLOCK_FIELDS = 50;
+export const MAX_BLOCK_LIMIT = 10_000;
+export const DEFAULT_TABLE_LIMIT = 250;
+
+const Id = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/, "Use letters, digits, _ or -");
+const FieldId = z.string().min(1).max(320);
+const Fields = z.array(FieldId).max(MAX_BLOCK_FIELDS);
+const Limit = z.number().int().min(1).max(MAX_BLOCK_LIMIT);
+
+/** Operators a prompt can ask for: those that take values. */
+export const PROMPT_OPS = FILTER_OPS.filter((op) => op !== "is_null" && op !== "not_null");
+
+export const ReportFilterSchema = FilterSchema.extend({
+  id: Id,
+  /** For a prompt, `values` is the default; empty or absent means no default. */
+  prompt: z.object({ label: z.string().trim().min(1).max(200), required: z.boolean() }).optional(),
+});
+export type ReportFilter = z.infer<typeof ReportFilterSchema>;
+
+const BlockBase = {
+  id: Id,
+  title: z.string().trim().max(200).optional(),
+  layout: BlockLayoutSchema,
+  filters: z.array(FilterSchema).max(MAX_BLOCK_FILTERS).default([]),
+  sort: z.array(SortSchema).max(MAX_BLOCK_FIELDS).default([]),
+};
+
+export const MAX_COLUMN_DECIMALS = 6;
+export const MIN_COLUMN_WIDTH = 40;
+export const MAX_COLUMN_WIDTH = 1000;
+const Decimals = z.number().int().min(0).max(MAX_COLUMN_DECIMALS);
+
+/** How a table column shows its values; absent means Automatic. */
+export const ColumnFormatSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("number"), decimals: Decimals, thousands: z.boolean() }),
+  z.object({ kind: z.literal("percent"), decimals: Decimals }),
+  z.object({ kind: z.literal("date"), unit: z.enum(["day", "month", "year"]) }),
+]);
+export type ColumnFormat = z.infer<typeof ColumnFormatSchema>;
+
+export const COLUMN_ALIGNS = ["left", "center", "right"] as const;
+export type ColumnAlign = (typeof COLUMN_ALIGNS)[number];
+
+/** A table column: a field plus optional header text, width, format and alignment. */
+const TableColumnObject = z.object({
+  field: FieldId,
+  /** Header text; empty means the field's label. */
+  label: z.string().trim().max(200).optional(),
+  width: z.number().int().min(MIN_COLUMN_WIDTH).max(MAX_COLUMN_WIDTH).optional(),
+  format: ColumnFormatSchema.optional(),
+  align: z.enum(COLUMN_ALIGNS).optional(),
+});
+export type TableColumn = z.infer<typeof TableColumnObject>;
+/** A bare field id, as saved before column settings existed, reads as a column with none. */
+export const TableColumnSchema = z.union([
+  FieldId.transform((field): TableColumn => ({ field })),
+  TableColumnObject,
+]);
+
+/** Column headers stay in view while the rows scroll. On unless saved as false. */
+const FixedHeaders = z.boolean().optional();
+
+export const DEFAULT_PAGE_SIZE = 250;
+export const MIN_PAGE_SIZE = 10;
+export const MAX_PAGE_SIZE = 1000;
+/** Rows per page: a number, or "all" for no paging. Unset means DEFAULT_PAGE_SIZE. */
+export const PageSizeSchema = z.union([
+  z.literal("all"),
+  z.number().int().min(MIN_PAGE_SIZE).max(MAX_PAGE_SIZE),
+]);
+export type PageSize = z.infer<typeof PageSizeSchema>;
+
+/** The rows a table or crosstab shows per page; Infinity when paging is off. */
+export const rowsPerPage = (block: { pageSize?: PageSize }): number =>
+  block.pageSize === "all" ? Number.POSITIVE_INFINITY : (block.pageSize ?? DEFAULT_PAGE_SIZE);
+
+export const TableBlockSchema = z.object({
+  ...BlockBase,
+  type: z.literal("table"),
+  columns: z.array(TableColumnSchema).max(MAX_BLOCK_FIELDS).default([]),
+  limit: Limit.optional(),
+  pageSize: PageSizeSchema.optional(),
+  fixedHeaders: FixedHeaders,
+});
+export type TableBlock = z.infer<typeof TableBlockSchema>;
+
+export const ChartBlockSchema = z.object({
+  ...BlockBase,
+  type: z.literal("chart"),
+  chart: z.enum(CHART_TEMPLATE_IDS).default("column"),
+  chartConfig: ChartConfigV1Schema.optional(),
+  bindings: ChartBindingsSchema.optional(),
+  unavailableChart: z.object({ reason: z.enum(["template", "configuration", "asset"]) }).optional(),
+  category: FieldId.nullable().default(null),
+  series: FieldId.nullable().default(null),
+  measures: Fields.default([]),
+  limit: Limit.optional(),
+});
+export type ChartBlock = z.infer<typeof ChartBlockSchema>;
+
+export const CrosstabBlockSchema = z.object({
+  ...BlockBase,
+  type: z.literal("crosstab"),
+  rows: Fields.default([]),
+  columns: Fields.default([]),
+  measures: Fields.default([]),
+  totals: z
+    .object({ rows: z.boolean(), columns: z.boolean(), grand: z.boolean() })
+    .default({ rows: false, columns: false, grand: false }),
+  /** Shows only the first N row combinations; totals still cover every row. */
+  limit: Limit.optional(),
+  pageSize: PageSizeSchema.optional(),
+  fixedHeaders: FixedHeaders,
+});
+export type CrosstabBlock = z.infer<typeof CrosstabBlockSchema>;
+
+export const BlockSchema = z.discriminatedUnion("type", [
+  TableBlockSchema,
+  ChartBlockSchema,
+  CrosstabBlockSchema,
+]);
+export type Block = z.infer<typeof BlockSchema>;
+export type BlockInput = z.input<typeof BlockSchema>;
+export type BlockType = Block["type"];
+
+const ReportDefinitionObject = z
+  .object({
+    filters: z.array(ReportFilterSchema).max(MAX_REPORT_FILTERS).default([]),
+    layout: ReportLayoutSchema.default({ mode: "free", snap: true }),
+    blocks: z.array(BlockSchema).max(MAX_REPORT_BLOCKS),
+  })
+  .superRefine(({ blocks }, ctx) => {
+    let bytes = 0;
+    for (const [index, block] of blocks.entries()) {
+      if (block.type !== "chart" || !block.chartConfig) continue;
+      bytes += chartOptionBytes(block.chartConfig);
+      if (bytes > chartOptionLimits.reportBytes) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["blocks", index, "chartConfig"],
+          message: `Combined report chart settings exceed ${chartOptionLimits.reportBytes} bytes`,
+        });
+        return;
+      }
+    }
+  });
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+export function unsupportedChart(value: unknown): ChartBlock["unavailableChart"] {
+  const block = record(value);
+  if (block?.type !== "chart") return undefined;
+  if (
+    block.chart !== undefined &&
+    !(CHART_TEMPLATE_IDS as readonly unknown[]).includes(block.chart)
+  )
+    return { reason: "template" };
+  if (block.chartConfig === undefined) return undefined;
+  const config = record(block.chartConfig);
+  if (
+    config?.version !== 1 ||
+    config.templateRevision !== 1 ||
+    !(CHART_PRESETS as readonly unknown[]).includes(config.preset) ||
+    (config.renderer !== undefined && config.renderer !== "canvas" && config.renderer !== "svg")
+  )
+    return { reason: "configuration" };
+  if (config.asset === undefined) return undefined;
+  const asset = record(config.asset);
+  if (
+    asset?.revision !== 1 ||
+    (asset.kind !== "inline" && (asset.kind !== "builtin" || asset.id !== "world"))
+  )
+    return { reason: "asset" };
+}
+
+function readDefinition(input: unknown): unknown {
+  const definition = record(normalizeDefinition(input));
+  if (!definition || !Array.isArray(definition.blocks)) return definition ?? input;
+  return {
+    ...definition,
+    blocks: definition.blocks.map((value) => {
+      const unavailableChart = unsupportedChart(value);
+      if (!unavailableChart) return value;
+      const block = record(value);
+      return {
+        type: "chart",
+        id: block?.id,
+        title: block?.title,
+        layout: block?.layout,
+        unavailableChart,
+      };
+    }),
+  };
+}
+
+/** Definitions from before layouts (blocks with `width`) are laid out on read. */
+export const ReportDefinitionReadSchema = z.preprocess(readDefinition, ReportDefinitionObject);
+export const ReportDefinitionSchema = z.preprocess(
+  normalizeDefinition,
+  ReportDefinitionObject.superRefine(({ blocks }, ctx) => {
+    for (const [index, block] of blocks.entries()) {
+      if (block.type === "chart" && block.unavailableChart)
+        ctx.addIssue({
+          code: "custom",
+          path: ["blocks", index],
+          message: "Reload or upgrade the editor before saving an unavailable chart",
+        });
+    }
+  }),
+);
+export type ReportDefinition = z.infer<typeof ReportDefinitionObject>;
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+/** Input accepted on save: a block's layout may be left out (it is placed), `width` is legacy. */
+export type BlockLayoutInput = DistributiveOmit<BlockInput, "layout"> & {
+  layout?: z.input<typeof BlockLayoutSchema>;
+  width?: LegacyWidth;
+};
+export type ReportDefinitionInput = Omit<z.input<typeof ReportDefinitionObject>, "blocks"> & {
+  blocks: BlockLayoutInput[];
+};
+
+export const ReportProblemSchema = ProblemSchema.extend({
+  blockId: z.string().optional(),
+  filterId: z.string().optional(),
+});
+export type ReportProblem = z.infer<typeof ReportProblemSchema>;
+
+const Name = z.string().trim().min(1).max(200);
+const Description = z.string().trim().max(2000).nullable().optional();
+
+export const CreateReportRequestSchema = z.object({
+  name: Name,
+  description: Description,
+  modelId: z.uuid(),
+  chartWriteVersion: z.number().int().optional(),
+  definition: ReportDefinitionSchema.optional(),
+});
+export type CreateReportRequest = z.input<typeof CreateReportRequestSchema>;
+
+export const UpdateReportRequestSchema = z.object({
+  name: Name,
+  description: Description,
+  definition: ReportDefinitionSchema,
+  revision: z.number().int().min(1),
+  chartWriteVersion: z.number().int().optional(),
+});
+export type UpdateReportRequest = z.input<typeof UpdateReportRequestSchema>;
+
+const Person = z.object({ id: z.string(), displayName: z.string() }).nullable();
+
+export const ReportSummarySchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  model: z.object({ id: z.uuid(), name: z.string() }),
+  blockCount: z.number().int(),
+  revision: z.number().int(),
+  createdBy: Person,
+  createdAt: z.string(),
+  updatedBy: Person,
+  updatedAt: z.string(),
+});
+export type ReportSummary = z.infer<typeof ReportSummarySchema>;
+
+export const ReportDetailSchema = ReportSummarySchema.extend({
+  definition: ReportDefinitionReadSchema,
+  modelVersion: z.number().int(),
+});
+export type ReportDetail = z.infer<typeof ReportDetailSchema>;
+
+export const ReportResponseSchema = z.object({ report: ReportDetailSchema });
+export const ReportListResponseSchema = z.object({ reports: z.array(ReportSummarySchema) });
+
+/** Prompt answers as carried in a viewer URL: values, or null to clear an optional prompt. */
+export const PromptAnswerSchema = z.array(FilterValueSchema).max(1000).nullable();
+export type PromptAnswer = z.infer<typeof PromptAnswerSchema>;
+
+/** A new report: an empty free-form canvas. */
+export const defaultDefinition = (): ReportDefinition => ({
+  filters: [],
+  layout: { mode: "free", snap: true },
+  blocks: [],
+});

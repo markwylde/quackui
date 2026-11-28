@@ -1,0 +1,71 @@
+import {
+  AGGREGATIONS,
+  BlockSchema,
+  DIMENSION_KINDS,
+  DimensionSchema,
+  FREE_MAX_H,
+  FREE_MAX_Y,
+  FREE_MIN,
+  GRID_COLUMNS,
+  GRID_MAX_H,
+  GRID_MAX_Y,
+  GRID_MIN,
+  GRID_ROW,
+  MeasureSchema,
+  PAGE_WIDTH,
+  ReportDefinitionSchema,
+  SNAP,
+} from "@quackui/shared";
+import { z } from "zod";
+
+export const pendingResult = z.object({
+  state: z.literal("pending"),
+  operationId: z.uuid(),
+});
+export const openedDocument = z.union([
+  z.object({ docId: z.string(), evicted: z.array(z.string()) }),
+  pendingResult,
+  z.object({ state: z.literal("cancelled") }),
+]);
+export const blockIdResult = z.object({ blockId: z.string() });
+export const draftResult = z.object({
+  def: ReportDefinitionSchema,
+  name: z.string(),
+  description: z.string(),
+});
+const fieldInfo = z.object({
+  id: z.string(),
+  label: z.string(),
+  kind: z.enum(DIMENSION_KINDS),
+});
+export const fieldResults = z.array(
+  z.discriminatedUnion("role", [
+    fieldInfo.extend({ role: z.literal("dimension"), item: DimensionSchema }),
+    fieldInfo.extend({
+      role: z.literal("measure"),
+      item: MeasureSchema,
+      base: MeasureSchema,
+      kindKnown: z.boolean(),
+      aggregations: z.array(z.enum(AGGREGATIONS)),
+      aggregation: z.enum(AGGREGATIONS),
+      dimension: DimensionSchema.optional(),
+    }),
+  ]),
+);
+
+export const layoutNotes = [
+  `Free mode uses unscaled page pixels from the top left. Page width is ${PAGE_WIDTH}px. Minimum size is ${FREE_MIN.w} × ${FREE_MIN.h}px. Maximum y is ${FREE_MAX_Y}px and maximum height is ${FREE_MAX_H}px. Snap rounds to ${SNAP}px.`,
+  `Grid mode uses zero-based columns and rows. The grid has ${GRID_COLUMNS} columns and ${GRID_ROW}px rows. Minimum size is ${GRID_MIN.w} × ${GRID_MIN.h} cells. Maximum y is ${GRID_MAX_Y} rows and maximum height is ${GRID_MAX_H} rows. Moving a block can compact neighboring blocks.`,
+];
+export const documentNotes = [
+  "Use document.docId from reports.create or docId from workspace.open. An open document ID identifies a tab. reports.inspect takes the persisted report.id.",
+];
+export const fieldNotes = [
+  "Use the id returned by reports.fields for filters, sorts, columns and chart zones. Use the blockId returned by an add command or def.blocks[].id from reports.inspectDraft for an existing block.",
+];
+export const reportBlockResult = {
+  description: "Updated block",
+  schema: BlockSchema,
+  relatedCommands: ["reports.fields", "reports.inspectDraft"],
+  notes: fieldNotes,
+};

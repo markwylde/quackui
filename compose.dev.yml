@@ -1,0 +1,37 @@
+# Development override: source bind mounts with hot reload.
+#   docker compose -f docker-compose.yml -f compose.dev.yml up
+# Run `scripts/bun.sh install` first so node_modules exists in the checkout.
+services:
+  api:
+    image: oven/bun:1-debian
+    build: !reset null
+    working_dir: /w
+    entrypoint: ["/w/docker/api-entrypoint.sh"]
+    command: ["bun", "--watch", "apps/api/src/main.ts"]
+    environment:
+      HOME: /tmp
+      QUACKUI_LOG_LEVEL: ${QUACKUI_LOG_LEVEL:-debug}
+    volumes:
+      - .:/w
+    ports:
+      - "${QUACKUI_API_PORT:-3000}:3000"
+
+  web:
+    image: oven/bun:1-debian
+    build: !reset null
+    working_dir: /w/apps/web
+    user: "${QUACKUI_UID:-1000}:${QUACKUI_GID:-1000}"
+    command: ["bun", "run", "dev", "--port", "8080", "--strictPort"]
+    environment:
+      HOME: /tmp
+      API_URL: http://api:3000
+    volumes:
+      - .:/w
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:8080/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]

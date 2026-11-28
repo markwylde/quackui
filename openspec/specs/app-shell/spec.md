@@ -1,0 +1,200 @@
+# app-shell Specification
+
+## Purpose
+Defines the authenticated web application frame — sign-in flow, navigation and account pages — that every later QuackUI feature plugs into.
+
+## Requirements
+
+### Requirement: Sign-in gate
+The web app SHALL show the login page to anyone without a valid session and SHALL return a signed-in user to the page they originally requested. A signed-in user who requested no particular page SHALL land on File › Home.
+
+#### Scenario: Anonymous visit
+- **WHEN** a visitor without a session opens `/reports`
+- **THEN** they see the login page, and after logging in they land on `/reports`
+
+#### Scenario: Session expires while using the app
+- **WHEN** an API call returns 401 during use
+- **THEN** the user is sent to the login page
+
+#### Scenario: Plain sign-in
+- **WHEN** a user signs in from `/login` with no page requested
+- **THEN** they land on File › Home
+
+### Requirement: Primary navigation
+After sign-in the app SHALL be one desktop window. Navigation SHALL be the File view, whose menu lists Home, New, Reports, Models, Sources, Runs and Account. Users SHALL appear only for admins, and New only for editors and admins. Every File page and document SHALL have its own address, so links, reloads and browser back and forward work. An unknown address SHALL show a not-found message.
+
+#### Scenario: Admin navigation
+- **WHEN** an admin opens File
+- **THEN** the menu shows Home, New, Reports, Models, Sources, Runs, Users and Account
+
+#### Scenario: Viewer navigation
+- **WHEN** a viewer opens File
+- **THEN** the menu shows Home, Reports, Models, Sources, Runs and Account but not New or Users, and opening `/admin/users` directly shows a not-authorised message
+
+#### Scenario: Wide window
+- **WHEN** a user opens File › Reports in a 2400px-wide window
+- **THEN** the list spans the width between the File menu and the preview pane rather than a centred column
+
+### Requirement: Account menu
+The title bar SHALL show the signed-in user's name and role. Clicking them SHALL open File › Account, which offers change password, log out and a theme choice of Light, Dark or System. System, the default, SHALL follow the operating system. The choice SHALL be remembered on the device and applied before the page first paints. Log out SHALL also be in the File menu.
+
+#### Scenario: Log out
+- **WHEN** a user chooses Sign out
+- **THEN** their session ends and they see the login page
+
+#### Scenario: Change password form
+- **WHEN** a user submits the change-password form with a wrong current password
+- **THEN** the form shows an inline error and the password is unchanged
+
+#### Scenario: Dark theme
+- **WHEN** a user chooses Dark in Account and reloads
+- **THEN** every screen, including the sign-in page, the ribbon and the docked panes, uses the dark palette without first flashing light
+
+### Requirement: User administration screen
+Admins SHALL have File › Users, which lists users (name, email, role, status, date added; the API records no sign-in time). Selecting a user SHALL show a preview with actions to change role, disable or enable, and reset password. Add user SHALL open a dialog. Server rejections (duplicate email, last admin) SHALL be shown inline, and actions the server would refuse for the last active admin SHALL be shown disabled with the reason.
+
+#### Scenario: Last admin error shown
+- **WHEN** the only admin tries to demote themselves in File › Users
+- **THEN** the screen shows the server's explanation and the user's role is unchanged
+
+#### Scenario: Add user
+- **WHEN** an admin chooses Add user, fills in name, email, role Editor and an initial password, and confirms
+- **THEN** the dialog closes and the new user is listed and selected
+
+### Requirement: Sample data status
+While sample data is generating or has failed, the app SHALL show its status to signed-in users. File › Home SHALL show that samples are being prepared and, for a failure, the reason. The title bar SHALL show a small non-blocking indicator while samples are generating.
+
+#### Scenario: Generating
+- **WHEN** a user signs in while samples are generating
+- **THEN** the app shows a non-blocking "Preparing sample data" indicator that disappears once ready
+
+#### Scenario: Failed
+- **WHEN** sample generation has failed
+- **THEN** File › Home says the sample data failed and why
+
+### Requirement: Desktop window
+The signed-in app SHALL show a dark title bar, a content area and a status bar. The title bar has the logo (which opens File › Home), search, and the user's name and role. In the workspace, the title bar SHALL also show quick Save, Undo and Redo while the active document is in Editing.
+
+#### Scenario: Title bar in Editing
+- **WHEN** an editor opens a report in Editing
+- **THEN** the title bar shows Save, Undo and Redo, and they act on that report
+
+### Requirement: File view
+The File view SHALL replace the window's content with the File menu and the chosen page, while open documents stay open. While any document is open, every File page SHALL offer "Back to <active document>", and Escape SHALL do the same.
+
+#### Scenario: Back to the document
+- **WHEN** a user with Sales overview open chooses File, then Runs, then presses Escape
+- **THEN** Sales overview is shown again with any unsaved edits still there
+
+### Requirement: File list pages
+File › Reports, Models, Sources, Runs and Users SHALL each show a filterable list and a preview pane for the selected row, with that item's main actions in the preview. Opening a row (double-click, Enter or Open) SHALL open it as a document, except users, which have no document.
+
+#### Scenario: Preview a report
+- **WHEN** a user selects Sales overview in File › Reports
+- **THEN** the preview shows its model, last save, blocks, prompts, schedules and recent runs, with Open, Run now and, for editors, Edit, Duplicate and Delete
+
+### Requirement: Home
+File › Home SHALL show:
+- start actions for the user's role (New report; for admins also New model and Add a DuckDB file);
+- recently opened documents, with Reopen last session;
+- a Needs attention list of models that need review and sources that are missing or in error;
+- recent runs.
+
+#### Scenario: Reopen last session
+- **WHEN** a user signs out with three documents open, signs in again and chooses Reopen last session
+- **THEN** the same three documents open as tabs and the one that was active is shown
+
+#### Scenario: Needs attention
+- **WHEN** a model is `needs_review`
+- **THEN** File › Home lists it under Needs attention and choosing it opens File › Models with it selected
+
+### Requirement: Document tabs
+Reports, models, model drafts, sources and runs SHALL open as document tabs in the workspace. Opening an item that is already open SHALL switch to its tab. Tabs SHALL be closable, reorderable, splittable side by side and maximisable. A tab with unsaved changes SHALL show a marker. The open tabs and their order SHALL be remembered per user on the device.
+
+#### Scenario: Switching keeps edits
+- **WHEN** an editor changes Sales overview in Editing, switches to the Retail model tab, then back
+- **THEN** the change is still there, unsaved, and nothing asked to save
+
+#### Scenario: Split
+- **WHEN** a user drags the Run tab to the right edge of the document area
+- **THEN** the run and the report are shown side by side
+
+### Requirement: Docked panes
+The workspace SHALL have docked panes that follow the active document: a left pane for what you drag from (Fields, Outline), a right pane for Properties of the selection, and a bottom pane for lists about the document (History, Schedules, Log). These are the default positions. Desktop users SHALL be able to move individual tool tabs between the three regions by dragging or using the pane header menu. A moved tab SHALL join the destination tab strip and become active. Dragging a tab to a workspace edge SHALL create a new Dockview group there, including when that edge has no sidebar. The shell SHALL remember the desktop layout per user, and initial sidebar sizes SHALL reserve at least half the workspace width for documents. Switching documents SHALL preserve the chosen region sizes. Panes SHALL share one tab-header style. They SHALL be resizable, closable, re-openable from the View tab, and remembered per user on the device. A pane with nothing for the active document SHALL be hidden.
+
+#### Scenario: Panes follow the document
+- **WHEN** a user switches from a report in Editing to a run tab
+- **THEN** the left pane is hidden, the right pane shows the run's SQL, and the bottom pane shows the run's Log
+
+#### Scenario: Hide and restore a pane
+- **WHEN** an editor turns off Properties on the View tab and later turns it back on
+- **THEN** the pane disappears and comes back at its previous size
+
+### Requirement: Ribbon
+The workspace SHALL show a ribbon with a File button and clickable tabs. The tabs for each document SHALL be:
+- report in Editing: Home, Insert, Layout and View;
+- report in Reading: Home and View;
+- other documents: Home and View.
+
+Commands SHALL occupy a single horizontally scrollable row with consistent icon and label sizing. Groups SHALL have accessible labels. Commands that can't apply SHALL be shown disabled with the reason as a tooltip. Commands SHALL be reachable by keyboard.
+
+#### Scenario: Insert while editing
+- **WHEN** an editor opens the Insert tab while editing a report
+- **THEN** it offers Table, Column chart, Bar, Line, Pie and Crosstab and shows how many of the 20 blocks are used
+
+#### Scenario: Disabled with a reason
+- **WHEN** a model draft still has unsure items
+- **THEN** Save model is disabled and its tooltip says how many items are left to check
+
+### Requirement: Contextual ribbon tabs
+Selecting something SHALL add a tinted contextual tab for it and make it active: Table tools, Chart tools or Crosstab tools for a block, and Join, Measure or Dimension tools for a model item. Clearing the selection SHALL remove the tab.
+
+#### Scenario: Select a chart
+- **WHEN** an editor clicks a chart block
+- **THEN** a Chart tools tab appears with chart type, Turn into, Sort and limit, Block filter, Duplicate and Remove, and pressing Escape removes it
+
+### Requirement: Reading and Editing
+Documents that can be edited SHALL show a Reading | Editing switch in the title bar. Reading SHALL show the last saved state. Users who may not edit the document SHALL see "Reading · view only" instead.
+
+#### Scenario: Viewer
+- **WHEN** a viewer opens a report
+- **THEN** the switch shows Reading · view only and no editing commands appear
+
+### Requirement: Unsaved changes guard
+Leaving Editing with unsaved changes SHALL ask Save, Don't save or Cancel. This applies when switching to Reading, closing the tab, signing out, or reloading or closing the browser. The browser's own prompt is used where the app can't show its dialog. Switching between tabs or opening File SHALL keep the changes without asking.
+
+#### Scenario: Switch to Reading
+- **WHEN** an editor with unsaved changes chooses Reading and then Don't save
+- **THEN** the report shows its last saved revision and the changes are discarded
+
+#### Scenario: Cancel
+- **WHEN** an editor with unsaved changes closes the tab and chooses Cancel
+- **THEN** the tab stays open in Editing with the changes
+
+### Requirement: Search and commands
+Search in the title bar (also Ctrl/Cmd+K) SHALL find reports, models, sources and fields of the active document's model by name, and ribbon commands available in the current context. Choosing a result SHALL open or run it.
+
+#### Scenario: Open by search
+- **WHEN** a user presses Ctrl+K, types "sales ov" and presses Enter
+- **THEN** Sales overview opens as a document
+
+### Requirement: Message bars
+App-wide messages SHALL show as a bar above the title bar on every screen until resolved. The default-password message SHALL offer Change password, which opens File › Account.
+
+#### Scenario: Default password everywhere
+- **WHEN** the bootstrap admin still using the default password opens a report, then File › Runs
+- **THEN** both screens show the message bar with Change password
+
+### Requirement: Status bar
+The workspace SHALL show a status bar for the active document. It shows facts about the document (such as block count, layout, unsaved state, problems, run status) and, for pages, Fit / Actual size and the zoom percentage.
+
+#### Scenario: Problems shown
+- **WHEN** a report in Editing has a block that is not set up yet
+- **THEN** the status bar says so
+
+### Requirement: Dialogs for single records
+Editing one record in context SHALL use a modal dialog: a report filter, a schedule, Add user, and Save changes. Lists SHALL stay in File pages or panes. Dialogs SHALL trap focus, close on Escape and return focus to what opened them.
+
+#### Scenario: Escape closes a dialog
+- **WHEN** a user presses Escape in the edit-schedule dialog
+- **THEN** it closes without saving and focus returns to the schedule they opened

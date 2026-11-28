@@ -1,0 +1,93 @@
+import type { SQL } from "bun";
+import { fromBunSql, PgBoss } from "pg-boss";
+import { cleanupSessions } from "./auth/session.ts";
+import { log } from "./log.ts";
+import type { QueryService } from "./query/service.ts";
+import type { ScheduleService } from "./runs/schedules.ts";
+import {
+  RUN_QUEUE,
+  RUNS_PURGE_QUEUE,
+  RUNS_RECONCILE_QUEUE,
+  type RunService,
+  SCHEDULED_QUEUE,
+  SCHEDULES_RECONCILE_QUEUE,
+} from "./runs/service.ts";
+import type { SourcesService } from "./sources/service.ts";
+
+export const CLEANUP_QUEUE = "auth.cleanup";
+export const SCAN_QUEUE = "sources.scan";
+export const CACHE_PURGE_QUEUE = "query-cache.purge";
+
+export async function startJobs(
+  sql: SQL,
+  sources: SourcesService,
+  queries: QueryService,
+  runs: RunService,
+  schedules: ScheduleService,
+): Promise<PgBoss> {
+  const boss = new PgBoss({ db: fromBunSql(sql), schema: "pgboss" });
+  boss.on("error", (err) => log.error("pg-boss error", { err: String(err) }));
+  await boss.start();
+  await boss.createQueue(CLEANUP_QUEUE);
+  await boss.work(CLEANUP_QUEUE, async () => {
+    await cleanupSessions(sql);
+  });
+  await boss.schedule(CLEANUP_QUEUE, "0 * * * *");
+
+  // At most one scan queued and one running.
+  await boss.createQueue(SCAN_QUEUE, { policy: "stately" });
+  await boss.work(SCAN_QUEUE, async () => {
+    await sources.run();
+  });
+  await boss.schedule(SCAN_QUEUE, "*/10 * * * *");
+  await boss.createQueue(CACHE_PURGE_QUEUE, { policy: "stately" });
+  await boss.work(CACHE_PURGE_QUEUE, async () => {
+    const out = await queries.purge();
+    if (out.expired || out.trimmed) log.info("query cache purged", out);
+  });
+  await boss.schedule(CACHE_PURGE_QUEUE, "*/15 * * * *");
+
+  sources.enqueue = async () => {
+    await boss.send(SCAN_QUEUE, {});
+  };
+
+  // Report runs. Anything left running by the last process can't finish: fail it before work starts.
+  runs.boss = boss;
+  const interrupted = await runs.reconcile(true);
+  if (interrupted) log.warn("marked interrupted runs as failed", { interrupted });
+  await boss.createQueue(RUN_QUEUE, { retryLimit: 0 });
+  await boss.createQueue(SCHEDULED_QUEUE, { retryLimit: 0 });
+  await boss.createQueue(RUNS_RECONCILE_QUEUE, { policy: "stately" });
+  await boss.createQueue(SCHEDULES_RECONCILE_QUEUE, { policy: "stately" });
+  await boss.createQueue(RUNS_PURGE_QUEUE, { policy: "stately" });
+  await schedules
+    .reconcile()
+    .catch((err) => log.error("schedule reconcile failed", { err: String(err) }));
+
+  await boss.work<{ runId: string }>(
+    RUN_QUEUE,
+    { localConcurrency: runs.config.concurrency },
+    async ([job]) => {
+      if (job) await runs.execute(job.data.runId, job.signal);
+    },
+  );
+  await boss.work<{ scheduleId: string }>(SCHEDULED_QUEUE, async ([job]) => {
+    if (job) await schedules.fire(job.id, job.data.scheduleId);
+  });
+  await boss.work(RUNS_RECONCILE_QUEUE, async () => {
+    const n = await runs.reconcile();
+    if (n) log.warn("failed runs whose job was lost", { n });
+  });
+  await boss.schedule(RUNS_RECONCILE_QUEUE, "* * * * *");
+  await boss.work(SCHEDULES_RECONCILE_QUEUE, async () => {
+    const out = await schedules.reconcile();
+    if (out.added || out.removed) log.info("schedules reconciled", out);
+  });
+  await boss.schedule(SCHEDULES_RECONCILE_QUEUE, "*/5 * * * *");
+  await boss.work(RUNS_PURGE_QUEUE, async () => {
+    const n = await runs.purge();
+    if (n) log.info("old runs purged", { n });
+  });
+  await boss.schedule(RUNS_PURGE_QUEUE, "17 * * * *");
+  return boss;
+}

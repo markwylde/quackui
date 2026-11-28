@@ -1,0 +1,22 @@
+{
+  "name": "@quackui/query",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@quackui/catalog": "workspace:*",
+    "@quackui/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@duckdb/node-api": "2.0.1-r.1",
+    "@quackui/config": "workspace:*",
+    "@quackui/seed": "workspace:*"
+  }
+}

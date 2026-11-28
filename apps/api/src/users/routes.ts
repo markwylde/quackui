@@ -1,0 +1,96 @@
+import {
+  CreateUserRequestSchema,
+  ResetPasswordRequestSchema,
+  UpdateUserRequestSchema,
+} from "@quackui/shared";
+import { hashPassword } from "../auth/password.ts";
+import { toUser, type UserRow } from "../auth/users-repo.ts";
+import { LOCKS } from "../db.ts";
+import { errors, type Handler, json } from "../http.ts";
+
+function isUniqueViolation(err: unknown): boolean {
+  const e = err as { errno?: string; code?: string };
+  return e?.errno === "23505" || e?.code === "23505";
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function userId(params: Record<string, string>): string {
+  const id = params.id ?? "";
+  if (!UUID_RE.test(id)) throw errors.notFound("User not found");
+  return id;
+}
+
+export function userRoutes(handler: Handler) {
+  return {
+    "/api/users": {
+      GET: handler({ access: "admin" }, async (ctx) => {
+        const rows: UserRow[] = await ctx.deps.sql`SELECT * FROM users ORDER BY created_at, email`;
+        return { users: rows.map(toUser) };
+      }),
+      POST: handler({ access: "admin", body: CreateUserRequestSchema }, async (ctx, body) => {
+        const hash = await hashPassword(body.password);
+        try {
+          const [row]: UserRow[] = await ctx.deps.sql`
+            INSERT INTO users (email, display_name, role, password_hash)
+            VALUES (${body.email}, ${body.displayName}, ${body.role}, ${hash}) RETURNING *`;
+          return json({ user: toUser(row as UserRow) }, { status: 201 });
+        } catch (err) {
+          if (isUniqueViolation(err))
+            throw errors.conflict("A user with that email already exists");
+          throw err;
+        }
+      }),
+    },
+
+    "/api/users/:id": {
+      PATCH: handler({ access: "admin", body: UpdateUserRequestSchema }, async (ctx, body) => {
+        const id = userId(ctx.params);
+        const row = await ctx.deps.sql.begin(async (tx) => {
+          // Serialise every change that could remove an admin, so concurrent demotions cannot
+          // both pass the "another active admin exists" check.
+          await tx`SELECT pg_advisory_xact_lock(${LOCKS.adminGuard})`;
+          const [cur]: UserRow[] = await tx`SELECT * FROM users WHERE id = ${id} FOR UPDATE`;
+          if (!cur) throw errors.notFound("User not found");
+
+          const nextRole = body.role ?? cur.role;
+          const nextDisabled = body.disabled ?? cur.disabled_at !== null;
+          const wasActiveAdmin = cur.role === "admin" && cur.disabled_at === null;
+          const staysActiveAdmin = nextRole === "admin" && !nextDisabled;
+          if (wasActiveAdmin && !staysActiveAdmin) {
+            const [{ n }] = await tx`SELECT count(*)::int AS n FROM users
+                                     WHERE role = 'admin' AND disabled_at IS NULL AND id <> ${id}`;
+            if (n === 0) throw errors.conflict("QuackUI needs at least one active admin");
+          }
+          const disabling = nextDisabled && cur.disabled_at === null;
+          const [u]: UserRow[] = await tx`
+            UPDATE users SET
+              role = ${nextRole},
+              disabled_at = ${nextDisabled ? (cur.disabled_at ?? new Date()) : null},
+              auth_epoch = auth_epoch + ${disabling ? 1 : 0},
+              updated_at = now()
+            WHERE id = ${id} RETURNING *`;
+          if (disabling) await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+          return u as UserRow;
+        });
+        return { user: toUser(row) };
+      }),
+    },
+
+    "/api/users/:id/password": {
+      POST: handler({ access: "admin", body: ResetPasswordRequestSchema }, async (ctx, body) => {
+        const id = userId(ctx.params);
+        const hash = await hashPassword(body.password);
+        const row = await ctx.deps.sql.begin(async (tx) => {
+          const [u]: UserRow[] = await tx`
+            UPDATE users SET password_hash = ${hash}, must_change_password = false,
+                   auth_epoch = auth_epoch + 1, updated_at = now()
+            WHERE id = ${id} RETURNING *`;
+          if (!u) throw errors.notFound("User not found");
+          await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+          return u;
+        });
+        return { user: toUser(row) };
+      }),
+    },
+  };
+}

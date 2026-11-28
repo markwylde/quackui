@@ -1,0 +1,433 @@
+import {
+  CreateReportRequestSchema,
+  DraftRequestSchema,
+  ModelSummarySchema,
+  ReportDetailSchema,
+  ReportSummarySchema,
+  RunAnswersSchema,
+  RunStatusSchema,
+  SchedulePreviewRequestSchema,
+  ScheduleRequestSchema,
+} from "@quackui/shared";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
+import { api } from "@/lib/api";
+import { localId } from "@/lib/id";
+import { MODELS_KEY, REPORTS_KEY, RUNS_KEY, SOURCES_KEY, schedulesKey } from "@/lib/keys";
+import { commandBinding, commandsFor } from "./binding";
+import { CommandError, noInput } from "./commands";
+import { askToDelete } from "./decisions";
+import { documentNotes, openedDocument } from "./report-help";
+import { getBrowserWorkspace, openBrowserDocument } from "./workspace";
+
+const resources = commandBinding<{ qc: QueryClient }>();
+export function useResourceCommands() {
+  resources.useBinding({ qc: useQueryClient() });
+}
+
+const define = commandsFor(resources);
+const user = () => getBrowserWorkspace()?.shell.user;
+const admin = { role: "admin", user } as const;
+const editor = { role: "editor", user } as const;
+const id = z.uuid();
+const exampleId = "00000000-0000-4000-8000-000000000001";
+const source = z.strictObject({ sourceId: id });
+const model = z.strictObject({ modelId: id });
+const report = z.strictObject({ reportId: id });
+const run = z.strictObject({ runId: id });
+const schedule = report.extend({ scheduleId: id });
+
+function requireWorkspace() {
+  const value = getBrowserWorkspace();
+  if (!value) throw new CommandError("context_unavailable", "The workspace ended.");
+  return value;
+}
+
+function confirmDeletion(
+  target: string,
+  title: string,
+  detail: string,
+  action: () => Promise<unknown>,
+) {
+  const { decisions } = requireWorkspace();
+  return decisions.run(async (prompt) => {
+    const choice = await askToDelete(prompt, target, title, detail, "Delete");
+    if (choice === "cancel") return { deleted: false };
+    await action();
+    return { deleted: true };
+  });
+}
+
+async function changed<T>(qc: QueryClient, key: readonly unknown[], action: Promise<T>) {
+  const value = await action;
+  await qc.invalidateQueries({ queryKey: key });
+  return value;
+}
+
+define(
+  "sources.list",
+  noInput,
+  "List data sources",
+  "Sources and scan status",
+  "Reads sources",
+  {},
+  () => api.listSources(),
+);
+define(
+  "sources.inspect",
+  source,
+  "Inspect a source",
+  "Source and its catalog",
+  "Reads the catalog",
+  { sourceId: exampleId },
+  (_, { sourceId }) => api.getSource(sourceId),
+);
+define(
+  "sources.scan",
+  noInput,
+  "Rescan the data folder",
+  "Scan accepted",
+  "Starts source discovery",
+  {},
+  async ({ qc }) => {
+    await changed(qc, SOURCES_KEY, api.scanSources());
+    await qc.invalidateQueries({ queryKey: ["source"] });
+    return { accepted: true };
+  },
+  admin,
+);
+define(
+  "sources.upload",
+  z.strictObject({ file: z.file().describe("Browser File containing DuckDB data") }),
+  "Upload a DuckDB file",
+  "New source and intake status",
+  "Uploads the file and starts introspection",
+  'new File([duckdbBytes], "orders.duckdb") as the file input',
+  async ({ qc }, { file }) => {
+    const { source, scanWarning } = await changed(qc, SOURCES_KEY, api.uploadSource(file));
+    const current = getBrowserWorkspace();
+    if (current?.route.type === "file" && current.route.page === "sources") {
+      const params = new URLSearchParams(current.search);
+      params.set("selected", source.id);
+      await current.shell.openFile("sources", `?${params}`);
+    }
+    return { ...source, ...(scanWarning ? { scanWarning } : {}) };
+  },
+  admin,
+);
+define(
+  "sources.delete",
+  source,
+  "Delete an uploaded source",
+  "Pending decision",
+  "Deletes the source after confirmation",
+  { sourceId: exampleId },
+  ({ qc }, { sourceId }) =>
+    confirmDeletion(
+      `source:${sourceId}`,
+      "Delete source?",
+      "The uploaded DuckDB file will be removed.",
+      async () => {
+        await changed(qc, SOURCES_KEY, api.deleteSource(sourceId));
+        requireWorkspace().shell.dropDoc({ kind: "source", ref: sourceId });
+      },
+    ),
+  admin,
+);
+
+define(
+  "models.list",
+  noInput,
+  "List semantic models",
+  {
+    description: "Model summaries",
+    schema: z.array(ModelSummarySchema),
+    relatedCommands: ["reports.create", "models.inspect"],
+    notes: ["Use a model's id as modelId in reports.create."],
+  },
+  "Reads models",
+  {},
+  () => api.listModels(),
+);
+define(
+  "models.inspect",
+  model,
+  "Inspect a semantic model",
+  "Model and current version",
+  "Reads a model",
+  { modelId: exampleId },
+  (_, { modelId }) => api.getModel(modelId),
+);
+define(
+  "models.versions",
+  model,
+  "List semantic model versions",
+  "Model versions",
+  "Reads version history",
+  { modelId: exampleId },
+  (_, { modelId }) => api.modelVersions(modelId),
+);
+define(
+  "models.draft",
+  DraftRequestSchema.extend({ name: z.string().trim().min(1).max(200) }),
+  "Infer and open a model draft",
+  "Document ID and evicted clean tabs",
+  "Creates a live unsaved draft",
+  { name: "Sales", sources: [{ sourceId: exampleId, alias: "sales" }] },
+  async (_, { name, sources }) => {
+    const draft = await api.draftModel({ sources });
+    return openBrowserDocument("modelDraft", localId(), "edit", {
+      name,
+      description: "",
+      sources: draft.sources,
+      definition: draft.definition,
+      stamps: draft.stamps,
+      review: draft.review,
+    });
+  },
+  admin,
+);
+define(
+  "models.delete",
+  model,
+  "Delete a semantic model",
+  "Pending decision",
+  "Deletes an unused model after confirmation",
+  { modelId: exampleId },
+  ({ qc }, { modelId }) =>
+    confirmDeletion(
+      `model:${modelId}`,
+      "Delete model?",
+      "The model and its versions will be removed.",
+      async () => {
+        await changed(qc, MODELS_KEY, api.deleteModel(modelId));
+        requireWorkspace().shell.dropDoc({ kind: "model", ref: modelId });
+      },
+    ),
+  admin,
+);
+
+define(
+  "reports.list",
+  noInput,
+  "List reports",
+  { description: "Report summaries", schema: z.array(ReportSummarySchema) },
+  "Reads reports",
+  {},
+  () => api.listReports(),
+);
+define(
+  "reports.inspect",
+  report,
+  "Inspect a saved report",
+  {
+    description: "Report definition and revision",
+    schema: ReportDetailSchema,
+    notes: documentNotes,
+  },
+  "Reads a saved report",
+  { reportId: exampleId },
+  (_, { reportId }) => api.getReport(reportId),
+);
+define(
+  "reports.create",
+  CreateReportRequestSchema.omit({ definition: true, chartWriteVersion: true }),
+  "Create a report",
+  {
+    description: "Saved report and ready editor",
+    schema: z.object({ report: ReportDetailSchema, document: openedDocument }),
+    relatedCommands: ["models.list", "reports.fields", "reports.applyEdits"],
+    notes: documentNotes,
+  },
+  "Persists a blank report and opens it for editing",
+  { name: "Sales", modelId: exampleId },
+  async ({ qc }, input) => {
+    const report = await changed(qc, REPORTS_KEY, api.createReport(input));
+    return { report, document: await openBrowserDocument("report", report.id, "edit") };
+  },
+  editor,
+);
+define(
+  "reports.duplicate",
+  report,
+  "Duplicate a report",
+  {
+    description: "Saved report and ready editor",
+    schema: z.object({ report: ReportDetailSchema, document: openedDocument }),
+    relatedCommands: ["models.list", "reports.fields", "reports.applyEdits"],
+    notes: documentNotes,
+  },
+  "Copies the saved report and opens the copy",
+  { reportId: exampleId },
+  async ({ qc }, { reportId }) => {
+    const report = await changed(qc, REPORTS_KEY, api.duplicateReport(reportId));
+    return { report, document: await openBrowserDocument("report", report.id, "edit") };
+  },
+  editor,
+);
+define(
+  "reports.delete",
+  report,
+  "Delete a report",
+  "Pending decision",
+  "Deletes the report, runs and schedules after confirmation",
+  { reportId: exampleId },
+  ({ qc }, { reportId }) =>
+    confirmDeletion(
+      `report:${reportId}`,
+      "Delete report?",
+      "Its runs and schedules will also be removed.",
+      async () => {
+        await changed(qc, REPORTS_KEY, api.deleteReport(reportId));
+        await qc.invalidateQueries({ queryKey: RUNS_KEY });
+        await qc.invalidateQueries({ queryKey: schedulesKey(reportId) });
+        requireWorkspace().shell.dropDoc({ kind: "report", ref: reportId });
+      },
+    ),
+  editor,
+);
+
+define(
+  "runs.list",
+  z.strictObject({
+    reportId: id.optional(),
+    status: RunStatusSchema.optional(),
+    before: z.string().optional(),
+    limit: z.number().int().positive().max(100).optional(),
+  }),
+  "List runs",
+  "Page of run summaries and its next cursor",
+  "Reads run history",
+  {},
+  (_, input) => api.listRuns(input),
+);
+define(
+  "runs.inspect",
+  run,
+  "Inspect a run",
+  "Status, revision, model version, answers and diagnostics",
+  "Reads run details",
+  { runId: exampleId },
+  (_, { runId }) => api.getRun(runId),
+);
+define(
+  "runs.results",
+  run,
+  "Read run results",
+  "Recorded block results",
+  "Reads the saved run snapshot",
+  { runId: exampleId },
+  (_, { runId }) => api.getRunResults(runId),
+);
+define(
+  "runs.start",
+  report.extend({ answers: RunAnswersSchema.default({}) }),
+  "Start a report run",
+  "Queued run with its ID",
+  "Runs the saved report and opens the run tab",
+  { reportId: exampleId },
+  async ({ qc }, { reportId, answers }) => {
+    const run = await changed(qc, RUNS_KEY, api.startRun(reportId, answers));
+    return { run, document: await openBrowserDocument("run", run.id, "read") };
+  },
+);
+define(
+  "runs.cancel",
+  run,
+  "Cancel a run",
+  "Updated run status",
+  "Requests cancellation",
+  { runId: exampleId },
+  async ({ qc }, { runId }) => {
+    const run = await api.cancelRun(runId);
+    qc.setQueryData([...RUNS_KEY, "detail", runId], run);
+    await qc.invalidateQueries({ queryKey: RUNS_KEY });
+    return run;
+  },
+);
+
+define(
+  "schedules.list",
+  report,
+  "List schedules for a report",
+  "Schedules and next run times",
+  "Reads schedules",
+  { reportId: exampleId },
+  (_, { reportId }) => api.listSchedules(reportId),
+);
+define(
+  "schedules.preview",
+  SchedulePreviewRequestSchema,
+  "Preview a schedule",
+  "Next run times",
+  "Computes upcoming times without saving",
+  { cron: "0 7 * * *", timezone: "UTC" },
+  (_, { cron, timezone }) => api.previewSchedule(cron, timezone),
+  editor,
+);
+const exampleSchedule = { name: "Morning", cron: "0 7 * * *", timezone: "UTC" };
+define(
+  "schedules.create",
+  report.extend({ schedule: ScheduleRequestSchema }),
+  "Schedule a report",
+  "Saved schedule",
+  "Creates a recurring run of the saved report",
+  { reportId: exampleId, schedule: exampleSchedule },
+  ({ qc }, { reportId, schedule }) =>
+    changed(qc, schedulesKey(reportId), api.createSchedule(reportId, schedule)),
+  editor,
+);
+define(
+  "schedules.update",
+  schedule.extend({ schedule: ScheduleRequestSchema }),
+  "Update a report schedule",
+  "Saved schedule",
+  "Replaces schedule settings",
+  { reportId: exampleId, scheduleId: exampleId, schedule: exampleSchedule },
+  async ({ qc }, { reportId, scheduleId, schedule }) => {
+    await findSchedule(reportId, scheduleId);
+    return changed(qc, schedulesKey(reportId), api.updateSchedule(scheduleId, schedule));
+  },
+  editor,
+);
+
+async function findSchedule(reportId: string, scheduleId: string) {
+  const schedule = (await api.listSchedules(reportId)).find((value) => value.id === scheduleId);
+  if (!schedule) throw new CommandError("not_found", "Schedule does not belong to this report.");
+  return schedule;
+}
+define(
+  "schedules.setEnabled",
+  schedule.extend({ enabled: z.boolean() }),
+  "Enable or disable a schedule",
+  "Saved schedule",
+  "Changes whether the schedule fires",
+  { reportId: exampleId, scheduleId: exampleId, enabled: false },
+  async ({ qc }, { reportId, scheduleId, enabled }) => {
+    const { name, cron, timezone, answers } = await findSchedule(reportId, scheduleId);
+    return changed(
+      qc,
+      schedulesKey(reportId),
+      api.updateSchedule(scheduleId, { name, cron, timezone, answers, enabled }),
+    );
+  },
+  editor,
+);
+define(
+  "schedules.delete",
+  schedule,
+  "Delete a schedule",
+  "Pending decision",
+  "Stops future runs after confirmation",
+  { reportId: exampleId, scheduleId: exampleId },
+  async ({ qc }, { reportId, scheduleId }) => {
+    const schedule = await findSchedule(reportId, scheduleId);
+    return confirmDeletion(
+      `schedule:${scheduleId}`,
+      `Delete ${schedule.name}?`,
+      "Past runs are kept.",
+      () => changed(qc, schedulesKey(reportId), api.deleteSchedule(scheduleId)),
+    );
+  },
+  editor,
+);

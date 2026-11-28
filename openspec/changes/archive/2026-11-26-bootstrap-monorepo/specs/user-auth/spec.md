@@ -1,0 +1,155 @@
+# Spec Delta
+
+## Purpose
+
+Provides local user accounts, roles and sessions so that QuackUI content can be owned, shared and protected within a team without an external identity provider.
+
+## ADDED Requirements
+
+### Requirement: Bootstrap admin
+On startup, when no user exists, the system SHALL create an admin user from `QUACKUI_ADMIN_EMAIL` and `QUACKUI_ADMIN_PASSWORD` (defaults `admin@quackui.local` / `quackui-admin`). It SHALL never modify users once any user exists.
+
+#### Scenario: First boot creates admin
+- **WHEN** the API starts with no users in the database
+- **THEN** an active user with role `admin` exists with the configured email and password
+
+#### Scenario: Existing users untouched
+- **WHEN** the API restarts with a different `QUACKUI_ADMIN_PASSWORD` and users already exist
+- **THEN** no user is created or changed
+
+### Requirement: Default credential warning
+While the bootstrap admin still uses the default password, the system SHALL show that admin a persistent prompt to change it after login.
+
+#### Scenario: Default password in use
+- **WHEN** the bootstrap admin logs in with the default password
+- **THEN** the UI shows a banner asking them to change their password
+
+### Requirement: Login with email and password
+Users SHALL log in with email (case-insensitive) and password. Failed logins SHALL return a generic error that does not reveal whether the email exists. Disabled users SHALL NOT be able to log in.
+
+#### Scenario: Successful login
+- **WHEN** an active user submits correct credentials
+- **THEN** a session is created and the user lands in the app shell
+
+#### Scenario: Wrong password
+- **WHEN** a user submits an incorrect password
+- **THEN** the response is 401 with the message "Invalid email or password"
+
+#### Scenario: Disabled user
+- **WHEN** a disabled user submits correct credentials
+- **THEN** the response is 401 with the same generic message
+
+### Requirement: Login rate limiting
+The system SHALL limit failed login attempts per normalised (lower-cased, trimmed) email and per client IP, rejecting further attempts with HTTP 429 until the window passes. The client IP SHALL be taken from the forwarding header set by QuackUI's own web proxy, never from a client-supplied value.
+
+#### Scenario: Repeated failures for one email
+- **WHEN** 10 failed logins for the same email occur within 15 minutes
+- **THEN** further attempts for that email return 429 until the window passes
+
+#### Scenario: Repeated failures from one IP
+- **WHEN** 50 failed logins from the same client IP occur within 15 minutes across different emails
+- **THEN** further attempts from that IP return 429 until the window passes
+
+#### Scenario: Spoofed forwarding header
+- **WHEN** a client sends its own `X-Forwarded-For` header through the web proxy
+- **THEN** the rate limiter uses the address the proxy observed, not the client-supplied value
+
+### Requirement: Password storage
+Passwords SHALL be stored only as salted, slow hashes (argon2id) and SHALL be at least 8 characters long.
+
+#### Scenario: Short password rejected
+- **WHEN** a password shorter than 8 characters is set
+- **THEN** the request is rejected with a validation error
+
+#### Scenario: No plaintext at rest
+- **WHEN** the users table is inspected
+- **THEN** no plaintext or reversibly encrypted password is present
+
+### Requirement: Cookie sessions
+Sessions SHALL be server-side records referenced by an `HttpOnly`, `SameSite=Lax` cookie (with `Secure` when the public origin is HTTPS), expiring after 14 days of inactivity; activity SHALL extend both the server-side session and the cookie's lifetime. Logout SHALL delete the session.
+
+#### Scenario: Logout
+- **WHEN** a logged-in user logs out
+- **THEN** the session is deleted and later requests with that cookie return 401
+
+#### Scenario: Idle expiry
+- **WHEN** a session has been unused for more than 14 days
+- **THEN** requests with it return 401
+
+#### Scenario: Continuous use
+- **WHEN** a user keeps using QuackUI for more than 14 days with gaps shorter than 14 days
+- **THEN** the browser keeps its session cookie and the user stays signed in
+
+### Requirement: Authenticated API
+All API endpoints except `GET /api/health`, `POST /api/auth/login` and `GET /api/auth/me` SHALL require a valid session and return 401 otherwise. `GET /api/auth/me` SHALL return the current user or 401.
+
+#### Scenario: Anonymous request
+- **WHEN** a request without a session calls a protected endpoint
+- **THEN** the response is 401
+
+### Requirement: CSRF protection
+State-changing API requests (POST, PUT, PATCH, DELETE) SHALL be rejected with 403 unless their `Origin` header exactly matches (scheme, host and port) the public origin: `QUACKUI_PUBLIC_URL` when set, otherwise the scheme and host the web proxy received. A missing or `null` Origin SHALL be rejected.
+
+#### Scenario: Cross-site POST
+- **WHEN** a POST arrives with a session cookie and a foreign `Origin`
+- **THEN** the response is 403 and no change is made
+
+#### Scenario: Scheme mismatch
+- **WHEN** the public origin is `https://bi.example.com` and a POST arrives with `Origin: http://bi.example.com`
+- **THEN** the response is 403
+
+#### Scenario: Missing Origin
+- **WHEN** a POST arrives without an `Origin` header
+- **THEN** the response is 403
+
+#### Scenario: Same-origin POST
+- **WHEN** a POST arrives with an `Origin` equal to the public origin
+- **THEN** the request is processed normally
+
+### Requirement: Roles
+Each user SHALL have exactly one role: `admin` (manage users and, in later changes, sources and models), `editor` (create and edit content) or `viewer` (read and run shared content). Endpoints SHALL enforce the minimum role they need, returning 403 otherwise.
+
+#### Scenario: Viewer calls admin endpoint
+- **WHEN** a viewer calls a user-management endpoint
+- **THEN** the response is 403
+
+### Requirement: Admin user management
+Admins SHALL be able to list users, create users (email, display name, role, initial password), change a user's role, disable or re-enable a user, and reset a user's password. Disabling a user or resetting their password SHALL end that user's sessions, including any session created by a login that was in progress when the change committed.
+
+#### Scenario: Create user
+- **WHEN** an admin creates a user with a unique email
+- **THEN** the user can log in with the given password
+
+#### Scenario: Duplicate email
+- **WHEN** an admin creates a user with an email that already exists (case-insensitive)
+- **THEN** the request is rejected with 409
+
+#### Scenario: Disable ends sessions
+- **WHEN** an admin disables a logged-in user
+- **THEN** that user's next request returns 401
+
+#### Scenario: Concurrent login and reset
+- **WHEN** a login with the old password is being verified while an admin resets that user's password
+- **THEN** any session that login creates is rejected on its first use
+
+### Requirement: Last admin protection
+The system SHALL prevent any action that would leave no active admin, including when several such actions run concurrently.
+
+#### Scenario: Demote last admin
+- **WHEN** the only active admin tries to change their own role to editor or disable themselves
+- **THEN** the request is rejected with 409
+
+#### Scenario: Concurrent demotion
+- **WHEN** the two remaining active admins simultaneously disable each other
+- **THEN** exactly one request succeeds and the other is rejected with 409
+
+### Requirement: Self-service password change
+Any logged-in user SHALL be able to change their own password by supplying the current one. Other sessions of that user SHALL be ended, and the bootstrap default-password banner SHALL no longer show.
+
+#### Scenario: Change password
+- **WHEN** a user supplies the correct current password and a valid new one
+- **THEN** the new password works, the old one does not, and their other sessions are ended
+
+#### Scenario: Change racing an admin reset
+- **WHEN** a user's password change is in flight while an admin resets that user's password
+- **THEN** the admin's password is the one that works afterwards, and the user's change either completed before the reset or fails with 401

@@ -1,0 +1,24 @@
+import { Route, Routes } from "react-router";
+import { RequireAuth, useUnauthorizedRedirect } from "./auth";
+import { useSessionCommands } from "./browser/session";
+import { LoginPage } from "./pages/LoginPage";
+import { Shell } from "./shell/Shell";
+
+/**
+ * Sign-in, then the desktop window. The window reads every address itself (File pages and
+ * documents), so it is one catch-all route keyed by user: signing in as someone else starts a
+ * fresh workspace.
+ */
+export function App() {
+  useUnauthorizedRedirect();
+  useSessionCommands();
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/*"
+        element={<RequireAuth>{(user) => <Shell key={user.id} user={user} />}</RequireAuth>}
+      />
+    </Routes>
+  );
+}

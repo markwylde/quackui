@@ -1,0 +1,103 @@
+name: quackui
+
+x-quackui-env: &quackui-env
+  QUACKUI_PUBLIC_URL: ${QUACKUI_PUBLIC_URL:-}
+  QUACKUI_ADMIN_EMAIL: ${QUACKUI_ADMIN_EMAIL:-admin@quackui.local}
+  QUACKUI_ADMIN_PASSWORD: ${QUACKUI_ADMIN_PASSWORD:-quackui-admin}
+  QUACKUI_SAMPLES: ${QUACKUI_SAMPLES:-true}
+  QUACKUI_SAMPLE_SCALE: ${QUACKUI_SAMPLE_SCALE:-medium}
+  QUACKUI_LOG_LEVEL: ${QUACKUI_LOG_LEVEL:-info}
+  QUACKUI_MAX_UPLOAD_MB: ${QUACKUI_MAX_UPLOAD_MB:-2048}
+  QUACKUI_QUERY_TIMEOUT_S: ${QUACKUI_QUERY_TIMEOUT_S:-60}
+  QUACKUI_QUERY_BATCH_TIMEOUT_S: ${QUACKUI_QUERY_BATCH_TIMEOUT_S:-120}
+  QUACKUI_QUERY_BATCH_MAX_RESULT_MB: ${QUACKUI_QUERY_BATCH_MAX_RESULT_MB:-128}
+  QUACKUI_QUERY_MAX_ROWS: ${QUACKUI_QUERY_MAX_ROWS:-100000}
+  QUACKUI_QUERY_MAX_RESULT_MB: ${QUACKUI_QUERY_MAX_RESULT_MB:-50}
+  QUACKUI_QUERY_CONCURRENCY: ${QUACKUI_QUERY_CONCURRENCY:-4}
+  QUACKUI_QUERY_QUEUE: ${QUACKUI_QUERY_QUEUE:-32}
+  QUACKUI_QUERY_MEMORY_MB: ${QUACKUI_QUERY_MEMORY_MB:-1024}
+  QUACKUI_QUERY_THREADS: ${QUACKUI_QUERY_THREADS:-2}
+  QUACKUI_QUERY_CACHE_TTL_MIN: ${QUACKUI_QUERY_CACHE_TTL_MIN:-60}
+  QUACKUI_QUERY_CACHE_MAX_KB: ${QUACKUI_QUERY_CACHE_MAX_KB:-5120}
+  QUACKUI_QUERY_CACHE_TOTAL_MB: ${QUACKUI_QUERY_CACHE_TOTAL_MB:-512}
+  QUACKUI_RUN_CONCURRENCY: ${QUACKUI_RUN_CONCURRENCY:-2}
+  QUACKUI_RUN_RETENTION: ${QUACKUI_RUN_RETENTION:-100}
+  QUACKUI_RUN_TIMEOUT_S: ${QUACKUI_RUN_TIMEOUT_S:-3600}
+  QUACKUI_RUN_MAX_MB: ${QUACKUI_RUN_MAX_MB:-25}
+  QUACKUI_UID: ${QUACKUI_UID:-}
+  QUACKUI_GID: ${QUACKUI_GID:-}
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-quackui}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quackui}
+      POSTGRES_DB: ${POSTGRES_DB:-quackui}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: quackui-api
+    restart: unless-stopped
+    environment:
+      <<: *quackui-env
+      DATABASE_URL: postgres://${POSTGRES_USER:-quackui}:${POSTGRES_PASSWORD:-quackui}@postgres:5432/${POSTGRES_DB:-quackui}
+    volumes:
+      - ${QUACKUI_DATA_PATH:-./data}:/data
+      - uploads:/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 10s
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    image: quackui-web
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:3000
+      QUACKUI_MAX_UPLOAD_MB: ${QUACKUI_MAX_UPLOAD_MB:-2048}
+      QUACKUI_QUERY_BATCH_TIMEOUT_S: ${QUACKUI_QUERY_BATCH_TIMEOUT_S:-120}
+    ports:
+      - "${QUACKUI_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+volumes:
+  pgdata:
+  uploads:

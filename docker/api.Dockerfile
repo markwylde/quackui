@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+FROM oven/bun:1-debian AS deps
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/catalog/package.json packages/catalog/
+COPY packages/query/package.json packages/query/
+COPY packages/report/package.json packages/report/
+COPY packages/config/package.json packages/config/
+COPY packages/seed/package.json packages/seed/
+COPY packages/shared/package.json packages/shared/
+RUN bun install --frozen-lockfile --filter '@quackui/api'
+
+FROM deps AS app
+COPY packages/config packages/config
+COPY packages/shared packages/shared
+COPY packages/catalog packages/catalog
+COPY packages/query packages/query
+COPY packages/report packages/report
+COPY packages/seed packages/seed
+COPY apps/api apps/api
+COPY docker/api-entrypoint.sh /usr/local/bin/api-entrypoint
+# Host checkouts may be private (0700); the unprivileged runtime user must still read the app.
+RUN chmod 0755 /usr/local/bin/api-entrypoint && chmod -R a+rX /app
+
+ENV NODE_ENV=production HOME=/tmp PORT=3000
+EXPOSE 3000
+# Starts as root only to prepare /data/samples and /uploads, then drops to QUACKUI_UID:QUACKUI_GID.
+ENTRYPOINT ["api-entrypoint"]
+CMD ["bun", "apps/api/src/main.ts"]

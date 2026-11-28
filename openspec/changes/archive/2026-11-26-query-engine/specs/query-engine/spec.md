@@ -1,0 +1,170 @@
+## Purpose
+
+Turn a model and a query spec into correct, safe SQL over the model's DuckDB sources, run it read-only, and return typed, cached results for reports and runs.
+
+## ADDED Requirements
+
+### Requirement: Query spec
+A query SHALL name dimensions and measures of a model by item id, with optional filters, sort and a limit. It SHALL need at least one dimension or measure, at most 50 fields and 50 filters, and no field twice. A sort or measure filter SHALL only name a field in the query. A malformed body SHALL get 400 `bad_request`; unknown ids or invalid filters SHALL get 400 `invalid_query` with problems naming each item.
+
+#### Scenario: Unknown field rejected
+- **WHEN** a query names a measure id that is not in the model
+- **THEN** the API answers 400 `invalid_query` with a problem naming that id, and nothing runs
+
+#### Scenario: Empty query rejected
+- **WHEN** a query has no dimensions and no measures
+- **THEN** the API answers 400
+
+#### Scenario: Wrong number of filter values
+- **WHEN** a `between` filter has one value, or an `is_null` filter has any
+- **THEN** the API answers 400 `invalid_query` naming the filter's field
+
+### Requirement: Runnable model
+A query SHALL run against the model's current version. It SHALL be refused with 409 `source_not_ready` when any source is pending, missing or in error, and otherwise with 409 `model_needs_review` when a source's structure changed or the version no longer validates against the current catalogs (for example a join key that is no longer unique). Preview SHALL apply the same checks.
+
+#### Scenario: Model needs review
+- **WHEN** a source of the model changed structure since the current version was saved
+- **THEN** a query is refused with 409 `model_needs_review` and the changed sources are listed
+
+#### Scenario: Join key no longer unique
+- **WHEN** a dimension key verified unique by statistics gets a duplicate and the source is rescanned
+- **THEN** a query is refused with 409 `model_needs_review` naming the join, instead of double-counting
+
+### Requirement: Multi-pass aggregation
+Measures SHALL be aggregated per fact table, each fact in its own pass at the requested dimensions, joining only along the model's many-to-one joins. Pass results SHALL be merged on the requested dimensions with nulls equal, so each combination present in any pass appears once and a measure's value is never multiplied by rows of another fact. Columns SHALL be in the requested order.
+
+#### Scenario: Chasm trap avoided
+- **WHEN** a query asks for sales quantity and return quantity by product category
+- **THEN** each category's sales quantity equals the sum over `sales` alone and its return quantity equals the sum over `returns` alone
+
+#### Scenario: Category with sales but no returns
+- **WHEN** a category has sales but no returns
+- **THEN** it appears once, with its sales quantity and a null return quantity
+
+#### Scenario: Three facts, first one sparse
+- **WHEN** a category is absent from the first fact but present in the second and third
+- **THEN** it appears in exactly one row carrying both values
+
+### Requirement: Joins keep fact rows
+Within a pass, joins from the fact to dimension tables SHALL be left joins along the model's join paths, so fact rows with a missing or unmatched key still count under a null dimension value unless a filter excludes them. A dimensions-only query SHALL return distinct values from the one table holding all requested dimensions when there is one, and otherwise from the nearest table reaching all of them (dimension tables first, then by fewest joins, then by table name).
+
+#### Scenario: Unmatched key still counted
+- **WHEN** a fact row's foreign key has no match in its dimension table
+- **THEN** the total over all groups equals the fact's total, with that row under a null group
+
+#### Scenario: Unsold products listed
+- **WHEN** a query asks only for product names
+- **THEN** every product in the product table is returned, including products with no sales
+
+### Requirement: Incompatible fields
+A requested dimension or dimension filter that is not on a measure's fact table and not reachable from it through joins SHALL make the query fail with 400 `invalid_query` naming the dimension and the measure. A dimensions-only query whose dimensions no single table reaches SHALL fail the same way. Nothing SHALL be cross-joined silently.
+
+#### Scenario: Unreachable dimension
+- **WHEN** a query combines a retail measure with a web-analytics dimension that no join connects
+- **THEN** the API answers 400 naming both, and nothing runs
+
+### Requirement: Aggregations
+`sum`, `avg`, `min`, `max`, `count` (non-null values, or rows when the measure has no column) and `count_distinct` SHALL be computed from base rows at the requested grain, never by re-aggregating aggregates. A measure's result kind SHALL be number for `sum`, `avg`, `count` and `count_distinct`, and the column's kind for `min` and `max`.
+
+#### Scenario: Average from base rows
+- **WHEN** a query asks for average unit price by category
+- **THEN** each value equals the average over that category's sales rows, not an average of averages
+
+### Requirement: Semi-additive measures
+A `semi_additive` measure SHALL aggregate normally when its date dimension is requested. Otherwise it SHALL use only the rows at the latest known value of that date within each requested group, after filters; rows with an unknown date SHALL be ignored, and a group with only unknown dates SHALL get null. The latest date is per group, so snapshots are assumed complete for each date.
+
+#### Scenario: Stock level not summed over time
+- **WHEN** a query asks for inventory on-hand quantity by store, without the date
+- **THEN** each store's value is its on-hand quantity on that store's latest snapshot date
+
+#### Scenario: Latest within each month
+- **WHEN** the same measure is asked by year and month
+- **THEN** each month's value is the quantity on that month's latest snapshot date
+
+#### Scenario: Filter before latest
+- **WHEN** the query is filtered to dates up to 2024-06-30
+- **THEN** each store's value is from its latest snapshot on or before that date
+
+### Requirement: Filters
+A filter SHALL name a field, an operator (`eq`, `ne`, `in`, `not_in`, `lt`, `lte`, `gt`, `gte`, `between`, `contains`, `starts_with`, `is_null`, `not_null`) and values matching the field's kind; `contains` and `starts_with` apply to text only. Dimension filters SHALL apply before aggregation in every pass, measure filters to the merged result. `ne` and `not_in` SHALL keep nulls; other comparisons SHALL exclude them. Values SHALL be bound as parameters.
+
+#### Scenario: Dimension filter in every pass
+- **WHEN** a query of sales and returns by category is filtered to year 2024
+- **THEN** both measures count only 2024 rows
+
+#### Scenario: Negative filter keeps unknowns
+- **WHEN** a query filters category `ne` "Toys" and some rows have no category
+- **THEN** the null-category group is still returned
+
+#### Scenario: Injection attempt
+- **WHEN** a filter value is `'; DROP TABLE sales; --`
+- **THEN** it is compared as a literal string and the query returns normally
+
+### Requirement: Dates and text rendering
+Date filter values SHALL be `YYYY-MM-DD` and compare calendar days in UTC, also for timestamp columns, so `eq` matches the whole day and `between` includes both end days. A dimension of kind `text` over a non-text column SHALL be cast to text for grouping, filtering, sorting and output.
+
+#### Scenario: Events on a day
+- **WHEN** a timestamp dimension is filtered `eq` 2024-03-01
+- **THEN** events at any time that UTC day match
+
+### Requirement: Sort and limits
+Results SHALL be sorted by the requested fields (nulls last), then by the remaining dimensions ascending as tie-breakers. A query MAY set a limit (top N) up to the row cap; without one, the row cap applies. When more rows exist the response SHALL say it is truncated. Results over the configured byte cap SHALL be refused with 422 `query_too_large`.
+
+#### Scenario: Top 5 products
+- **WHEN** a query asks for sales quantity by product, sorted descending, limit 5
+- **THEN** it returns the 5 largest, in order, marked truncated, the same 5 every time
+
+### Requirement: Sandboxed read-only execution
+Queries SHALL run off the API's main thread in a private in-memory DuckDB attaching each source `READ_ONLY` under its alias after introspection's containment checks, with external access, extension autoloading and spilling to disk disabled. Each query SHALL have a timeout and memory limit. A bounded number SHALL run at once and a bounded number wait; beyond that the API SHALL answer 503 `busy`.
+
+#### Scenario: Timeout
+- **WHEN** a query runs longer than `QUACKUI_QUERY_TIMEOUT_S`
+- **THEN** it is stopped, the API answers 504 `query_timeout`, its slot is released and later queries still run
+
+#### Scenario: Queue full
+- **WHEN** more queries arrive than can run or wait
+- **THEN** the extra ones get 503 `busy` at once
+
+#### Scenario: Client disconnects
+- **WHEN** a caller aborts while its query waits or runs
+- **THEN** the query is removed from the queue or stopped
+
+#### Scenario: Files untouched
+- **WHEN** queries run against a source
+- **THEN** its file's bytes and modification time are unchanged
+
+### Requirement: Result format
+A result SHALL list columns (field id, label, role, kind, DuckDB type) and rows as arrays in column order. Integers SHALL be JSON numbers within ±2^53 and strings beyond; decimals numbers when they have at most 15 significant digits, else strings; non-finite floats strings; booleans booleans; dates `YYYY-MM-DD`; timestamps ISO 8601 (`Z` only for time-zone-aware types). It SHALL include SQL, parameters, row count, truncation, duration, model version and cache status.
+
+#### Scenario: Typed columns
+- **WHEN** a query asks for year and sales quantity
+- **THEN** the columns name both fields with their roles and types, and each row is `[year, quantity]` with numbers
+
+### Requirement: Result cache
+Results SHALL be cached in Postgres under a key hashing the engine version, model id and version, normalised spec, effective limit, and each source's id, fingerprint and current file size and modification time read at query time. A result SHALL not be stored if a file changed while it ran. Entries SHALL expire after a TTL (0 disables the cache) and be purged periodically, also when the cache exceeds its total size cap. Callers MAY bypass the cache.
+
+#### Scenario: Repeat query served from cache
+- **WHEN** the same query runs twice in a row
+- **THEN** the second response says it is cached and returns the same rows
+
+#### Scenario: Data change invalidates
+- **WHEN** a source file's data changes (same structure), even before a rescan
+- **THEN** the next query runs again and reflects the new data
+
+#### Scenario: Equivalent specs share an entry
+- **WHEN** two specs differ only in the order of filters or of values in an `in` filter
+- **THEN** they use the same cache entry
+
+### Requirement: Query access
+Any signed-in user SHALL be able to run and preview queries on any model. Anonymous requests SHALL get 401, and requests failing the origin check 403.
+
+#### Scenario: Viewer runs a query
+- **WHEN** a viewer posts a query for a model
+- **THEN** they receive the result
+
+### Requirement: SQL preview
+`POST /api/models/:id/query/sql` SHALL check and compile a spec like a query and return its SQL and parameters without running it or touching the cache.
+
+#### Scenario: Preview
+- **WHEN** an editor previews a two-fact query
+- **THEN** they receive SQL with one aggregation pass per fact and no rows

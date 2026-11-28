@@ -1,0 +1,186 @@
+{
+  "runtimeVersion": "6.1.0",
+  "schemaCommit": "de8a5ebbc0b981ff81eac54a2dc07f552ac2e119",
+  "schemaSha256": "4d7e1ce5bf347eedff12f26c78dc9713811e26b64f4d233f5b9897f5e307e847",
+  "typeAliases": {
+    "dataZoom[]<inside>": "InsideDataZoomOption",
+    "dataZoom[]<slider>": "SliderDataZoomOption",
+    "visualMap[]<continuous>": "ContinuousVisualMapOption",
+    "visualMap[]<piecewise>": "PiecewiseVisualMapOption",
+    "graphic.elements[]<rect>": "GraphicComponentZRPathOption",
+    "graphic.elements[]<circle>": "GraphicComponentZRPathOption",
+    "graphic.elements[]<ring>": "GraphicComponentZRPathOption",
+    "graphic.elements[]<sector>": "GraphicComponentZRPathOption",
+    "graphic.elements[]<arc>": "GraphicComponentZRPathOption",
+    "graphic.elements[]<polygon>": "GraphicComponentZRPathOption",
+    "graphic.elements[]<polyline>": "GraphicComponentZRPathOption",
+    "graphic.elements[]<line>": "GraphicComponentZRPathOption",
+    "graphic.elements[]<bezierCurve>": "GraphicComponentZRPathOption",
+    "graphic.elements[]<compoundPath>": "GraphicComponentZRPathOption",
+    "dataset.transform[]<filter>": "DataTransformOption",
+    "dataset.transform[]<sort>": "DataTransformOption"
+  },
+  "compositionPaths": {
+    "baseOption": "EChartsOption",
+    "options[]": "EChartsOption",
+    "media[].option": "EChartsOption"
+  },
+  "exceptions": [
+    {
+      "path": "dataset.transform[]<xxx:xxx>",
+      "reason": "excluded extension",
+      "evidence": "The pinned TransformComponent installer only registers filter and sort. Other names require external code registered by registerTransform.",
+      "alternative": "Use built-in local filter and sort transforms."
+    }
+  ],
+  "pathTypeRules": [
+    {
+      "pattern": "^series\\[\\]<map>\\.markPoint$",
+      "type": "MarkPointOption",
+      "evidence": "MarkPointView processes marker options through the common series marker model."
+    },
+    {
+      "pattern": "^series\\[\\]<map>\\.markLine$",
+      "type": "MarkLineOption",
+      "evidence": "MarkLineView processes marker options through the common series marker model."
+    },
+    {
+      "pattern": "^series\\[\\]<map>\\.markArea$",
+      "type": "MarkAreaOption",
+      "evidence": "MarkAreaView processes marker options through the common series marker model."
+    },
+    {
+      "pattern": "^graphic\\.elements\\[\\]<text>\\.textConfig$",
+      "type": "ElementTextConfig",
+      "evidence": "GraphicView passes elOption.textConfig to the element's setTextConfig method."
+    },
+    {
+      "pattern": "^series\\[\\]<bar>(?:\\.data\\[\\])?(?:\\.(?:emphasis|blur|select))?\\.labelLine$",
+      "type": "LabelLineOption",
+      "evidence": "LabelLayout's LabelManager reads series and data-item labelLine states. The runtime fixture asserts normal and emphasis stroke."
+    },
+    {
+      "pattern": "^title$",
+      "type": "ShadowOptionMixin",
+      "evidence": "TitleView builds its background using getItemStyle, whose mapping includes all four shadow keys."
+    }
+  ],
+  "documentedShapeRules": [
+    {
+      "pattern": "\\.(?:borderType|textBorderType|(?:lineStyle|crossStyle)\\.type|lineDash)$",
+      "kind": "Array",
+      "shape": "array<number>",
+      "source": "ZRender line dash arrays used by ECharts style getters"
+    },
+    {
+      "pattern": "\\.padding$",
+      "kind": "Array",
+      "shape": "array<number>",
+      "source": "ECharts CSS padding shorthand"
+    },
+    {
+      "pattern": "\\.backgroundColor$",
+      "kind": "Object",
+      "shape": "approved local image reference",
+      "source": "ZRender text style supports an image object; report resources use approved local references"
+    },
+    {
+      "pattern": "\\.position$",
+      "kind": "Array",
+      "shape": "[number|string, number|string]",
+      "source": "Tooltip position and style positions accept coordinates or percent strings"
+    },
+    {
+      "pattern": "\\.(?:offset|distance|symbolSize|symbolOffset)$",
+      "kind": "Array",
+      "shape": "[number|string, number|string]",
+      "source": "Label and symbol size or offset paired coordinates; restrict primitive alternatives per context"
+    },
+    {
+      "pattern": "\\.(?:markLine|markArea)\\.data\\[[01]\\]\\.coord$",
+      "kind": "Array",
+      "shape": "array<number|string>",
+      "source": "MarkerPositionOption and marker position runtime normalization"
+    },
+    {
+      "pattern": "^graphic\\.elements\\[\\]<(?:polygon|polyline)>\\.shape\\.points$",
+      "kind": "Array",
+      "shape": "array<[number, number]>",
+      "source": "ZRender polygon and polyline point pairs"
+    },
+    {
+      "pattern": "^graphic\\.elements\\[\\]<(?:rect|sector)>\\.shape\\.(?:r|cornerRadius)$",
+      "kind": "Array",
+      "shape": "array<number>",
+      "source": "ZRender rectangle and sector corner radii"
+    },
+    {
+      "pattern": "^toolbox\\.feature\\.magicType\\.option\\.(?:line|bar|stack)$",
+      "kind": "Object",
+      "shape": "series option overlay",
+      "source": "MagicType runtime merges option presets into series options"
+    },
+    {
+      "pattern": "^graphic\\.elements\\[\\]<text>\\.textContent$",
+      "kind": "Object",
+      "shape": "GraphicComponentTextOption",
+      "source": "GraphicView creates text content from the supplied text option"
+    },
+    {
+      "pattern": "^graphic\\.elements\\[\\]<compoundPath>\\.shape\\.paths$",
+      "kind": "Array",
+      "shape": "array<graphic path>",
+      "source": "ZRender compound path shape expects a list of child paths"
+    },
+    {
+      "pattern": "\\.decal\\.symbol$",
+      "kind": "Array",
+      "shape": "array<string|array<string>>",
+      "source": "ZRender decal symbols select a one- or two-dimensional symbol sequence"
+    },
+    {
+      "pattern": "\\.decal\\.dashArray[XY]$",
+      "kind": "Array",
+      "shape": "array<number|array<number>>",
+      "source": "ZRender decal dash arrays cycle one- or two-dimensional numeric sequences"
+    }
+  ],
+  "opaquePathDescriptors": {
+    "grid.tooltip": {
+      "shape": "documented tooltip object",
+      "source": "TooltipView combines chart, coordinate-system, series and data-item tooltip options"
+    },
+    "dataset.transform[]<filter>.config": {
+      "shape": "recursive boolean/comparison expressions over approved dimensions",
+      "source": "filterTransform and conditionalExpression; the allowed app operators and depth are restricted before dispatch"
+    },
+    "dataset.transform[]<sort>.config": {
+      "shape": "one or more sort expressions with dimension, order, parser and incomparable properties",
+      "source": "sortTransform normalizes and validates each expression"
+    },
+    "series[]<map>.markPoint": {
+      "shape": "MarkPointOption",
+      "source": "marker view reads common marker series options"
+    },
+    "series[]<map>.markLine": {
+      "shape": "MarkLineOption",
+      "source": "marker view reads common marker series options"
+    },
+    "series[]<map>.markArea": {
+      "shape": "MarkAreaOption",
+      "source": "marker view reads common marker series options"
+    },
+    "series[]<custom>.renderItem.arguments": {
+      "shape": "callback-interface help metadata",
+      "source": "Custom renderer callback argument documentation; the app supplies the registered renderer"
+    },
+    "series[]<custom>.data": {
+      "shape": "managed renderer data array",
+      "source": "Data binding and the registered renderer define each item shape"
+    },
+    "series[]<custom>.data[]": {
+      "shape": "managed renderer data item",
+      "source": "Data binding and the registered renderer define each item shape"
+    }
+  }
+}

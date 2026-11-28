@@ -1,0 +1,273 @@
+import { type CatalogTable, type ColumnStats, tableKey } from "@quackui/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Boxes, KeyRound, Link2, PanelLeft, RefreshCw, Table2 } from "lucide-react";
+import { useState } from "react";
+import { hasRole } from "@/auth";
+import { useSourceCommands } from "@/browser/source";
+import { SOURCE_STATUS, SourceStatusBadge, sourceWhere } from "@/components/status";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { ApiError, api } from "@/lib/api";
+import { formatBytes, formatCount, timeAgo } from "@/lib/format";
+import { SOURCES_KEY } from "@/lib/keys";
+import { useShell } from "@/shell/context";
+import {
+  DocBody,
+  DocError,
+  DocHeader,
+  DocLoading,
+  DocPanel,
+  DocTable,
+  useDocTitle,
+} from "@/shell/DocFrame";
+import { PaneEmpty, PaneItem, PaneSlot } from "@/shell/Pane";
+import { DocRibbon, type RibbonTab } from "@/shell/Ribbon";
+import { Status } from "@/shell/Status";
+import { useDoc } from "@/shell/slots";
+import { useWorkspace, useWorkspaceState } from "@/shell/workspace";
+
+const statValue = (v: ColumnStats["min"]) => (v === null || v === undefined ? "—" : String(v));
+const tableName = (t: CatalogTable) => (t.schema === "main" ? t.name : `${t.schema}.${t.name}`);
+
+/** A source: its tables on the left, the selected table's columns, keys and statistics. */
+export function SourceDocument() {
+  const doc = useDoc();
+  const shell = useShell();
+  const ws = useWorkspace();
+  const qc = useQueryClient();
+  const isAdmin = hasRole(shell.user, "admin");
+  const q = useQuery({ queryKey: ["source", doc.ref], queryFn: () => api.getSource(doc.ref) });
+  const scan = useMutation({
+    mutationFn: api.scanSources,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: SOURCES_KEY });
+      qc.invalidateQueries({ queryKey: ["source", doc.ref] });
+    },
+  });
+  const leftHidden = useWorkspaceState((s) => s.panes.left.hidden);
+  const [selected, setSelected] = useState<string | null>(null);
+  useDocTitle(q.data?.source.name);
+
+  const source = q.data?.source;
+  const tables = q.data?.catalog?.tables ?? [];
+  const key = (t: CatalogTable) => tableKey(t.schema, t.name);
+  const current = tables.find((t) => key(t) === selected) ?? tables[0];
+  useSourceCommands(
+    doc.active ? { docId: doc.id, tables, select: (table) => setSelected(key(table)) } : null,
+  );
+  const ready = source?.status === "ready";
+
+  const tabs: RibbonTab[] = [
+    {
+      id: "home",
+      label: "Home",
+      groups: [
+        {
+          label: "Source",
+          commands: [
+            {
+              id: "src.model",
+              label: "New model",
+              icon: Boxes,
+              disabled: !isAdmin
+                ? "Only admins create models"
+                : !ready
+                  ? "The source isn’t ready"
+                  : null,
+              run: () => shell.openFile("new", `?kind=model&source=${doc.ref}`),
+              keywords: "from this source",
+            },
+            {
+              id: "src.rescan",
+              label: "Rescan",
+              icon: RefreshCw,
+              disabled: !isAdmin
+                ? "Only admins rescan sources"
+                : scan.isPending
+                  ? "Scanning…"
+                  : null,
+              run: () => scan.mutate(),
+            },
+          ],
+        },
+        {
+          label: "Show",
+          commands: [
+            {
+              id: "src.tables",
+              label: "Tables pane",
+              icon: PanelLeft,
+              pressed: !leftHidden,
+              run: () => ws.setPane("left", { hidden: !leftHidden }),
+            },
+          ],
+        },
+      ],
+    },
+  ];
+
+  const content = () => {
+    if (q.error)
+      return <DocError error={q.error} what="source" onClose={() => void shell.closeDoc(doc.id)} />;
+    if (!source) return <DocLoading what="source" />;
+    const referencedBy = current
+      ? tables.filter((t) =>
+          t.foreignKeys.some((f) => f.refTable === current.name && f.refSchema === current.schema),
+        )
+      : [];
+    const stats = current ? (q.data?.stats?.columns[key(current)] ?? {}) : {};
+    return (
+      <DocBody>
+        <DocHeader
+          title={source.name}
+          badge={<SourceStatusBadge source={source} />}
+          meta={`${sourceWhere(source)} · ${formatBytes(source.sizeBytes)} · read ${timeAgo(source.introspectedAt)}`}
+        />
+        {source.error && <Alert>{source.error}</Alert>}
+        {scan.error && (
+          <Alert>{scan.error instanceof ApiError ? scan.error.message : "Rescan failed"}</Alert>
+        )}
+        {!q.data?.catalog && !source.error && (
+          <p className="text-fg-3">This file hasn’t been read yet.</p>
+        )}
+        {current && (
+          <DocPanel
+            title={<span className="font-mono text-[13px]">{tableName(current)}</span>}
+            action={
+              <span className="text-xs text-fg-3">
+                {formatCount(current.rowCount)} rows · {current.columns.length} columns
+              </span>
+            }
+          >
+            {current.comment && (
+              <p className="border-b border-line-soft px-3.5 py-2.5 text-fg-2">{current.comment}</p>
+            )}
+            <DocTable
+              label={`Columns of ${tableName(current)}`}
+              head={[
+                { label: "Column" },
+                { label: "Type" },
+                { label: "Keys" },
+                { label: "≈ Distinct", align: "right" },
+                { label: "Range" },
+              ]}
+            >
+              {current.columns.map((c) => {
+                const fk = current.foreignKeys.find((f) => f.columns.includes(c.name));
+                const unique = current.uniqueKeys.some((u) => u.length === 1 && u[0] === c.name);
+                const s = stats[c.name];
+                return (
+                  <tr key={c.name}>
+                    <td>
+                      <div className="font-mono text-[13px]">{c.name}</div>
+                      {c.comment && <div className="mt-0.5 text-xs text-fg-3">{c.comment}</div>}
+                    </td>
+                    <td className="font-mono text-xs text-fg-2">
+                      {c.type}
+                      {!c.nullable && <span className="ml-1.5 text-fg-4">not null</span>}
+                      {!c.supported && (
+                        <div className="mt-1">
+                          <Badge>not modelled</Badge>
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <div className="flex flex-wrap gap-1">
+                        {current.primaryKey?.includes(c.name) && (
+                          <Badge tone="duck">
+                            <KeyRound aria-hidden className="size-3" /> PK
+                          </Badge>
+                        )}
+                        {unique && <Badge tone="blue">UQ</Badge>}
+                        {fk && (
+                          <Badge tone="green">
+                            <Link2 aria-hidden className="size-3" /> {fk.refTable}.
+                            {fk.refColumns.join(", ")}
+                          </Badge>
+                        )}
+                      </div>
+                    </td>
+                    <td className="text-right text-fg-2">{formatCount(s?.approxDistinct)}</td>
+                    <td className="text-xs text-fg-3">
+                      {s ? `${statValue(s.min)} … ${statValue(s.max)}` : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </DocTable>
+          </DocPanel>
+        )}
+        {current && (current.foreignKeys.length > 0 || referencedBy.length > 0) && (
+          <DocPanel title="Relationships">
+            <ul className="flex flex-col gap-1 px-3.5 py-2.5 text-fg-2">
+              {current.foreignKeys.map((f) => (
+                <li key={f.columns.join()} className="font-mono text-xs">
+                  {current.name}.{f.columns.join(", ")} → {f.refTable}.{f.refColumns.join(", ")}
+                </li>
+              ))}
+              {referencedBy.map((t) => (
+                <li key={key(t)}>
+                  Referenced by{" "}
+                  <button
+                    type="button"
+                    className="font-mono text-xs underline underline-offset-2"
+                    onClick={() => setSelected(key(t))}
+                  >
+                    {tableName(t)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </DocPanel>
+        )}
+      </DocBody>
+    );
+  };
+
+  return (
+    <>
+      <DocRibbon tabs={tabs} />
+      <PaneSlot
+        side="left"
+        tabs={[
+          {
+            id: "tables",
+            label: "Tables",
+            count: tables.length,
+            content: tables.length ? (
+              <div className="py-1">
+                {tables.map((t) => (
+                  <PaneItem
+                    key={key(t)}
+                    selected={current ? key(current) === key(t) : false}
+                    onClick={() => setSelected(key(t))}
+                    icon={<Table2 />}
+                    label={<span className="font-mono">{tableName(t)}</span>}
+                    trail={formatCount(t.rowCount)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <PaneEmpty>{q.isPending ? "Loading…" : "No tables."}</PaneEmpty>
+            ),
+          },
+        ]}
+      />
+      <Status
+        items={
+          source
+            ? [
+                {
+                  text: SOURCE_STATUS[source.status].label,
+                  tone: ready ? "ok" : source.status === "pending" ? "busy" : "bad",
+                },
+                { text: `${tables.length} tables` },
+                { text: formatBytes(source.sizeBytes) },
+              ]
+            : []
+        }
+      />
+      {content()}
+    </>
+  );
+}

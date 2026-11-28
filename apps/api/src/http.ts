@@ -1,0 +1,248 @@
+import type { Role, User } from "@quackui/shared";
+import type { Server, SQL } from "bun";
+import type { z } from "zod";
+import type { Config } from "./config.ts";
+import { log } from "./log.ts";
+import type { QueryService } from "./query/service.ts";
+import type { ScheduleService } from "./runs/schedules.ts";
+import type { RunService } from "./runs/service.ts";
+import type { SourcesService } from "./sources/service.ts";
+
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+export const errors = {
+  badRequest: (msg: string, details?: unknown) => new HttpError(400, "bad_request", msg, details),
+  unauthorized: (msg = "Not signed in") => new HttpError(401, "unauthorized", msg),
+  forbidden: (msg = "Forbidden") => new HttpError(403, "forbidden", msg),
+  notFound: (msg = "Not found") => new HttpError(404, "not_found", msg),
+  conflict: (msg: string) => new HttpError(409, "conflict", msg),
+  tooMany: (msg: string) => new HttpError(429, "rate_limited", msg),
+  tooLarge: (msg: string) => new HttpError(413, "too_large", msg),
+};
+
+export function json(body: unknown, init: { status?: number } = {}): Response {
+  return jsonText(JSON.stringify(body), init);
+}
+
+export function jsonText(body: string, init: { status?: number } = {}): Response {
+  return new Response(body, {
+    status: init.status ?? 200,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+export function errorResponse(err: HttpError): Response {
+  return json(
+    {
+      error: {
+        code: err.code,
+        message: err.message,
+        ...(err.details ? { details: err.details } : {}),
+      },
+    },
+    { status: err.status },
+  );
+}
+
+export type SessionUser = User & { sessionId: string };
+
+export type SampleState = {
+  status: "disabled" | "pending" | "generating" | "ready" | "failed";
+  error?: string;
+};
+
+export type AppDeps = {
+  sql: SQL;
+  config: Config;
+  samples: () => SampleState;
+  sources: SourcesService;
+  queries: QueryService;
+  runs: RunService;
+  schedules: ScheduleService;
+};
+
+export type Ctx = {
+  req: Request;
+  deps: AppDeps;
+  params: Record<string, string>;
+  ip: string;
+  publicOrigin: string;
+  secureCookies: boolean;
+  user: SessionUser | null;
+  /** Headers to attach to the response (e.g. Set-Cookie). */
+  headers: Headers;
+};
+
+const ROLE_RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2 };
+
+export function hasRole(user: { role: Role }, min: Role): boolean {
+  return ROLE_RANK[user.role] >= ROLE_RANK[min];
+}
+
+/**
+ * The public origin browsers use. QUACKUI_PUBLIC_URL wins; otherwise the scheme/host the web proxy
+ * received (X-Forwarded-Proto/Host); otherwise the request URL (direct access, e.g. tests).
+ */
+export function resolvePublicOrigin(req: Request, config: Pick<Config, "publicUrl">): string {
+  if (config.publicUrl) return config.publicUrl;
+  const proto = req.headers.get("x-forwarded-proto");
+  const host = req.headers.get("x-forwarded-host");
+  if (proto && host) return `${proto.split(",")[0]?.trim()}://${host.split(",")[0]?.trim()}`;
+  return new URL(req.url).origin;
+}
+
+/**
+ * Client IP. The API is only reachable through QuackUI's web proxy, which overwrites
+ * X-Forwarded-For with the address it observed, so the header is trusted as a single value.
+ */
+export function resolveClientIp(
+  req: Request,
+  server: Pick<Server<unknown>, "requestIP"> | null,
+): string {
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0]?.trim() || "unknown";
+  return server?.requestIP(req)?.address ?? "unknown";
+}
+
+const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function checkOrigin(req: Request, publicOrigin: string): void {
+  if (!MUTATING.has(req.method)) return;
+  const origin = req.headers.get("origin");
+  if (!origin || origin === "null" || origin !== publicOrigin) {
+    throw errors.forbidden("Cross-origin request rejected");
+  }
+}
+
+type Access = "public" | "optional" | Role;
+
+type HandlerOpts<B extends z.ZodType | undefined> = {
+  access: Access;
+  body?: B;
+  maxBodyBytes?: number;
+  idleTimeout?: number;
+};
+
+type Body<B> = B extends z.ZodType ? z.infer<B> : undefined;
+
+export type RouteHandler = (
+  req: Request & { params?: Record<string, string> },
+  server: Server<unknown>,
+) => Promise<Response>;
+
+export type SessionResolver = (ctx: Ctx) => Promise<SessionUser | null>;
+
+async function readJsonBody(req: Request, maxBytes?: number): Promise<unknown> {
+  if (maxBytes === undefined) return req.json();
+  const tooLarge = () => errors.tooLarge(`Request body exceeds ${maxBytes} bytes`);
+  if (Number(req.headers.get("content-length")) > maxBytes) throw tooLarge();
+  if (!req.body) throw errors.badRequest("Request body must be JSON");
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder();
+  const text: string[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        void reader.cancel().catch(() => {});
+        throw tooLarge();
+      }
+      text.push(decoder.decode(value, { stream: true }));
+    }
+    text.push(decoder.decode());
+    return JSON.parse(text.join(""));
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
+  return function handler<B extends z.ZodType | undefined = undefined>(
+    opts: HandlerOpts<B>,
+    fn: (ctx: Ctx, body: Body<B>) => Promise<Response | unknown>,
+  ): RouteHandler {
+    return async (req, server) => {
+      const started = performance.now();
+      const publicOrigin = resolvePublicOrigin(req, deps.config);
+      const ctx: Ctx = {
+        req,
+        deps,
+        params: req.params ?? {},
+        ip: resolveClientIp(req, server),
+        publicOrigin,
+        secureCookies: publicOrigin.startsWith("https:"),
+        user: null,
+        headers: new Headers(),
+      };
+      let res: Response;
+      try {
+        checkOrigin(req, publicOrigin);
+        if (opts.access !== "public") {
+          ctx.user = await sessionResolver(ctx);
+          if (opts.access !== "optional") {
+            if (!ctx.user) throw errors.unauthorized();
+            if (!hasRole(ctx.user, opts.access)) throw errors.forbidden("Insufficient role");
+          }
+        }
+        let body = undefined as Body<B>;
+        if (opts.body) {
+          let raw: unknown;
+          try {
+            raw = await readJsonBody(req, opts.maxBodyBytes);
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            throw errors.badRequest("Request body must be JSON");
+          }
+          const parsed = opts.body.safeParse(raw);
+          if (!parsed.success) {
+            const msg = parsed.error.issues.map((i) => i.message).join("; ");
+            throw errors.badRequest(msg, parsed.error.issues);
+          }
+          body = parsed.data as Body<B>;
+        }
+        if (opts.idleTimeout !== undefined) server.timeout(req, opts.idleTimeout);
+        const out = await fn(ctx, body);
+        res =
+          out instanceof Response
+            ? out
+            : out === undefined
+              ? new Response(null, { status: 204 })
+              : json(out);
+      } catch (err) {
+        if (err instanceof HttpError) res = errorResponse(err);
+        else {
+          log.error("unhandled error", {
+            path: new URL(req.url).pathname,
+            err: String(err),
+            stack: (err as Error)?.stack,
+          });
+          res = errorResponse(new HttpError(500, "internal", "Internal server error"));
+        }
+      }
+      ctx.headers.forEach((v, k) => {
+        res.headers.append(k, v);
+      });
+      log.debug("request", {
+        method: req.method,
+        path: new URL(req.url).pathname,
+        status: res.status,
+        ms: Math.round(performance.now() - started),
+      });
+      return res;
+    };
+  };
+}
+
+export type Handler = ReturnType<typeof makeHandler>;

@@ -1,0 +1,517 @@
+import {
+  type Block,
+  isActiveRun,
+  type QueryResult,
+  type RunDetail,
+  type RunPart,
+  type RunQueryInfo,
+  type RunResultsResponse,
+} from "@quackui/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  Ban,
+  FileBarChart2,
+  History,
+  Info,
+  Loader2,
+  PanelBottom,
+  PanelRight,
+  RotateCw,
+  XCircle,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+import { hasRole } from "@/auth";
+import { BlockResultView, blockTitle } from "@/components/report/BlockView";
+import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
+import { formatValue } from "@/components/report/results";
+import {
+  dateTime,
+  formatDuration,
+  RUN_STATUS_LABEL,
+  RunStatusBadge,
+  triggerText,
+} from "@/components/runs/RunBits";
+import { Alert } from "@/components/ui/alert";
+import { ApiError, api } from "@/lib/api";
+import { RUNS_KEY } from "@/lib/keys";
+import { cn } from "@/lib/utils";
+import { useShell } from "@/shell/context";
+import { DocBody, DocError, DocHeader, DocLoading, useDocTitle } from "@/shell/DocFrame";
+import { PaneEmpty, PaneSection, PaneSlot } from "@/shell/Pane";
+import { DocRibbon, type RibbonTab } from "@/shell/Ribbon";
+import { Status, type StatusTone } from "@/shell/Status";
+import { useDoc } from "@/shell/slots";
+import { useWorkspace, useWorkspaceState } from "@/shell/workspace";
+
+export const runKey = (id: string) => [...RUNS_KEY, "detail", id] as const;
+
+const PART_LABEL: Record<RunPart, string> = {
+  main: "Cells",
+  rowTotals: "Row totals",
+  colTotals: "Column totals",
+  grand: "Grand total",
+};
+
+function Note({
+  children,
+  tone = "muted",
+}: {
+  children: React.ReactNode;
+  tone?: "muted" | "error";
+}) {
+  return tone === "error" ? (
+    <p className="flex items-start gap-2 px-3 py-6 text-bad">
+      <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
+      {children}
+    </p>
+  ) : (
+    <p className="px-3 py-6 text-center text-fg-3">{children}</p>
+  );
+}
+
+type RecordedResult = RunResultsResponse["results"][number];
+
+/** What a block of a run shows: its snapshot, or why there isn't one. */
+function SnapshotBody({
+  run,
+  block,
+  queries,
+  results,
+  resultState,
+  label,
+}: {
+  run: RunDetail;
+  block: Block;
+  queries: RunQueryInfo[];
+  results: ReadonlyMap<number, RecordedResult>;
+  resultState: "loading" | "error" | "settled";
+  label: (id: string) => string;
+}) {
+  const active = isActiveRun(run.status);
+  if (!queries.length) {
+    if (active) return <Note>Waiting to run…</Note>;
+    const why = run.logs.find((l) => l.blockId === block.id)?.message;
+    return (
+      <Note>
+        {why ?? (run.status === "cancelled" ? "Not run: the run was cancelled." : "Not run.")}
+      </Note>
+    );
+  }
+  const failed = queries.find((q) => q.status === "error");
+  if (failed) return <Note tone="error">{failed.error ?? "This block failed."}</Note>;
+  if (queries.some((q) => q.status === "running"))
+    return (
+      <p className="flex items-center justify-center gap-2 px-3 py-6 text-fg-3">
+        <Loader2 aria-hidden className="size-4 animate-spin" /> Running…
+      </p>
+    );
+  if (queries.some((q) => q.status === "cancelled"))
+    return <Note>Stopped: the run was cancelled.</Note>;
+  const omitted = queries.filter((q) => q.resultOmitted);
+  if (omitted.length)
+    return (
+      <Note>
+        {omitted.reduce((n, q) => n + (q.rowCount ?? 0), 0).toLocaleString()} rows were returned but
+        not kept ({omitted.map((q) => PART_LABEL[q.part].toLowerCase()).join(", ")}), because this
+        run reached its storage limit. The SQL pane still shows what ran.
+      </Note>
+    );
+  const byPart: Partial<Record<RunPart, QueryResult>> = {};
+  for (const q of queries) {
+    const r = results.get(q.seq);
+    if (r?.blockId === block.id && r.part === q.part) byPart[q.part] = r.result;
+  }
+  if (!byPart.main && resultState === "error")
+    return <Note tone="error">Couldn’t load the recorded results for this block.</Note>;
+  if (!byPart.main && (active || resultState === "loading"))
+    return (
+      <p className="flex items-center justify-center gap-2 px-3 py-6 text-fg-3">
+        <Loader2 aria-hidden className="size-4 animate-spin" /> Loading results…
+      </p>
+    );
+  if (!byPart.main) return <Note>Recorded results are unavailable for this block.</Note>;
+  if (block.type === "chart" && block.unavailableChart) {
+    return (
+      <>
+        <Note>
+          This chart requires a compatible version of QuackUI. Recorded data is shown below.
+        </Note>
+        <BlockResultView
+          block={{
+            ...block,
+            type: "table",
+            columns: byPart.main.columns.map(({ id, label }) => ({ field: id, label })),
+          }}
+          title="Recorded chart data"
+          results={{ main: byPart.main }}
+          label={label}
+        />
+      </>
+    );
+  }
+  return (
+    <BlockResultView
+      block={block}
+      title={blockTitle(block, label)}
+      results={{ ...byPart, main: byPart.main }}
+      label={label}
+    />
+  );
+}
+
+function QueryList({ queries }: { queries: RunQueryInfo[] }) {
+  return (
+    <ol className="flex flex-col gap-2">
+      {queries.map((q) => (
+        <li key={q.seq} className="border border-line-soft bg-canvas">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-line-soft px-2.5 py-1.5 text-[11px] text-fg-3">
+            <span className="font-semibold text-fg-2">{PART_LABEL[q.part]}</span>
+            <span>{formatDuration(q.durationMs)}</span>
+            {q.rowCount !== null && (
+              <span>
+                {q.rowCount.toLocaleString()} row{q.rowCount === 1 ? "" : "s"}
+                {q.truncated ? " (row limit reached)" : ""}
+              </span>
+            )}
+            {q.status === "error" && <span className="text-bad">{q.error}</span>}
+            {q.status === "cancelled" && <span>Cancelled</span>}
+          </div>
+          {q.sql ? (
+            <pre className="overflow-x-auto px-2.5 py-2 font-mono text-[11px] leading-relaxed text-fg">
+              {q.sql}
+            </pre>
+          ) : (
+            <p className="px-2.5 py-2 text-xs text-fg-3">No SQL: the query couldn’t be built.</p>
+          )}
+          {q.params && q.params.length > 0 && (
+            <p className="border-t border-line-soft px-2.5 py-1.5 font-mono text-[11px] text-fg-2">
+              Parameters:{" "}
+              {q.params.map((p, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: parameters are positional ($1, $2…)
+                <span key={i}>
+                  {i > 0 && ", "}${i + 1} = {JSON.stringify(p)}
+                </span>
+              ))}
+            </p>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const LOG_ICON = { info: Info, warn: AlertTriangle, error: XCircle } as const;
+const LOG_TONE = { info: "text-fg-4", warn: "text-warn-icon", error: "text-bad" } as const;
+const STATUS_TONE: Record<string, StatusTone> = {
+  queued: "busy",
+  running: "busy",
+  succeeded: "ok",
+  partial: "warn",
+  failed: "bad",
+  cancelled: "info",
+  skipped: "info",
+};
+
+/** A run, live while it runs: snapshots laid out as the report was, SQL on the right, log below. */
+export function RunDocument() {
+  const doc = useDoc();
+  const shell = useShell();
+  const ws = useWorkspace();
+  const qc = useQueryClient();
+  const panes = useWorkspaceState((s) => s.panes);
+  const run = useQuery({
+    queryKey: runKey(doc.ref),
+    queryFn: () => api.getRun(doc.ref),
+    // Pause polling while the tab isn't showing; a stale run catches up when shown again.
+    refetchInterval: (q) =>
+      doc.active && q.state.data && isActiveRun(q.state.data.status) ? 1500 : false,
+  });
+  const done = run.data?.queries.filter((q) => q.status === "ok" && !q.resultOmitted).length ?? 0;
+  const results = useQuery({
+    queryKey: [...runKey(doc.ref), "results", done],
+    queryFn: () => api.getRunResults(doc.ref),
+    enabled: done > 0,
+    placeholderData: (prev) => prev,
+  });
+  const cancel = useMutation({
+    mutationFn: () => api.cancelRun(doc.ref),
+    onSuccess: (r) => {
+      qc.setQueryData(runKey(doc.ref), r);
+      void qc.invalidateQueries({ queryKey: RUNS_KEY });
+    },
+  });
+  const again = useMutation({
+    mutationFn: () => api.startRun(run.data?.report.id ?? "", run.data?.answers ?? {}),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: RUNS_KEY });
+      shell.openDoc({ kind: "run", ref: r.id }, "read");
+    },
+  });
+  const resultMap = useMemo(
+    () => new Map((results.data ?? []).map((r) => [r.seq, r])),
+    [results.data],
+  );
+  const resultState = results.isError ? "error" : results.isFetching ? "loading" : "settled";
+  const [actual, setActual] = useState(false);
+  const [fit, setFit] = useState(1);
+  const r = run.data;
+  useDocTitle(r ? `Run of ${r.report.name}` : undefined);
+
+  const active = r ? isActiveRun(r.status) : false;
+  const canCancel =
+    !!r &&
+    active &&
+    !r.cancelRequested &&
+    (r.requestedBy?.id === shell.user.id || hasRole(shell.user, "editor"));
+  const fields = r?.labels?.fields ?? {};
+  const label = (fid: string) => fields[fid] ?? fid;
+  const byBlock = (bid: string) => r?.queries.filter((q) => q.blockId === bid) ?? [];
+  const failedQueries = r?.queries.filter((q) => q.status === "error").length ?? 0;
+
+  const tabs: RibbonTab[] = [
+    {
+      id: "home",
+      label: "Home",
+      groups: [
+        {
+          label: "Run",
+          commands: [
+            {
+              id: "run.again",
+              label: "Run again",
+              icon: RotateCw,
+              disabled: !r ? "Loading…" : again.isPending ? "Starting…" : null,
+              run: () => again.mutate(),
+              keywords: "rerun",
+            },
+            {
+              id: "run.cancel",
+              label: "Cancel run",
+              icon: Ban,
+              disabled: !active
+                ? "The run has finished"
+                : r?.cancelRequested
+                  ? "Cancelling…"
+                  : !canCancel
+                    ? "Only the person who started it or an editor can cancel"
+                    : null,
+              run: () => cancel.mutate(),
+            },
+          ],
+        },
+        {
+          label: "Open",
+          commands: [
+            {
+              id: "run.report",
+              label: "Open report",
+              icon: FileBarChart2,
+              disabled: !r ? "Loading…" : null,
+              run: () => r && shell.openDoc({ kind: "report", ref: r.report.id }, "read"),
+            },
+            {
+              id: "run.history",
+              label: "Runs of this report",
+              icon: History,
+              disabled: !r ? "Loading…" : null,
+              run: () => r && shell.openFile("runs", `?report=${r.report.id}`),
+            },
+          ],
+        },
+        {
+          label: "Show",
+          commands: [
+            {
+              id: "run.sql",
+              label: "SQL pane",
+              icon: PanelRight,
+              pressed: !panes.right.hidden,
+              run: () => ws.setPane("right", { hidden: !panes.right.hidden }),
+            },
+            {
+              id: "run.log",
+              label: "Log pane",
+              icon: PanelBottom,
+              pressed: !panes.bottom.hidden,
+              run: () => ws.setPane("bottom", { hidden: !panes.bottom.hidden }),
+            },
+          ],
+        },
+      ],
+    },
+  ];
+
+  const body = () => {
+    if (run.error)
+      return <DocError error={run.error} what="run" onClose={() => void shell.closeDoc(doc.id)} />;
+    if (!r) return <DocLoading what="run" />;
+    const answers = Object.entries(r.answers);
+    const promptLabel = (pid: string) => r.labels?.prompts[pid] ?? pid;
+    return (
+      <DocBody>
+        <DocHeader
+          title={r.report.name}
+          badge={<RunStatusBadge status={r.status} />}
+          meta={
+            <>
+              {triggerText(r)} · queued {dateTime(r.queuedAt)}
+              {r.durationMs !== null && ` · took ${formatDuration(r.durationMs)}`} · report revision{" "}
+              {r.reportRevision}
+              {r.modelVersion !== null && ` · model v${r.modelVersion}`}
+              {r.cancelRequested && active && " · cancelling…"}
+            </>
+          }
+        />
+        {cancel.error && (
+          <Alert>
+            {cancel.error instanceof ApiError ? cancel.error.message : "Couldn’t cancel the run"}
+          </Alert>
+        )}
+        {again.error && (
+          <Alert>
+            {again.error instanceof ApiError ? again.error.message : "Couldn’t start the run"}
+          </Alert>
+        )}
+        {r.error && r.status !== "succeeded" && <Alert>{r.error}</Alert>}
+        {answers.length > 0 && (
+          <dl aria-label="Prompt answers" className="flex flex-wrap gap-2">
+            {answers.map(([pid, v]) => (
+              <div
+                key={pid}
+                className="flex h-7 items-center gap-1 border border-line bg-surface px-2.5"
+              >
+                <dt className="font-medium text-fg-2">{promptLabel(pid)}:</dt>
+                <dd>
+                  {v === null
+                    ? "cleared"
+                    : v.map((x) => formatValue(x, undefined, "dimension")).join(", ")}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {r.status !== "skipped" && r.definition.blocks.length > 0 && (
+          <section aria-label="Results">
+            <ReportLayoutView
+              blocks={r.definition.blocks}
+              layout={r.definition.layout}
+              actual={actual}
+              onFit={setFit}
+              render={(b) => (
+                <section
+                  aria-label={blockTitle(b, label)}
+                  className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
+                >
+                  <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
+                    {blockTitle(b, label)}
+                  </h2>
+                  <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
+                    <SnapshotBody
+                      run={r}
+                      block={b}
+                      queries={byBlock(b.id)}
+                      results={resultMap}
+                      resultState={resultState}
+                      label={label}
+                    />
+                  </div>
+                </section>
+              )}
+            />
+          </section>
+        )}
+      </DocBody>
+    );
+  };
+
+  return (
+    <>
+      <DocRibbon tabs={tabs} />
+      <PaneSlot
+        side="right"
+        tabs={[
+          {
+            id: "sql",
+            label: "SQL",
+            count: r?.queries.length,
+            alert: failedQueries > 0,
+            content: r?.queries.length ? (
+              <div>
+                {r.definition.blocks
+                  .filter((b) => byBlock(b.id).length)
+                  .map((b) => {
+                    const qs = byBlock(b.id);
+                    const total = qs.reduce((n, q) => n + (q.durationMs ?? 0), 0);
+                    return (
+                      <PaneSection
+                        key={b.id}
+                        title={`${blockTitle(b, label)} · ${qs.length} quer${qs.length === 1 ? "y" : "ies"} · ${formatDuration(total)}`}
+                      >
+                        <QueryList queries={qs} />
+                      </PaneSection>
+                    );
+                  })}
+              </div>
+            ) : (
+              <PaneEmpty>
+                {r ? (active ? "Queries appear here as they run." : "No queries ran.") : "Loading…"}
+              </PaneEmpty>
+            ),
+          },
+        ]}
+      />
+      <PaneSlot
+        side="bottom"
+        tabs={[
+          {
+            id: "log",
+            label: "Log",
+            count: r?.logs.length,
+            alert: r?.logs.some((l) => l.level === "error"),
+            content: r?.logs.length ? (
+              <ol aria-label="Run log" className="flex flex-col py-1 text-xs">
+                {r.logs.map((l) => {
+                  const Icon = LOG_ICON[l.level];
+                  return (
+                    <li key={l.seq} className="flex items-start gap-2 px-3 py-1">
+                      <Icon
+                        aria-label={l.level}
+                        className={cn("mt-px size-3.5 shrink-0", LOG_TONE[l.level])}
+                      />
+                      <time dateTime={l.at} title={dateTime(l.at)} className="shrink-0 text-fg-4">
+                        {new Date(l.at).toLocaleTimeString()}
+                      </time>
+                      <span>{l.message}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <PaneEmpty>{r ? "Nothing logged yet." : "Loading…"}</PaneEmpty>
+            ),
+          },
+        ]}
+      />
+      <Status
+        items={
+          r
+            ? [
+                { text: RUN_STATUS_LABEL[r.status], tone: STATUS_TONE[r.status] },
+                r.durationMs !== null && { text: formatDuration(r.durationMs) },
+                {
+                  text: `${r.queries.length} queries${failedQueries ? `, ${failedQueries} failed` : ""}`,
+                },
+              ]
+            : []
+        }
+        zoom={
+          r?.definition.layout.mode === "free" && fit < 1
+            ? { actual, pct: Math.round((actual ? 1 : fit) * 100), onChange: setActual }
+            : null
+        }
+      />
+      {body()}
+    </>
+  );
+}

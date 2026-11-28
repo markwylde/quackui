@@ -1,0 +1,269 @@
+import {
+  type Block,
+  type Filter,
+  type FilterValue,
+  isLegacyChartType,
+  MAX_BLOCK_FIELDS,
+  type ModelDefinition,
+  OP_ARITY,
+  PROMPT_OPS,
+  type ReportDefinition,
+  type ReportFilter,
+  type ReportProblem,
+} from "@quackui/shared";
+import { chartRoleProblems } from "./chart-roles.ts";
+import {
+  blockFields,
+  blockZones,
+  type FieldInfo,
+  fieldIndex,
+  ZONE_LABEL,
+  ZONE_ROLE,
+} from "./fields.ts";
+import { layoutProblems } from "./layout.ts";
+
+/**
+ * Report filters (≤ 20) plus block filters (≤ 20) stay at most 40 by schema, leaving room for drill
+ * filters under the query engine's 50.
+ */
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TEXT_OPS = new Set(["contains", "starts_with"]);
+const ORDER_OPS = new Set(["lt", "lte", "gt", "gte", "between"]);
+
+type Kind = FieldInfo["kind"];
+
+function valueFits(kind: Kind, v: FilterValue): boolean {
+  switch (kind) {
+    case "number":
+      return typeof v === "number" && Number.isFinite(v);
+    case "date":
+      return typeof v === "string" && DATE.test(v) && !Number.isNaN(Date.parse(v));
+    case "boolean":
+      return typeof v === "boolean";
+    case "text":
+      return typeof v === "string";
+  }
+}
+
+/**
+ * Checks an operator and its values against a field's kind. Returns a problem code and message,
+ * or null when the filter fits. `allowEmpty` accepts no values (a prompt with no default).
+ */
+export function checkFilter(
+  f: Pick<Filter, "op" | "values">,
+  field: FieldInfo,
+  allowEmpty = false,
+): { code: string; message: string } | null {
+  // A Min or Max of a column whose kind isn't known here: only the value count is checked.
+  const kindKnown = field.role !== "measure" || field.kindKnown;
+  if (kindKnown && TEXT_OPS.has(f.op) && field.kind !== "text")
+    return {
+      code: "filter_op",
+      message: `"${f.op}" only works on text; ${field.label} isn't text`,
+    };
+  if (kindKnown && ORDER_OPS.has(f.op) && field.kind === "boolean")
+    return {
+      code: "filter_op",
+      message: `${field.label} is yes/no and can't be compared by order`,
+    };
+  const values = f.values ?? [];
+  if (allowEmpty && values.length === 0) return null;
+  const [min, max] = OP_ARITY[f.op];
+  if (values.length < min || values.length > max)
+    return {
+      code: "filter_values",
+      message:
+        min === max
+          ? `${field.label}: "${f.op}" needs ${min} value${min === 1 ? "" : "s"}`
+          : `${field.label}: "${f.op}" needs ${min} to ${max} values`,
+    };
+  const bad = kindKnown ? values.find((v) => !valueFits(field.kind, v)) : undefined;
+  if (bad !== undefined)
+    return {
+      code: "filter_values",
+      message: `${field.label}: ${JSON.stringify(bad)} isn't a valid ${field.kind === "date" ? "date (YYYY-MM-DD)" : field.kind}`,
+    };
+  return null;
+}
+
+/** Validates a viewer's answer to a prompt; returns a message when it doesn't fit. */
+export function validateAnswer(
+  filter: ReportFilter,
+  values: FilterValue[],
+  model: ModelDefinition,
+): string | null {
+  const field = fieldIndex(model).get(filter.field);
+  if (!field || field.role !== "dimension") return "This prompt's field is no longer in the model";
+  return checkFilter({ op: filter.op, values }, field)?.message ?? null;
+}
+
+export function validateReport(def: ReportDefinition, model: ModelDefinition): ReportProblem[] {
+  const fields = fieldIndex(model);
+  const problems: ReportProblem[] = [];
+  const add = (p: ReportProblem) => problems.push(p);
+
+  const filterIds = new Set<string>();
+  for (const f of def.filters) {
+    if (filterIds.has(f.id))
+      add({
+        code: "duplicate_id",
+        message: `Two report filters share the id "${f.id}"`,
+        filterId: f.id,
+      });
+    filterIds.add(f.id);
+    const field = fields.get(f.field);
+    if (!field) {
+      add({
+        code: "unknown_field",
+        message: `Report filter field "${f.field}" isn't in the model`,
+        itemId: f.field,
+        filterId: f.id,
+      });
+      continue;
+    }
+    if (field.role !== "dimension") {
+      add({
+        code: "filter_field",
+        message: `Report filters take dimensions; ${field.label} is a measure`,
+        itemId: f.field,
+        filterId: f.id,
+      });
+      continue;
+    }
+    if (f.prompt && !(PROMPT_OPS as readonly string[]).includes(f.op))
+      add({
+        code: "prompt_op",
+        message: `A prompt needs an operator that takes values, not "${f.op}"`,
+        itemId: f.field,
+        filterId: f.id,
+      });
+    const bad = checkFilter(f, field, !!f.prompt);
+    if (bad) add({ ...bad, itemId: f.field, filterId: f.id });
+  }
+
+  const blockIds = new Set<string>();
+  for (const block of def.blocks) {
+    if (blockIds.has(block.id))
+      add({
+        code: "duplicate_id",
+        message: `Two blocks share the id "${block.id}"`,
+        blockId: block.id,
+      });
+    blockIds.add(block.id);
+    problems.push(...validateBlock(block, fields));
+  }
+  problems.push(...layoutProblems(def));
+  return problems;
+}
+
+export function validateBlock(block: Block, fields: Map<string, FieldInfo>): ReportProblem[] {
+  const problems: ReportProblem[] = [];
+  const add = (p: Omit<ReportProblem, "blockId">) => problems.push({ ...p, blockId: block.id });
+  const seen = new Set<string>();
+  const specialised = block.type === "chart" && !isLegacyChartType(block.chart);
+  for (const { zone, ids } of specialised ? [] : blockZones(block)) {
+    for (const id of ids) {
+      const field = fields.get(id);
+      if (seen.has(id))
+        add({
+          code: "duplicate_field",
+          message: `${field?.label ?? id} is used twice`,
+          itemId: id,
+        });
+      seen.add(id);
+      if (!field) {
+        add({ code: "unknown_field", message: `"${id}" isn't in the model`, itemId: id });
+        continue;
+      }
+      const role = ZONE_ROLE[zone];
+      if (role !== "any" && field.role !== role)
+        add({
+          code: "wrong_role",
+          message: `${ZONE_LABEL[zone]} take ${role === "dimension" ? "dimensions" : "measures"}; ${field.label} is a ${field.role}`,
+          itemId: id,
+        });
+    }
+  }
+
+  // Each zone is capped by schema; together they must still fit one query.
+  const count = new Set(blockFields(block)).size;
+  if (count > MAX_BLOCK_FIELDS)
+    add({
+      code: "too_many_fields",
+      message: `A block shows at most ${MAX_BLOCK_FIELDS} fields; this one has ${count}`,
+    });
+
+  const shown = new Set(blockFields(block));
+  const sorted = new Set<string>();
+  for (const s of block.sort) {
+    if (!shown.has(s.field))
+      add({
+        code: "sort_field",
+        message: `Sorting by ${fields.get(s.field)?.label ?? s.field}, which the block doesn't show`,
+        itemId: s.field,
+      });
+    if (sorted.has(s.field))
+      add({
+        code: "duplicate_sort",
+        message: `${fields.get(s.field)?.label ?? s.field} is sorted twice`,
+        itemId: s.field,
+      });
+    sorted.add(s.field);
+  }
+
+  if (block.type === "chart") {
+    for (const problem of chartRoleProblems(block, fields)) add(problem);
+  }
+
+  if (block.type === "chart" && !specialised) {
+    if (block.chart === "pie" && block.measures.length > 1)
+      add({ code: "pie_measures", message: "A pie shows one measure" });
+    if (block.chart === "pie" && block.series)
+      add({ code: "pie_series", message: "A pie can't have a series", itemId: block.series });
+    if (block.series && block.measures.length > 1)
+      add({
+        code: "series_measures",
+        message: "A chart with a series shows one measure",
+        itemId: block.series,
+      });
+    if (block.series && block.limit !== undefined)
+      add({
+        code: "series_limit",
+        message: "Top N can't be combined with a series",
+        itemId: block.series,
+      });
+  }
+
+  for (const f of block.filters) {
+    const field = fields.get(f.field);
+    if (!field) {
+      add({
+        code: "unknown_field",
+        message: `Filter field "${f.field}" isn't in the model`,
+        itemId: f.field,
+      });
+      continue;
+    }
+    if (field.role === "measure") {
+      if (block.type === "crosstab") {
+        add({
+          code: "filter_field",
+          message: "Crosstabs can't filter on measures: totals would disagree with the cells",
+          itemId: f.field,
+        });
+        continue;
+      }
+      if (!shown.has(f.field)) {
+        add({
+          code: "filter_field",
+          message: `Filtering on ${field.label} needs it in the block`,
+          itemId: f.field,
+        });
+        continue;
+      }
+    }
+    const bad = checkFilter(f, field);
+    if (bad) add({ ...bad, itemId: f.field });
+  }
+  return problems;
+}

@@ -1,0 +1,136 @@
+{
+  "Sign-in and File / Account": [
+    "auth.inspect",
+    "auth.signIn",
+    "auth.signOut",
+    "auth.changePassword"
+  ],
+  "File / Users": ["users.list", "users.create", "users.update", "users.resetPassword"],
+  "Home and workspace chrome": [
+    "workspace.inspect",
+    "workspace.openFile",
+    "workspace.back",
+    "workspace.open",
+    "workspace.activate",
+    "workspace.close",
+    "workspace.setMode",
+    "workspace.reopen",
+    "workspace.search",
+    "workspace.setTheme",
+    "samples.inspect"
+  ],
+  "Docked tools and ribbon": [
+    "workspace.setPane",
+    "workspace.selectTool",
+    "workspace.moveTool",
+    "workspace.setRibbon"
+  ],
+  "File lists and previews": [
+    "workspace.selectRecord",
+    "workspace.listState",
+    "workspace.filterList",
+    "workspace.loadMore",
+    "workspace.inspect",
+    "sources.list",
+    "models.list",
+    "reports.list",
+    "runs.list",
+    "users.list"
+  ],
+  "Confirmations": ["operations.inspect", "decisions.answer"],
+  "File / Sources and source document": [
+    "sources.list",
+    "sources.inspect",
+    "sources.upload",
+    "sources.scan",
+    "sources.delete",
+    "sources.selectTable",
+    "workspace.openFile"
+  ],
+  "File / New and model draft": [
+    "models.draft",
+    "models.inspectDraft",
+    "models.selectItem",
+    "models.reviewNext",
+    "models.acceptItem",
+    "models.editItem",
+    "models.addItem",
+    "models.removeItem",
+    "models.setMetadata",
+    "models.setSources",
+    "models.validate",
+    "models.save"
+  ],
+  "File / Models and model document": [
+    "models.list",
+    "models.inspect",
+    "models.versions",
+    "models.delete",
+    "workspace.open",
+    "workspace.setMode",
+    "workspace.openFile"
+  ],
+  "File / Reports and report document": [
+    "reports.list",
+    "reports.inspect",
+    "reports.create",
+    "reports.duplicate",
+    "reports.delete",
+    "workspace.open",
+    "workspace.setMode"
+  ],
+  "Report editor and properties": [
+    "reports.inspectDraft",
+    "reports.fields",
+    "reports.setMetadata",
+    "reports.applyEdits",
+    "reports.save",
+    "reports.discard",
+    "reports.undo",
+    "reports.redo",
+    "reports.select",
+    "tables.add",
+    "charts.add",
+    "charts.setOptions",
+    "crosstabs.add",
+    "blocks.duplicate",
+    "blocks.remove",
+    "blocks.convert",
+    "blocks.setFields",
+    "blocks.setAggregation",
+    "blocks.setProperties",
+    "blocks.setGeometry",
+    "blocks.setOrder",
+    "blocks.setSort",
+    "reports.setLayout",
+    "reports.setZoom",
+    "columns.setProperties",
+    "columns.reorder"
+  ],
+  "Report filters, prompts and results": [
+    "reports.setFilters",
+    "reports.setPrompts",
+    "reports.setAnswers",
+    "reports.drill",
+    "reports.refresh",
+    "reports.results",
+    "reports.inspectRendering"
+  ],
+  "Runs and run document": [
+    "runs.list",
+    "runs.start",
+    "runs.inspect",
+    "runs.results",
+    "runs.cancel",
+    "workspace.open",
+    "workspace.setPane"
+  ],
+  "Schedules": [
+    "schedules.list",
+    "schedules.preview",
+    "schedules.create",
+    "schedules.update",
+    "schedules.setEnabled",
+    "schedules.delete"
+  ]
+}

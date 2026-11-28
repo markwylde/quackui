@@ -1,0 +1,310 @@
+import { fieldIndex, validateAnswer } from "@quackui/report";
+import type {
+  FilterValue,
+  ModelDefinition,
+  ReportDefinition,
+  RunAnswers,
+  Schedule,
+} from "@quackui/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useState } from "react";
+import { ValuesInput } from "@/components/report/filters";
+import { DAYS, type Frequency, fromCron, timeZones, toCron } from "@/components/runs/cron";
+import { dateTime } from "@/components/runs/RunBits";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogActions } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { ApiError, api } from "@/lib/api";
+import { schedulesKey } from "@/lib/keys";
+
+const KINDS: { value: Frequency["kind"]; label: string }[] = [
+  { value: "hourly", label: "Every hour" },
+  { value: "daily", label: "Every day" },
+  { value: "weekdays", label: "Weekdays (Mon–Fri)" },
+  { value: "weekly", label: "Once a week" },
+  { value: "custom", label: "Custom (cron)" },
+];
+
+function changeKind(f: Frequency, kind: Frequency["kind"]): Frequency {
+  const time = "time" in f ? f.time : "07:00";
+  switch (kind) {
+    case "hourly":
+      return { kind, minute: 0 };
+    case "daily":
+    case "weekdays":
+      return { kind, time };
+    case "weekly":
+      return { kind, day: 1, time };
+    case "custom":
+      return { kind, cron: toCron(f) };
+  }
+}
+
+/** The next turns of a cron, asked of the server as the editor types. */
+function useNextRuns(cron: string, timezone: string) {
+  const [debounced, setDebounced] = useState({ cron, timezone });
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced({ cron, timezone }), 300);
+    return () => clearTimeout(t);
+  }, [cron, timezone]);
+  return useQuery({
+    queryKey: ["schedule-preview", debounced.cron, debounced.timezone],
+    queryFn: () => api.previewSchedule(debounced.cron, debounced.timezone),
+    enabled: !!debounced.cron.trim(),
+    retry: false,
+  });
+}
+
+/** Add or edit a schedule: how often, in which time zone, with which prompt answers. */
+export function ScheduleDialog({
+  reportId,
+  modelId,
+  def,
+  model,
+  editing,
+  onClose,
+}: {
+  reportId: string;
+  modelId: string;
+  def: ReportDefinition;
+  model: ModelDefinition;
+  editing: Schedule | "new";
+  onClose: () => void;
+}) {
+  const ids = useId();
+  const zones = timeZones();
+  const start = editing === "new" ? null : editing;
+  const [name, setName] = useState(start?.name ?? "");
+  const [freq, setFreq] = useState<Frequency>(
+    start ? fromCron(start.cron) : { kind: "daily", time: "07:00" },
+  );
+  const [timezone, setTimezone] = useState(start?.timezone ?? zones.current);
+  const [enabled, setEnabled] = useState(start?.enabled ?? true);
+  const [answers, setAnswers] = useState<RunAnswers>(start?.answers ?? {});
+  const cron = toCron(freq);
+  const next = useNextRuns(cron, timezone);
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => {
+      const body = { name, cron, timezone, enabled, answers };
+      return start ? api.updateSchedule(start.id, body) : api.createSchedule(reportId, body);
+    },
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: schedulesKey(reportId) });
+      onClose();
+    },
+  });
+  const fields = fieldIndex(model);
+  const prompts = def.filters.filter((f) => f.prompt);
+  const badAnswer = prompts.some((f) => {
+    const v = answers[f.id];
+    return Array.isArray(v) && v.length > 0 && !!validateAnswer(f, v, model);
+  });
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title={start ? `Edit “${start.name}”` : "New schedule"}
+      description="Runs the report at these times with these answers. Each run is kept in Runs."
+    >
+      <form
+        className="flex flex-col gap-3.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${ids}-name`} className="text-xs font-medium text-fg-2">
+            Name
+          </label>
+          <Input
+            id={`${ids}-name`}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            maxLength={100}
+            placeholder="Monday morning"
+          />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1">
+            <label htmlFor={`${ids}-kind`} className="text-xs font-medium text-fg-2">
+              Runs
+            </label>
+            <Select
+              id={`${ids}-kind`}
+              value={freq.kind}
+              onChange={(e) => setFreq(changeKind(freq, e.target.value as Frequency["kind"]))}
+            >
+              {KINDS.map((k) => (
+                <option key={k.value} value={k.value}>
+                  {k.label}
+                </option>
+              ))}
+            </Select>
+          </div>
+          {freq.kind === "weekly" && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${ids}-day`} className="text-xs font-medium text-fg-2">
+                On
+              </label>
+              <Select
+                id={`${ids}-day`}
+                value={freq.day}
+                onChange={(e) => setFreq({ ...freq, day: Number(e.target.value) })}
+              >
+                {DAYS.map((d, i) => (
+                  <option key={d} value={i}>
+                    {d}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+          {"time" in freq && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${ids}-time`} className="text-xs font-medium text-fg-2">
+                At
+              </label>
+              <Input
+                id={`${ids}-time`}
+                type="time"
+                value={freq.time}
+                onChange={(e) => setFreq({ ...freq, time: e.target.value || "00:00" })}
+                required
+              />
+            </div>
+          )}
+          {freq.kind === "hourly" && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${ids}-minute`} className="text-xs font-medium text-fg-2">
+                Minutes past the hour
+              </label>
+              <Input
+                id={`${ids}-minute`}
+                type="number"
+                min={0}
+                max={59}
+                value={freq.minute}
+                onChange={(e) =>
+                  setFreq({
+                    kind: "hourly",
+                    minute: Math.max(0, Math.min(59, Number(e.target.value))),
+                  })
+                }
+              />
+            </div>
+          )}
+          {freq.kind === "custom" && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${ids}-cron`} className="text-xs font-medium text-fg-2">
+                Cron expression
+              </label>
+              <Input
+                id={`${ids}-cron`}
+                value={freq.cron}
+                onChange={(e) => setFreq({ kind: "custom", cron: e.target.value })}
+                className="font-mono"
+                placeholder="0 7 * * 1-5"
+                required
+              />
+            </div>
+          )}
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${ids}-tz`} className="text-xs font-medium text-fg-2">
+            Time zone
+          </label>
+          <Select id={`${ids}-tz`} value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+            {(zones.all.includes(timezone) ? zones.all : [timezone, ...zones.all]).map((z) => (
+              <option key={z} value={z}>
+                {z.replaceAll("_", " ")}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <section aria-label="Next runs" className="border border-line-soft bg-canvas px-3 py-2">
+          <p className="text-xs font-medium text-fg-2">
+            Next runs <span className="font-mono font-normal text-fg-4">({cron})</span>
+          </p>
+          {next.error ? (
+            <p role="alert" className="mt-1 text-bad">
+              {next.error instanceof ApiError ? next.error.message : "This schedule isn't valid"}
+            </p>
+          ) : next.data ? (
+            <ul className="mt-1 flex flex-col gap-0.5">
+              {next.data.slice(0, 3).map((n) => (
+                <li key={n}>{dateTime(n)}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-fg-3">Working out the next runs…</p>
+          )}
+        </section>
+
+        {prompts.length > 0 && (
+          <fieldset className="flex flex-col gap-2.5">
+            <legend className="pb-1 text-xs font-medium text-fg-2">Prompt answers</legend>
+            {prompts.map((f) => {
+              const field = fields.get(f.field);
+              if (!field) return null;
+              const a = answers[f.id];
+              const values: FilterValue[] = a === null ? [] : (a ?? f.values ?? []);
+              const lbl = f.prompt?.label ?? field.label;
+              return (
+                <div key={f.id} className="flex flex-col gap-1">
+                  <span className="text-xs text-fg-3">
+                    {lbl}
+                    {f.prompt?.required ? " (required)" : ""}
+                    {!a && f.values?.length ? " · uses the default when left empty" : ""}
+                  </span>
+                  <ValuesInput
+                    modelId={modelId}
+                    field={{ ...field, label: lbl }}
+                    op={f.op}
+                    values={values}
+                    onChange={(v) => {
+                      const nextAnswers = { ...answers };
+                      if (v.length) nextAnswers[f.id] = v;
+                      else delete nextAnswers[f.id];
+                      setAnswers(nextAnswers);
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </fieldset>
+        )}
+
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+            className="size-3.5 accent-[var(--color-ink)]"
+          />
+          Enabled
+        </label>
+
+        {save.error && (
+          <Alert>
+            {save.error instanceof ApiError ? save.error.message : "Could not save the schedule"}
+          </Alert>
+        )}
+        <DialogActions>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!name.trim() || badAnswer || save.isPending}>
+            {start ? "Save schedule" : "Add schedule"}
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}

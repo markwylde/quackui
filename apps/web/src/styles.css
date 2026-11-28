@@ -1,0 +1,292 @@
+@import "tailwindcss";
+@import "dockview/dist/styles/dockview.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * QuackUI desktop world. Warm stone neutrals, ink, and one duck-yellow accent that marks only
+ * the active tab, the primary action and the selection. Square corners and 1px rules: radii are
+ * pinned to 2px so every component (old and new) shares one corner language.
+ *
+ * Semantic tokens (canvas, surface, line, fg…) carry the chrome; the stone scale stays for the
+ * report components and is remapped for dark below.
+ */
+@theme {
+  --font-sans:
+    "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 3px;
+  --radius-2xl: 4px;
+
+  --color-duck-50: #fffbea;
+  --color-duck-100: #fff3c4;
+  --color-duck-300: #ffd84d;
+  --color-duck-400: #f5c518;
+  --color-duck-500: #e2b21a;
+  --color-duck-600: #a87a00;
+  --color-ink: #1c1b18;
+  --color-white: #fff;
+
+  /* Grounds */
+  --color-canvas: #faf9f5;
+  --color-snap-dot: #d6d3d1;
+  --color-surface: #ffffff;
+  --color-chrome: #f3f1ea;
+  --color-strip: #f2f0ea;
+  --color-hover: #f3f1ea;
+  --color-selected: #fffbea;
+
+  /* Rules */
+  --color-line: #dad6cb;
+  --color-line-soft: #ece9e1;
+  --color-line-strip: #e2ded3;
+  --color-field: #cfcabd;
+
+  /* Text */
+  --color-fg: #1c1b18;
+  --color-fg-2: #3a3832;
+  --color-fg-3: #4a473f;
+  --color-fg-4: #5f5b52;
+  --color-fg-muted: #8c877b;
+  --color-fg-faint: #b5b1a6;
+
+  /* Accent */
+  --color-accent: #f5c518;
+  --color-accent-rule: #e2b21a;
+  --color-accent-ink: #a87a00;
+  --color-accent-deep: #5c4300;
+  --color-tint: #fbf1cc;
+
+  /* Title bar and File menu */
+  --color-title: #1f1e1b;
+  --color-title-fg: #edebe4;
+  --color-title-muted: #b5b1a6;
+  --color-title-field: #34322d;
+  --color-title-line: #45433d;
+  --color-title-badge: #3d3519;
+  --color-title-badge-fg: #f5d766;
+  --color-menu: #2b2a26;
+  --color-menu-active: #3d3b35;
+  --color-menu-line: #45433d;
+  --color-menu-fg: #dedbd2;
+  --color-menu-muted: #b5b1a6;
+
+  /* Messages */
+  --color-warn-bg: #fdf3cf;
+  --color-warn-line: #ebd88e;
+  --color-warn-fg: #4d3900;
+  --color-warn-icon: #7a5a00;
+  --color-ok: #1e7a4c;
+  --color-ok-bg: #e6f3ea;
+  --color-bad: #a3261c;
+  --color-bad-bg: #fbeae7;
+  --color-info-bg: #e9f2f8;
+  --color-info: #1d5a85;
+}
+
+html {
+  color-scheme: light;
+}
+
+/*
+ * Dark theme. Surfaces are warm near-blacks stepping up in lightness from canvas to surface to
+ * chrome; text steps are set for at least 4.5:1 on the surface. The title bar and File menu stay
+ * the darkest layer so the window keeps its shape.
+ */
+.dark {
+  color-scheme: dark;
+  --color-white: #1f1d1a;
+  --color-ink: #f3efe8;
+  --color-stone-50: #161513;
+  --color-stone-100: #2a2825;
+  --color-stone-200: #36332f;
+  --color-stone-300: #4a4641;
+  --color-stone-400: #7d776f;
+  --color-stone-500: #a39d95;
+  --color-stone-600: #bab4ac;
+  --color-stone-700: #d3cec7;
+  --color-stone-800: #e6e1db;
+  --color-stone-900: #f3efe8;
+  --color-stone-950: #faf8f5;
+
+  --color-duck-50: #2a2410;
+  --color-duck-100: #3a3112;
+  --color-duck-300: #8a6d0c;
+  --color-duck-400: #f5c518;
+  --color-duck-500: #e2b21a;
+  --color-duck-600: #f2cf57;
+
+  --color-canvas: #161513;
+  --color-snap-dot: #3d3a36;
+  --color-surface: #1f1d1a;
+  --color-chrome: #262421;
+  --color-strip: #1b1a17;
+  --color-hover: #2e2b27;
+  --color-selected: #2f2914;
+  --color-line: #3a3732;
+  --color-line-soft: #2e2b27;
+  --color-line-strip: #34312c;
+  --color-field: #4a4640;
+  --color-fg: #f1ede6;
+  --color-fg-2: #ddd8cf;
+  --color-fg-3: #c6c0b6;
+  --color-fg-4: #aaa398;
+  --color-fg-muted: #8f897f;
+  --color-fg-faint: #6c675f;
+  --color-accent-ink: #f2cf57;
+  --color-accent-deep: #f5d766;
+  --color-tint: #3a3112;
+  --color-title: #0f0e0d;
+  --color-menu: #1a1917;
+  --color-menu-active: #2c2a26;
+  --color-menu-line: #36332e;
+  --color-warn-bg: #2d2612;
+  --color-warn-line: #57471a;
+  --color-warn-fg: #f5e2a6;
+  --color-warn-icon: #f2cf57;
+  --color-ok: #6fd3a0;
+  --color-ok-bg: #12291d;
+  --color-bad: #f39a8f;
+  --color-bad-bg: #331714;
+  --color-info-bg: #12232f;
+  --color-info: #8cc4ea;
+
+  --color-red-50: #2e1515;
+  --color-red-200: #5e2323;
+  --color-red-300: #7f2d2d;
+  --color-red-500: #f05252;
+  --color-red-600: #f26a6a;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-emerald-50: #0f2a20;
+  --color-emerald-200: #1d4d3a;
+  --color-emerald-700: #6ee7b7;
+  --color-amber-50: #2d2210;
+  --color-amber-200: #5a4214;
+  --color-amber-600: #fbbf24;
+  --color-amber-800: #fcd34d;
+  --color-sky-50: #0c2533;
+  --color-sky-200: #164e63;
+  --color-sky-700: #7dd3fc;
+  --color-sky-900: #e0f2fe;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-canvas text-fg antialiased;
+  font-size: 13px;
+  font-feature-settings: "cv11", "ss01";
+}
+
+/* Numbers in tables, status bars and lists line up. */
+table,
+[role="grid"],
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-accent) 45%, transparent);
+  color: var(--color-fg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent-rule);
+  outline-offset: 1px;
+}
+
+* {
+  scrollbar-color: var(--color-field) transparent;
+  scrollbar-width: thin;
+}
+
+input,
+select,
+textarea {
+  caret-color: var(--color-accent-ink);
+}
+
+a {
+  text-underline-offset: 2px;
+}
+
+/*
+ * Dockview, themed from the same tokens. Document tabs are a 30px strip; the active tab is
+ * white with a 2px yellow rule on top. Pane groups have no dockview header: panes draw their own.
+ */
+.dockview-theme-quack {
+  --dv-background-color: var(--color-canvas);
+  --dv-paneview-active-outline-color: var(--color-accent-rule);
+  --dv-tabs-and-actions-container-font-size: 12px;
+  --dv-tabs-and-actions-container-height: 30px;
+  --dv-tab-close-icon: none;
+  --dv-drag-over-background-color: color-mix(in oklab, var(--color-accent) 22%, transparent);
+  --dv-drag-over-border-color: var(--color-accent-rule);
+  --dv-tabs-container-scrollbar-color: var(--color-field);
+  --dv-group-view-background-color: var(--color-canvas);
+  --dv-tabs-and-actions-container-background-color: var(--color-strip);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--color-surface);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--color-strip);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--color-surface);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--color-strip);
+  --dv-tab-divider-color: var(--color-line-strip);
+  --dv-activegroup-visiblepanel-tab-color: var(--color-fg);
+  --dv-activegroup-hiddenpanel-tab-color: var(--color-fg-3);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--color-fg);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--color-fg-3);
+  --dv-separator-border: var(--color-line);
+  --dv-paneview-header-border-color: var(--color-line);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: var(--color-accent-rule);
+  --dv-active-sash-transition-duration: 0.1s;
+  --dv-active-sash-transition-delay: 0.3s;
+  --dv-floating-box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  --dv-icon-hover-background-color: var(--color-hover);
+  --dv-overlay-z-index: 30;
+  font-family: var(--font-sans);
+}
+
+.dockview-theme-quack .dv-tabs-and-actions-container {
+  border-bottom: 1px solid var(--color-line-strip);
+}
+
+.dockview-theme-quack .dv-tab {
+  padding: 0;
+  min-width: 0;
+}
+
+.dockview-theme-quack .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 var(--color-accent-rule);
+}
+
+.dockview-theme-quack .dv-groupview {
+  border: 0;
+}
+
+.dockview-theme-quack
+  .dv-split-view-container
+  > .dv-view-container
+  > .dv-view:not(:first-child)::before {
+  background-color: var(--color-line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every component rule */
+    transition-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: as above */
+    animation-duration: 0.01ms !important;
+  }
+}

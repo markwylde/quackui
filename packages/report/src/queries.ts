@@ -1,0 +1,170 @@
+import {
+  type Block,
+  CHART_TEMPLATES,
+  type Filter,
+  isLegacyChartType,
+  MAX_QUERY_FILTERS,
+  type ModelDefinition,
+  type PromptAnswer,
+  type QuerySpec,
+  type ReportDefinition,
+  type Sort,
+} from "@quackui/shared";
+import { chartRoleFields, chartRoleProblems } from "./chart-roles.ts";
+import { applyDrill, type DrillState, drillFilters } from "./drill.ts";
+import { fieldIndex, readiness, tableFields } from "./fields.ts";
+
+export type BlockContext = {
+  /** Prompt answers by report filter id: values, null = cleared, undefined = unanswered. */
+  answers?: Record<string, PromptAnswer | undefined>;
+  drill?: DrillState | null;
+};
+
+export type BlockSpecs = {
+  main: QuerySpec;
+  rowTotals?: QuerySpec;
+  colTotals?: QuerySpec;
+  grand?: QuerySpec;
+};
+
+export type BlockQueries =
+  | { kind: "ready"; block: Block; specs: BlockSpecs }
+  | { kind: "incomplete"; block: Block; needs: string[] }
+  | { kind: "waiting"; block: Block; prompts: string[] }
+  | { kind: "invalid"; block: Block; message: string };
+
+const strip = (f: Filter): Filter => ({
+  field: f.field,
+  op: f.op,
+  ...(f.values ? { values: f.values } : {}),
+});
+
+/** The report filters in effect: plain filters, and one filter per answered or defaulted prompt. */
+export function reportFilters(
+  report: ReportDefinition,
+  answers: BlockContext["answers"] = {},
+): { filters: Filter[]; waiting: string[] } {
+  const filters: Filter[] = [];
+  const waiting: string[] = [];
+  for (const f of report.filters) {
+    if (!f.prompt) {
+      filters.push(strip(f));
+      continue;
+    }
+    const answer = answers[f.id];
+    if (answer === null && !f.prompt.required) continue;
+    if (answer && answer.length > 0) filters.push({ field: f.field, op: f.op, values: answer });
+    else if (f.values && f.values.length > 0) filters.push(strip(f));
+    else if (f.prompt.required) waiting.push(f.id);
+  }
+  return { filters, waiting };
+}
+
+function split(ids: string[], model: ModelDefinition) {
+  const fields = fieldIndex(model);
+  return {
+    dimensions: ids.filter((id) => fields.get(id)?.role !== "measure"),
+    measures: ids.filter((id) => fields.get(id)?.role === "measure"),
+  };
+}
+
+/** Turns a block of a report into the query specs it needs, after prompts and drill. */
+export function blockQueries(
+  original: Block,
+  report: ReportDefinition,
+  model: ModelDefinition,
+  ctx: BlockContext = {},
+): BlockQueries {
+  if (original.type === "chart" && original.unavailableChart)
+    return {
+      kind: "invalid",
+      block: original,
+      message: "This chart requires a compatible version of QuackUI.",
+    };
+  const block = applyDrill(original, ctx.drill ?? null, model);
+  const needs = readiness(block);
+  if (needs.length) return { kind: "incomplete", block, needs };
+  const { filters: rf, waiting } = reportFilters(report, ctx.answers);
+  if (waiting.length) return { kind: "waiting", block, prompts: waiting };
+  const filters = [...rf, ...block.filters.map(strip), ...drillFilters(ctx.drill ?? null)];
+  if (filters.length > MAX_QUERY_FILTERS)
+    return {
+      kind: "invalid",
+      block,
+      message: `This block would need ${filters.length} filters; the limit is ${MAX_QUERY_FILTERS}`,
+    };
+  const spec = (
+    dimensions: string[],
+    measures: string[],
+    sort: Sort[],
+    limit?: number,
+  ): QuerySpec => ({
+    dimensions,
+    measures,
+    filters,
+    sort,
+    ...(limit !== undefined ? { limit } : {}),
+  });
+
+  switch (block.type) {
+    case "table": {
+      const { dimensions, measures } = split(tableFields(block), model);
+      return {
+        kind: "ready",
+        block,
+        specs: { main: spec(dimensions, measures, block.sort, block.limit) },
+      };
+    }
+    case "chart": {
+      if (!isLegacyChartType(block.chart)) {
+        const fieldProblems = chartRoleProblems(block, fieldIndex(model));
+        if (fieldProblems.length)
+          return {
+            kind: "invalid",
+            block,
+            message: fieldProblems.map((p) => p.message).join(". "),
+          };
+        const template = CHART_TEMPLATES[block.chart];
+        const refs = [
+          ...new Set(template.roles.flatMap((role) => chartRoleFields(block, role.id))),
+        ];
+        const { dimensions, measures } = split(refs, model);
+        const sort: Sort[] = block.sort.length
+          ? block.sort
+          : dimensions.map((field) => ({ field, dir: "asc" }));
+        return {
+          kind: "ready",
+          block,
+          specs: { main: spec(dimensions, measures, sort, block.limit) },
+        };
+      }
+      const category = block.category as string;
+      const dims = block.series ? [category, block.series] : [category];
+      const sort: Sort[] = block.sort.length
+        ? block.sort
+        : block.chart === "pie"
+          ? [{ field: block.measures[0] as string, dir: "desc" }]
+          : [{ field: category, dir: "asc" }];
+      return {
+        kind: "ready",
+        block,
+        specs: { main: spec(dims, block.measures, sort, block.limit) },
+      };
+    }
+    case "crosstab": {
+      const sort: Sort[] = block.sort.length
+        ? block.sort
+        : [...block.rows, ...block.columns].map((field) => ({ field, dir: "asc" as const }));
+      const specs: BlockSpecs = {
+        main: spec([...block.rows, ...block.columns], block.measures, sort),
+      };
+      if (block.totals.rows && block.columns.length)
+        specs.rowTotals = spec(block.rows, block.measures, []);
+      if (block.totals.columns && block.columns.length)
+        specs.colTotals = spec(block.columns, block.measures, []);
+      if (block.totals.grand || (block.totals.columns && !block.columns.length))
+        specs.grand = spec([], block.measures, []);
+      return { kind: "ready", block, specs };
+    }
+  }
+}

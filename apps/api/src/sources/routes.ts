@@ -1,0 +1,157 @@
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import { hasDuckDBHeader } from "@quackui/catalog";
+import { UPLOAD_NAME_MAX } from "@quackui/shared";
+import { LOCKS } from "../db.ts";
+import { errors, type Handler, json } from "../http.ts";
+import { log } from "../log.ts";
+import { catalogOf, type SourceRow, type SourceWithCatalogRow, toSource, UUID_RE } from "./repo.ts";
+import { runCatalogWorker } from "./service.ts";
+
+const PROBE_TIMEOUT_MS = 60_000;
+
+function sourceId(params: Record<string, string>): string {
+  const id = params.id ?? "";
+  if (!UUID_RE.test(id)) throw errors.notFound("Source not found");
+  // Canonical form: advisory-lock keys and upload directory names use the lowercase id.
+  return id.toLowerCase();
+}
+
+/** `../../etc/x.csv` -> `x.csv.duckdb`; keeps letters, digits, dot, dash, underscore and space. */
+export function sanitizeUploadName(raw: string): string {
+  const last = raw.split(/[\\/]/).pop() ?? "";
+  let name = last
+    .replace(/[^A-Za-z0-9._ -]/g, "_")
+    .replace(/^[.\s]+/, "")
+    .trim();
+  if (!name) name = "upload";
+  if (!/\.(duckdb|ddb|db)$/i.test(name)) name = `${name.slice(0, UPLOAD_NAME_MAX - 7)}.duckdb`;
+  if (name.length > UPLOAD_NAME_MAX) {
+    const ext = name.slice(name.lastIndexOf("."));
+    name = name.slice(0, UPLOAD_NAME_MAX - ext.length) + ext;
+  }
+  return name;
+}
+
+export function sourceRoutes(handler: Handler) {
+  return {
+    "/api/sources": {
+      GET: handler({ access: "viewer" }, async (ctx) => {
+        const rows: SourceRow[] = await ctx.deps.sql`
+          SELECT * FROM sources ORDER BY location, relative_path`;
+        return { sources: rows.map(toSource), scanning: await ctx.deps.sources.isScanning() };
+      }),
+    },
+
+    "/api/sources/scan": {
+      POST: handler({ access: "admin" }, async (ctx) => {
+        await ctx.deps.sources.requestScan();
+        return json({ scanning: true }, { status: 202 });
+      }),
+    },
+
+    "/api/sources/upload": {
+      POST: handler({ access: "admin" }, async (ctx) => {
+        const { sql, config, sources } = ctx.deps;
+        const max = config.maxUploadBytes;
+        const name = sanitizeUploadName(new URL(ctx.req.url).searchParams.get("name") ?? "");
+        const declared = Number(ctx.req.headers.get("content-length") ?? Number.NaN);
+        if (declared > max)
+          throw errors.tooLarge(`Uploads are limited to ${Math.round(max / 1048576)} MB`);
+        if (!ctx.req.body) throw errors.badRequest("Send the file as the request body");
+
+        const id = crypto.randomUUID();
+        const incoming = join(config.uploadsDir, ".incoming");
+        const tmp = join(incoming, id);
+        mkdirSync(incoming, { recursive: true });
+        try {
+          const sink = Bun.file(tmp).writer();
+          let bytes = 0;
+          try {
+            for await (const chunk of ctx.req.body) {
+              bytes += chunk.byteLength;
+              if (bytes > max)
+                throw errors.tooLarge(`Uploads are limited to ${Math.round(max / 1048576)} MB`);
+              sink.write(chunk);
+            }
+          } finally {
+            await sink.end();
+          }
+          if (ctx.req.signal.aborted || (Number.isFinite(declared) && bytes !== declared))
+            throw errors.badRequest("Upload transfer was interrupted");
+          if (!hasDuckDBHeader(tmp)) throw errors.badRequest("That file is not a DuckDB database");
+          try {
+            await runCatalogWorker<number>(
+              { op: "probe", path: tmp, roots: [incoming] },
+              PROBE_TIMEOUT_MS,
+            );
+          } catch (err) {
+            throw errors.badRequest(
+              `That file could not be opened as a DuckDB database: ${(err as Error).message}`,
+            );
+          }
+          if (ctx.req.signal.aborted) throw errors.badRequest("Upload transfer was interrupted");
+          const st = statSync(tmp);
+          const row = await sql.begin(async (tx) => {
+            const [r]: SourceRow[] = await tx`
+              INSERT INTO sources (id, location, relative_path, name, size_bytes, mtime_ms, created_by)
+              VALUES (${id}, 'uploads', ${`${id}/${name}`}, ${name}, ${st.size}, ${Math.floor(st.mtimeMs)},
+                      ${ctx.user?.id ?? null})
+              RETURNING *`;
+            const dir = join(config.uploadsDir, id);
+            mkdirSync(dir, { recursive: true });
+            renameSync(tmp, join(dir, name));
+            return r as SourceRow;
+          });
+          const source = toSource(row);
+          try {
+            await sources.requestScan();
+            return json({ source }, { status: 201 });
+          } catch (err) {
+            log.warn("uploaded source scan request failed", { source: id, error: String(err) });
+            return json(
+              { source, scanWarning: "The file was uploaded, but the scan could not be queued." },
+              { status: 201 },
+            );
+          }
+        } finally {
+          if (existsSync(tmp)) unlinkSync(tmp);
+        }
+      }),
+    },
+
+    "/api/sources/:id": {
+      GET: handler({ access: "viewer" }, async (ctx) => {
+        const id = sourceId(ctx.params);
+        const [row]: SourceWithCatalogRow[] = await ctx.deps.sql`
+          SELECT s.*, c.catalog, c.stats FROM sources s
+          LEFT JOIN source_catalogs c ON c.source_id = s.id WHERE s.id = ${id}`;
+        if (!row) throw errors.notFound("Source not found");
+        return { source: toSource(row), ...catalogOf(row) };
+      }),
+      DELETE: handler({ access: "admin" }, async (ctx) => {
+        const id = sourceId(ctx.params);
+        const { sql, config } = ctx.deps;
+        await sql.begin(async (tx) => {
+          await tx`SELECT pg_advisory_xact_lock(${LOCKS.source}, hashtext(${id}))`;
+          const [row]: SourceRow[] = await tx`SELECT * FROM sources WHERE id = ${id} FOR UPDATE`;
+          if (!row) throw errors.notFound("Source not found");
+          if (row.location !== "uploads")
+            throw errors.conflict(
+              "Sources in the data folder can't be deleted here; remove the file from the data folder instead",
+            );
+          const users: { name: string }[] = await tx`
+            SELECT DISTINCT m.name::text AS name FROM model_version_sources v
+            JOIN models m ON m.id = v.model_id WHERE v.source_id = ${id} ORDER BY 1`;
+          if (users.length)
+            throw errors.conflict(
+              `This source is used by model ${users.map((u) => `"${u.name}"`).join(", ")}`,
+            );
+          await tx`DELETE FROM sources WHERE id = ${id}`;
+        });
+        // The upload directory is named after the source id (checked to be a uuid above).
+        rmSync(join(config.uploadsDir, id), { recursive: true, force: true });
+      }),
+    },
+  };
+}

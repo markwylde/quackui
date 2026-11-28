@@ -1,0 +1,144 @@
+## ADDED Requirements
+
+### Requirement: Run contents
+A run SHALL execute every set-up block of a report as saved, with its prompts answered, against fresh data that bypasses the result cache. Every query SHALL use one model version, fixed when the run starts. A run SHALL record:
+- the trigger, report revision, model version, labels and answers;
+- its status and queue, start and finish times;
+- per query: block, part, SQL, parameters, duration, rows, and the result or error;
+- a log.
+
+Blocks not set up SHALL be skipped and logged.
+
+#### Scenario: A manual run is recorded
+- **WHEN** an editor runs a report with a table and a crosstab, with Year answered 2024
+- **THEN** the run succeeds and records the table's query and the crosstab's cell and totals queries, each with its SQL, parameters, duration and rows, the answer Year = 2024, and a log from queued to finished
+
+### Requirement: Run status
+A run SHALL be `queued`, then `running`, then one of the following, judged by block (a block fails when any of its queries fails or it is invalid):
+- `succeeded`: every run block worked;
+- `partial`: some run blocks failed and others worked;
+- `failed`: the run could not do its work (see Run failures);
+- `cancelled`.
+
+A scheduled turn that is not run SHALL be `skipped` with the reason.
+
+#### Scenario: One block fails
+- **WHEN** a report runs and one block's query times out while the others succeed
+- **THEN** the run is `partial`, that block shows the timeout error, and the other blocks keep their results
+
+#### Scenario: Nothing set up
+- **WHEN** a report whose only block has no fields is run
+- **THEN** the run is `failed` with `nothing_to_run`
+
+#### Scenario: Model needs review
+- **WHEN** a report runs while its model needs review
+- **THEN** the run is `failed` with `model_needs_review` and no results
+
+### Requirement: Run failures
+A run SHALL be `failed` with a code when:
+- every run block failed;
+- no block was set up (`nothing_to_run`);
+- it was refused before its first query, for example `model_needs_review`;
+- it ran past `QUACKUI_RUN_TIMEOUT_S` (`run_timeout`);
+- an API restart interrupted it (`interrupted`).
+
+#### Scenario: Restart mid-run
+- **WHEN** the API restarts while a run is running
+- **THEN** after startup that run is `failed` with `interrupted`
+
+### Requirement: Manual runs
+Any signed-in user SHALL be able to start a run of a report, with prompt answers. The API SHALL queue it and answer 202 with the run. Answers SHALL be checked like viewer answers. A required prompt with neither an answer nor a default SHALL get 400 `prompt_required`, and nothing SHALL be queued. Runs SHALL be executed by a pg-boss queue with bounded concurrency.
+
+#### Scenario: Viewer runs a report
+- **WHEN** a viewer starts a run of a report with no prompts
+- **THEN** the API answers 202 with a queued run, and the run later succeeds
+
+#### Scenario: Missing required answer
+- **WHEN** a run is started without an answer for a required prompt that has no default
+- **THEN** the API answers 400 `prompt_required` naming the prompt, and no run is recorded
+
+### Requirement: Cancelling runs
+The person who started a run, or any editor or admin, SHALL be able to cancel it while it is queued or running. A running run SHALL stop its current query and keep the results it already has. Cancelling an already cancelled run SHALL succeed without change. Cancelling another finished run SHALL get 409 `run_finished`.
+
+#### Scenario: Cancel a queued run
+- **WHEN** an editor cancels a queued run
+- **THEN** it becomes `cancelled` and never runs
+
+#### Scenario: Cancel a running run
+- **WHEN** a run is cancelled after its first block finished and while its second block's query runs
+- **THEN** the run is `cancelled`, the first block keeps its result, and the second query is stopped
+
+### Requirement: Schedules
+Editors and admins SHALL be able to add, edit, enable, disable and delete a report's schedules. Each schedule has:
+- a name;
+- a five-field cron expression and an IANA time zone;
+- prompt answers.
+
+Invalid cron or time zones, minutes less than 5 apart, and answers that leave a required prompt unanswered SHALL get 400 `invalid_schedule` with the reason. Viewers SHALL see schedules but not change them.
+
+#### Scenario: Daily schedule
+- **WHEN** an editor adds a schedule "Morning" with cron `0 7 * * *` in `Europe/London`
+- **THEN** it is saved, enabled, and lists its next three run times at 07:00 London time
+
+#### Scenario: Too frequent
+- **WHEN** an editor saves a schedule with cron `* * * * *`, or `0,5,10,15,20,25,30,35,40,45,50,55,56 * * * *`
+- **THEN** the API answers 400 `invalid_schedule` saying schedules run at most every 5 minutes
+
+### Requirement: Scheduled runs
+An enabled schedule SHALL start a run at each time its cron gives in its time zone, with its answers, through pg-boss. Each turn SHALL start at most one run. Turns missed while QuackUI was down SHALL not run. Schedules SHALL be registered with pg-boss when saved, removed when deleted or disabled, and reconciled on startup and every few minutes. If the schedule's previous run is still queued or running, that turn SHALL be recorded as `skipped`.
+
+#### Scenario: A schedule fires
+- **WHEN** a schedule's time comes
+- **THEN** a run starts with the trigger naming the schedule and using the schedule's answers
+
+#### Scenario: Overlap
+- **WHEN** a schedule fires while its previous run is still running
+- **THEN** a `skipped` run is recorded, saying the previous run was still going
+
+### Requirement: Run history
+Every signed-in user SHALL see runs, newest first, filterable by report and status, in pages. The list SHALL show:
+- the report;
+- the trigger;
+- the status;
+- the start time and duration.
+
+The list SHALL refresh while any shown run is queued or running.
+
+#### Scenario: Filter by report
+- **WHEN** a user opens Runs and filters by "Sales overview"
+- **THEN** only that report's runs are listed, newest first
+
+### Requirement: Run details
+A run's page SHALL show:
+- its trigger, status, answers, revision, model version and timings;
+- each block drawn as the viewer draws it, or its error, or that it was skipped or not kept;
+- each query's SQL, parameters and duration;
+- the log.
+
+Snapshots SHALL use the definition and labels as run, even after edits. Each run SHALL keep at most `QUACKUI_RUN_MAX_BYTES` of results; past that, rows SHALL be dropped and logged.
+
+#### Scenario: Snapshot after an edit
+- **WHEN** a report is run and its table then has a column removed
+- **THEN** the earlier run's page still shows the table with that column and the values it had
+
+#### Scenario: Over the snapshot budget
+- **WHEN** a run's results exceed `QUACKUI_RUN_MAX_BYTES`
+- **THEN** the later blocks' rows are not kept, their row counts and SQL are, and the log says so
+
+### Requirement: Runs from the report viewer
+The report viewer SHALL offer:
+- **Run now**, which runs with the prompt answers on screen and opens the new run;
+- **History**, which opens the report's runs.
+
+- **Schedules**, which lists the report's schedules; editors and admins can manage them there.
+
+#### Scenario: Run now
+- **WHEN** a viewer answers Year 2024 and chooses Run now
+- **THEN** a run with Year = 2024 is started and its page opens and updates until it finishes
+
+### Requirement: Run retention
+The newest finished runs of each report SHALL be kept, up to `QUACKUI_RUN_RETENTION` (default 100), and older ones SHALL be deleted by an hourly job. Queued and running runs SHALL never be deleted. Deleting a report SHALL delete its runs and schedules and remove the schedules from pg-boss.
+
+#### Scenario: Report deleted
+- **WHEN** an editor deletes a report that has runs and a schedule
+- **THEN** its runs and schedule are gone and the schedule never fires again

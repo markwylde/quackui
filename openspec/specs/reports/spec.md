@@ -1,0 +1,484 @@
+# reports Specification
+
+## Purpose
+Let the team build reports on a model by dragging fields onto table, chart and crosstab blocks, save them, and open, filter and drill into them.
+
+## Requirements
+
+### Requirement: Report storage
+A report SHALL belong to one model and SHALL hold:
+- a name, unique ignoring case;
+- an optional description;
+- report filters, some of which may be prompts;
+- a layout (free-form with snapping on or off, or grid);
+- an ordered list of 0 to 20 blocks, each with a position and size.
+
+A table block SHALL store each column as a field with optional header text, width, format and alignment. The report SHALL record who created it and who last saved it, with times. A definition without layout, from before layouts existed, SHALL be read as a free-form layout that flows its blocks in order using their old widths. A table whose columns were saved as plain field ids SHALL be read as columns with no settings.
+
+#### Scenario: Duplicate name
+- **WHEN** an editor creates a report named "sales" while "Sales" exists
+- **THEN** the API answers 409 `name_taken`
+
+#### Scenario: Report saved before layouts
+- **WHEN** a report saved with a full-width table and two half-width charts is opened
+- **THEN** the table spans the page and the two charts sit side by side below it, and the next save stores their positions
+
+#### Scenario: Table saved before column settings
+- **WHEN** a report whose table stored its columns as the field ids of Brand and List price is opened
+- **THEN** the table shows Brand and List price with default headers, widths, formats and alignment, and the next save stores them as columns
+
+### Requirement: Report revisions
+Each save SHALL increase the report's revision. A save based on an outdated revision SHALL be rejected with 409 `stale_revision`.
+
+#### Scenario: Concurrent edits
+- **WHEN** two editors open revision 3 of a report and both save
+- **THEN** the first save makes revision 4, and the second is rejected with 409 `stale_revision`
+
+### Requirement: Report validation
+A malformed body SHALL get 400 `bad_request`. Saving SHALL check the definition against the model's current version, but not whether the model can run now. A well-formed save that breaks a rule SHALL get 400 `invalid_report`, with problems naming the field and its block or report filter. The rules are:
+- known fields in the right roles;
+- unique ids and fields;
+- sorts only on shown fields;
+- operators and values that fit the field's kind;
+- each block type's rules;
+- each block's position and size within the page for the report's layout.
+
+#### Scenario: Field removed from the model
+- **WHEN** an editor saves a report whose table names a measure the model's current version no longer has
+- **THEN** the save is rejected with 400 `invalid_report` and a problem naming that measure and block
+
+#### Scenario: Block off the page
+- **WHEN** a free-form report is saved with a block at x 1100 and width 200
+- **THEN** the save is rejected with 400 `invalid_report` and a `layout_bounds` problem naming the block
+
+### Requirement: Report access by role
+Every signed-in user SHALL be able to list reports, open them and run their blocks. Editors and admins SHALL be able to create, edit, rename, duplicate and delete any report. Viewers' write requests SHALL return 403. Write requests SHALL be CSRF-protected like the rest of the API.
+
+#### Scenario: Viewer opens a report
+- **WHEN** a viewer opens a report
+- **THEN** they see its blocks with data and no Edit, Duplicate or Delete actions, and a save request returns 403
+
+#### Scenario: Duplicate
+- **WHEN** an editor duplicates "Sales overview"
+- **THEN** a new report "Sales overview (copy)" with the same model and definition exists at revision 1, owned by that editor
+
+### Requirement: Table blocks
+A table block SHALL show its columns, dimensions and measures, in the chosen order, sorted by the chosen fields and cut to its top N (1–10,000) when set. New table blocks SHALL default to a top N of 250, which the editor MAY change or clear to show all rows up to the server's row cap. When the result was cut by its limit or the server's row cap, the block SHALL say so. Tables with more than 250 returned rows SHALL paginate in the UI so large results stay responsive. Numbers SHALL be formatted for reading, and empty values SHALL show as blank. A column's header text, width, format and alignment, when set, SHALL be used in Editing and in Reading. Columns without a width SHALL size to fit. When the columns are wider than the block, the table SHALL scroll sideways.
+
+#### Scenario: Top 5 products
+- **WHEN** a table has Product name and Quantity, sorted by Quantity descending, top 5
+- **THEN** it shows the 5 products with the highest quantity, highest first
+
+#### Scenario: Column settings in Reading
+- **WHEN** an editor renames the List price header to "Price", sets it to 140px wide with 2 decimals, saves, and opens Reading
+- **THEN** the table's header reads "Price", the column is 140px wide, and 61.9 shows as 61.90
+
+### Requirement: Chart blocks
+A chart block SHALL be a column, bar, line or pie chart. It is ready to draw once it has a category dimension and at least one numeric measure, and it may have one series dimension. A pie chart has exactly one measure and no series, and leaves out negative values with a note. A series dimension allows only one measure and no top N.
+
+#### Scenario: Invalid pie
+- **WHEN** an editor adds a second measure to a pie chart
+- **THEN** the builder refuses and explains that a pie shows one measure
+
+#### Scenario: Sales by year and channel
+- **WHEN** a column chart has Year as category, Channel as series and Net amount as measure
+- **THEN** it draws one group of columns per year with one column per channel, and a legend naming the channels
+
+### Requirement: Chart display limits
+A chart SHALL show at most 100 categories and 12 series and SHALL say when it shows fewer than the data has. A chart SHALL have a legend when it has more than one series, and an accessible text equivalent of its data.
+
+#### Scenario: Too many categories
+- **WHEN** a column chart's query returns 150 products
+- **THEN** it draws the first 100 and says it is showing 100 of 150
+
+### Requirement: Crosstab blocks
+A crosstab block is ready once it has at least one row dimension and one measure. It may also have column dimensions. It SHALL NOT have measure filters.
+
+It SHALL show one row per combination of row values and one column group per combination of column values, with a cell for each measure. It SHALL show at most 200 column combinations and say when it shows fewer. When any of its results was cut by the server's row cap, it SHALL warn that its data is incomplete.
+
+#### Scenario: Category by year
+- **WHEN** a crosstab has Category as rows, Year as columns and Quantity as measure
+- **THEN** it shows one row per category, one column per year, and each cell equals the query engine's quantity for that category and year
+
+### Requirement: Crosstab totals
+Optional row totals, column totals and a grand total SHALL be computed by the query engine at the coarser grain, never by adding up cells, so averages, distinct counts and semi-additive measures total correctly.
+
+#### Scenario: Totals of a distinct count
+- **WHEN** a crosstab with row totals shows distinct customers by category and year
+- **THEN** each category's total is the number of distinct customers across all years, not the sum of the yearly counts
+
+### Requirement: Incomplete blocks
+A block that is not yet ready (an empty table, a chart without a category or measure, a crosstab without rows or measures) SHALL be saveable. It SHALL say what it still needs in the builder, SHALL show "Not set up yet" in the viewer, and SHALL never send a query.
+
+#### Scenario: Chart without a measure
+- **WHEN** an editor saves a report whose chart has a category but no measure
+- **THEN** the save succeeds, and the viewer shows that block as not set up while the other blocks show data
+
+### Requirement: Filters
+Report filters SHALL apply to every block. Block filters SHALL apply to their block only. A filter SHALL use the query engine's operators and semantics. Dimension values offered in the filter editor SHALL come from the model's data through the query API.
+
+#### Scenario: Report filter on every block
+- **WHEN** a report filter Category in (Toys) is added
+- **THEN** every block re-queries with that filter
+
+### Requirement: Prompts
+A report filter MAY be a prompt, with a label, an operator that takes values, an optional default and a required flag. The viewer SHALL show the prompts above the blocks. Each prompt SHALL produce exactly one filter:
+- the viewer's answer, if there is one;
+- otherwise its default, if it has one;
+- otherwise none.
+
+#### Scenario: Required prompt
+- **WHEN** a viewer opens a report with a required Year prompt and no default
+- **THEN** no block runs until they choose a year, and then every block shows that year's data
+
+### Requirement: Prompt answers
+A viewer MAY clear an optional prompt, so it doesn't filter even if it has a default. While a required prompt has neither answer nor default, blocks SHALL not run and SHALL say which prompt needs an answer. Answers SHALL be part of the page URL, so a prompted view can be shared. Answers that don't fit the field's kind or the operator SHALL be ignored with a notice. Answers SHALL never change the saved report.
+
+#### Scenario: Answer replaces the default
+- **WHEN** a Year prompt defaults to 2023 and the viewer answers 2024
+- **THEN** blocks filter on Year = 2024 only
+
+#### Scenario: Shared answer
+- **WHEN** a viewer copies the URL after answering Year = 2024 and another user opens it
+- **THEN** that user sees the report with Year 2024 already answered
+
+### Requirement: Drill along hierarchies
+In the viewer, a non-empty value of a hierarchy level (not the finest) SHALL be drillable when the next level down is not already in the block. Drilling SHALL replace the level with the next one in that block, filtered to the clicked value, to the row's values of that hierarchy's other levels, and to levels already drilled through. A breadcrumb SHALL show the drill path and SHALL drill back up. Drill state SHALL be per block and per viewer, and SHALL never be saved.
+
+#### Scenario: Year to quarter
+- **WHEN** a viewer clicks 2024 in a table grouped by Year from the Date calendar hierarchy
+- **THEN** the table shows quarters of 2024, and the breadcrumb "All › 2024" drills back to years
+
+#### Scenario: Ancestor taken from the row
+- **WHEN** a table shows Year and Quarter and a viewer clicks Q1 in the 2024 row
+- **THEN** the table shows the months of Q1 2024 only, with Year still shown as 2024
+
+### Requirement: Block problems and freshness
+A block whose query fails SHALL show the reason in place, without affecting other blocks:
+- an invalid or incompatible field, naming the field;
+- a model that needs review;
+- a source that is not ready;
+- a timeout;
+- a busy server;
+- a result that is too large;
+- any other failure, with a generic message and a retry.
+
+The viewer SHALL offer a refresh that bypasses the result cache, and SHALL show when each block's data was computed.
+
+#### Scenario: Incompatible field
+- **WHEN** an editor adds a dimension that no join connects to the block's measure
+- **THEN** that block shows the query engine's explanation naming the dimension, and the other blocks still show data
+
+### Requirement: Report builder
+Editors and admins SHALL build a report in the report document's Editing mode:
+- The model's field tree sits in the left pane (Fields), the page in the document, and the properties of the selection in the right pane (Properties).
+- Dropping a field on empty canvas space SHALL create a table holding that field at the drop point.
+- Blocks SHALL be selected by clicking, then moved and resized on the canvas, removed, duplicated, retitled, and brought to the front or sent to the back.
+- Blocks SHALL show only their title row and their data; there SHALL be no field strip above the data.
+- A table's columns SHALL be added, replaced, reordered, resized and removed on the table itself.
+- Sort, top N, totals, chart type, block filters, and position and size SHALL be set in the Properties pane, and the selected block's common commands SHALL also be on its contextual ribbon tab.
+- Insert SHALL add a table, chart or crosstab, and Layout SHALL switch free-form or grid and snapping.
+
+#### Scenario: Build a table by dragging
+- **WHEN** an editor drags Category from the Fields pane onto empty canvas space, then drags Net amount onto that table to the right of Category
+- **THEN** a table appears where Category was dropped and shows net amount by category
+
+#### Scenario: Move a block
+- **WHEN** an editor drags a selected block's frame 100px to the right on a snapped free-form page
+- **THEN** the block moves to the nearest 8px grid position, and Reading shows it there after saving
+
+#### Scenario: Insert from the ribbon
+- **WHEN** an editor chooses Insert › Crosstab
+- **THEN** an empty crosstab is added, selected and marked not set up yet, and the Crosstab tools tab is shown
+
+#### Scenario: No field strip
+- **WHEN** an editor selects a table with Brand, List price and Subcategory
+- **THEN** the block shows its title row and the table, and no row of field chips
+
+### Requirement: Builder feedback
+Blocks SHALL re-query shortly after each change in Editing. Leaving Editing with unsaved changes SHALL go through the app's unsaved changes guard. Editing SHALL only be reachable by editors and admins. Viewers who open its URL SHALL see a not-authorised message.
+
+#### Scenario: Unsaved changes
+- **WHEN** an editor changes a block and chooses Reading without saving
+- **THEN** the app asks Save, Don't save or Cancel
+
+#### Scenario: Opening File keeps changes
+- **WHEN** an editor changes a block, opens File › Reports and comes back
+- **THEN** the change is still there and nothing asked to save
+
+### Requirement: Drop zones
+In the builder, fields SHALL be dropped directly onto a block's parts:
+- **Table:** over a column's left or right third, a thick insertion bar SHALL span the table's full height at that edge, and the drop SHALL insert a column there. Over a column's middle third, the drop SHALL replace that column, and the marker SHALL say "Replace <column>". An empty table SHALL take the field as its first column.
+- **Chart:** dropping on the axis or legend SHALL set that role, replacing any field already there. Dropping on the plot area SHALL add a value. A dimension dropped on the plot SHALL go to the axis, or else to the legend.
+- **Crosstab:** dropping on the row-header band or the column-header band SHALL insert a field there at the marked position, with the same thick insertion bar. Dropping on the data area SHALL add a value. A dimension dropped on the data area SHALL go to the rows.
+
+A field that doesn't fit where it is dropped SHALL be refused with an explanation shown at the pointer while dragging. Dropping a hierarchy SHALL add its top level. When a block is selected, the Properties pane SHALL list each of its roles' fields, which can be reordered and removed, with a keyboard-accessible "Add field" menu. Fields SHALL also be droppable on the report filter bar and on a block's filters.
+
+#### Scenario: Measure dropped on rows
+- **WHEN** an editor drags a measure over a crosstab's row-header band
+- **THEN** the drop is refused, and the builder says rows take dimensions
+
+#### Scenario: Insert a column between two others
+- **WHEN** an editor drops Year onto a table showing Category and Net amount, on the right edge of Category
+- **THEN** a full-height bar marks the gap while dragging, and the table's columns become Category, Year, Net amount
+
+#### Scenario: Replace a column
+- **WHEN** an editor drops Brand on the middle of a table's Subcategory column
+- **THEN** the marker says "Replace Subcategory" while dragging, and Brand takes Subcategory's place, keeping its width and alignment but not its header text or format
+
+#### Scenario: Replace a chart's axis
+- **WHEN** an editor drops Month on the axis of a column chart whose axis is Year
+- **THEN** the chart's axis becomes Month
+
+### Requirement: Reports screens
+File › Reports SHALL list reports with name, model, last editor and last update time, filterable by model, with a preview of the selected report. File › New SHALL let editors and admins create a report by choosing a name and a model. Opening a report SHALL open its document in Reading, which lays out blocks as saved. Editors and admins SHALL see Edit (Editing), Duplicate and Delete. Delete SHALL ask for confirmation. A report with no blocks SHALL say so in Reading.
+
+#### Scenario: Create a report
+- **WHEN** an editor chooses File › New, names a report "Sales overview" and picks the Retail model
+- **THEN** its document opens in Editing on an empty canvas that invites dragging a field onto it, and the report appears in File › Reports after saving
+
+### Requirement: Report layouts
+Each report SHALL use one of these layouts, chosen in the builder:
+- **Free-form** (the default for new reports): blocks sit anywhere on a fixed-width page and may overlap. Positions and sizes snap to an 8px grid, with guides when edges or centres line up with another block. Snapping can be switched off.
+- **Grid**: blocks sit on a 12-column grid. On narrow screens they reflow in reading order.
+
+Switching layout SHALL convert every block's position and size, keeping the arrangement.
+
+#### Scenario: Switch to grid
+- **WHEN** an editor switches a free-form report with two side-by-side blocks to grid
+- **THEN** a block at x 0 and 552px wide occupies columns 1–6 and a block at x 568 occupies columns 7–12, side by side
+
+#### Scenario: Snapping off
+- **WHEN** an editor turns snapping off and moves a block by 3px with the mouse
+- **THEN** the block moves by 3px
+
+### Requirement: Grid layout keeps blocks apart
+In grid mode, blocks SHALL never overlap. A block that would overlap another after a move, resize or layout switch SHALL move down below it.
+
+#### Scenario: Resize into a neighbour
+- **WHEN** an editor widens a grid block at columns 1–6 to columns 1–8 while another block sits at columns 7–12 in the same rows
+- **THEN** the other block moves down below the widened one
+
+### Requirement: Layout on narrow screens
+A free-form report SHALL keep its layout at every width. When its page is wider than the space available, the viewer SHALL scale the page down to fit, to no less than half size, and SHALL scroll sideways below that. It SHALL never scale up. While scaled, an Actual size control SHALL show the page at 100% with sideways scrolling, and Fit SHALL return to the scaled view. A grid report SHALL stack its blocks in reading order (top to bottom, then left to right) below 768px wide.
+
+#### Scenario: Free-form on a phone
+- **WHEN** a viewer opens a free-form report with two side-by-side blocks in a 400px-wide window
+- **THEN** both blocks stay side by side at half size, and the page scrolls sideways
+
+#### Scenario: Free-form on a small laptop
+- **WHEN** the same report is shown in an 896px-wide space
+- **THEN** the page is drawn at 80% so it fits without scrolling
+
+#### Scenario: Actual size
+- **WHEN** a viewer on a 400px-wide screen chooses Actual size
+- **THEN** the page is shown at 100%, scrolls sideways, and drilling a value works
+
+#### Scenario: Phone
+- **WHEN** a viewer opens a grid report with two side-by-side blocks in a 400px-wide window
+- **THEN** the left block shows above the right one, each the full width
+
+### Requirement: Turn into
+An editor SHALL be able to turn a block into a table, a crosstab, or a column, bar, line or pie chart, from its context menu or the properties panel. The block SHALL keep its title, position, size, and the filters and settings the new type allows. The change can be undone.
+
+#### Scenario: Table to column chart
+- **WHEN** an editor turns a table of Category, Year and Net amount into a column chart
+- **THEN** the chart has Category as its axis, Year as its series and Net amount as its value
+
+### Requirement: Turn into keeps fields
+Turning a block into another type SHALL keep every field the new type can hold:
+- Dimensions become rows, or the category and then the series.
+- Measures become values.
+- Sorts on fields that are no longer shown are dropped.
+
+When a field, filter or top N can't be kept, the builder SHALL say what was left out.
+
+#### Scenario: Chart to pie loses a measure
+- **WHEN** an editor turns a column chart with Quantity and Net amount into a pie
+- **THEN** the pie shows Quantity, and the builder says Net amount was left out
+
+### Requirement: Block count limits
+A report SHALL hold at most 20 blocks. Adding, duplicating or drop-creating a block beyond that SHALL be refused with an explanation and change nothing. Removing the last block SHALL leave an empty canvas.
+
+#### Scenario: Twenty-first block
+- **WHEN** an editor drags a field onto empty canvas space in a report with 20 blocks
+- **THEN** no block is created, and the builder says a report holds at most 20 blocks
+
+### Requirement: Undo history
+The builder SHALL keep an undo history of the report's edits, including its name and description (at least 100 steps). It SHALL offer Undo and Redo buttons and Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z. One mouse move or resize SHALL be one step. Edits that change nothing or are refused SHALL add no step.
+
+#### Scenario: Undo a move
+- **WHEN** an editor drags a block to a new place and presses Ctrl+Z
+- **THEN** the block is back where it was
+
+### Requirement: Builder editing keys
+With a block selected in the builder and no part selected:
+- Delete or Backspace SHALL remove it.
+- Arrow keys SHALL move it by one grid step, or by 1px with snapping off; Shift moves 10 times as far.
+- Escape SHALL clear the selection.
+
+With a part selected:
+- Delete or Backspace SHALL remove that field from the block.
+- Left and Right SHALL select the previous or next part of the same kind.
+- Alt+Left and Alt+Right SHALL move a table column or crosstab field one place.
+- Escape SHALL select the block.
+
+Keys typed into inputs SHALL not trigger these shortcuts.
+
+#### Scenario: Undo a removal
+- **WHEN** an editor selects a chart, presses Delete, then presses Ctrl+Z
+- **THEN** the chart is back in the same place with the same fields
+
+#### Scenario: Remove a selected column
+- **WHEN** an editor selects the List price column of a table and presses Delete
+- **THEN** the column is removed, the table stays selected, and Ctrl+Z restores the column with its settings
+
+#### Scenario: Escape climbs the selection
+- **WHEN** an editor has a table column selected and presses Escape twice
+- **THEN** the first press selects the table, and the second clears the selection
+
+### Requirement: Measure aggregation in reports
+In the report editor every measure in a block SHALL show its aggregation. An editor SHALL be able to change it in the Properties pane when that measure's column or part is selected, in the block's role list, or in the block's context menu. Only aggregations the query engine accepts for that measure SHALL be offered. The viewer and runs SHALL show the overridden label.
+
+#### Scenario: Choose an aggregation after dropping
+- **WHEN** an editor drops Net amount onto a table, clicks its column and chooses Average in Properties
+- **THEN** the column header reads "Net amount (Avg)" and the values are averages
+
+#### Scenario: Only suitable choices
+- **WHEN** an editor opens the aggregation menu of Sales count, a count of rows
+- **THEN** only Count is offered
+
+#### Scenario: Same measure twice
+- **WHEN** an editor sets Net amount in a table to Max, then drops Net amount onto the table again
+- **THEN** the table shows both "Net amount (Max)" and "Net amount"
+
+#### Scenario: Aggregation already in the block
+- **WHEN** a table has "Net amount" and "Net amount (Max)", and the editor opens the menu on the Max one
+- **THEN** Sum is disabled as already in this block, and nothing changes
+
+### Requirement: Canonical aggregation refs
+A measure dropped from the field tree SHALL start with the model's aggregation and be stored by its plain id. Choosing another aggregation SHALL store `<measureId>~<aggregation>`; choosing the model's aggregation again SHALL store the plain id.
+
+#### Scenario: Back to the model default
+- **WHEN** an editor sets Net amount to Average and then back to Sum, the model's aggregation
+- **THEN** the column reads "Net amount" and the stored field is the plain measure id
+
+### Requirement: Changed aggregation keeps its place
+Changing a measure's aggregation SHALL keep its position, its sorts and measure filters SHALL follow it to the new ref, and the change SHALL be one undo step. Turn into SHALL keep refs like any other field. Filters SHALL be able to target each aggregation of a measure separately.
+
+#### Scenario: Sort follows the aggregation
+- **WHEN** a table sorted by Net amount descending has that measure switched to Max
+- **THEN** the table stays sorted by the Max column, descending, and Undo restores Sum
+
+#### Scenario: Turn into keeps the aggregation
+- **WHEN** a table with Category and "Net amount (Avg)" is turned into a column chart
+- **THEN** the chart's values show "Net amount (Avg)"
+
+### Requirement: Report document in Reading
+Reading SHALL show the report's prompts in a bar above the page (answer, Apply, Reset to default), the page as saved, and the report's model, revision and last save. Run now, Refresh data, Schedules and, for editors and admins, Edit, Duplicate and Delete SHALL be on the Home tab. Refresh data SHALL re-query without keeping a run.
+
+#### Scenario: Same layout in both modes
+- **WHEN** an editor saves a report with three blocks and switches to Reading
+- **THEN** Reading shows the same three blocks in the same places
+
+#### Scenario: Refresh keeps nothing
+- **WHEN** a user chooses Refresh data
+- **THEN** the blocks re-query and no new run is listed in History
+
+### Requirement: Dimension aggregation in reports
+In the report editor, a dimension in a role that accepts measures SHALL offer an aggregation control in the Properties pane when its column or part is selected, in the block's role list, and in the block's context menu. The control SHALL offer None (each value) plus the aggregations the query engine accepts for that dimension. Choosing one SHALL store `<dimensionId>~<aggregation>` in place of the dimension. Choosing None SHALL store the plain dimension id again. Where a role accepts only measures, None SHALL not be offered. The change SHALL keep the field's position and SHALL be one undo step.
+
+#### Scenario: Sum list price by brand
+- **WHEN** an editor has Brand and List price in a table and chooses Sum on List price
+- **THEN** the column reads "List price (Sum)" and the table shows one row per brand
+
+#### Scenario: Back to each value
+- **WHEN** the editor chooses None on "List price (Sum)"
+- **THEN** the column reads "List price" and lists each price again
+
+#### Scenario: Dropped onto values
+- **WHEN** an editor drops List price onto a chart's plot area
+- **THEN** the chart shows "List price (Sum)"; a text dimension such as Brand shows "Brand (Count distinct)"
+
+### Requirement: Part selection
+In Editing, the selection SHALL be the report, a block, or a part of a block. Parts are:
+- a table's columns;
+- a chart's axis, legend and each value series;
+- a crosstab's row fields, column fields and values.
+
+Clicking an unselected block SHALL select the block. Clicking a part inside the selected block SHALL select that part. The selected part SHALL be highlighted, and for a table column the highlight covers the whole column.
+
+#### Scenario: Two clicks to a column
+- **WHEN** an editor clicks the List price header of an unselected table, then clicks it again
+- **THEN** the first click selects the table, and the second selects the List price column and highlights it top to bottom
+
+#### Scenario: Select a chart's legend
+- **WHEN** an editor clicks the legend of a selected column chart that has Channel as its series
+- **THEN** the legend is selected and Properties shows the Channel legend settings
+
+### Requirement: Properties follow the selection
+The Properties pane SHALL start with a breadcrumb of the selection, such as Report › Sales › Brand, and each step SHALL select that level. For the report it SHALL show the report settings. For a block it SHALL show the block settings and the block's role list. For a part it SHALL show only that part's settings:
+- A table column SHALL offer header text, width, sort, aggregation where allowed, format and alignment.
+- A chart or crosstab part SHALL offer its sort and aggregation where allowed.
+
+#### Scenario: Column properties
+- **WHEN** an editor selects a table's List price column
+- **THEN** Properties shows Report › <table title> › List price, with header text, width, sort, aggregation, format and alignment for that column
+
+#### Scenario: Breadcrumb up to the block
+- **WHEN** a column is selected and the editor clicks the table's name in the breadcrumb
+- **THEN** the table is selected and Properties shows its block settings
+
+### Requirement: Column reorder and resize
+In Editing, an editor SHALL be able to:
+- drag a selected table's column header to a new place, with the same full-height insertion bar as a field drop;
+- drag a column header's right edge to set the column's width, from 40px to 1,000px;
+- double-click that edge to clear the width so the column fits its content;
+- drag a header outside the table to remove the column.
+
+Each completed drag SHALL be one undo step.
+
+#### Scenario: Reorder by dragging a header
+- **WHEN** an editor drags the Subcategory header of a table showing Brand, List price, Subcategory to the left edge of List price
+- **THEN** the columns become Brand, Subcategory, List price
+
+#### Scenario: Resize then undo
+- **WHEN** an editor drags the right edge of the Brand header 60px to the right, then presses Ctrl+Z
+- **THEN** Brand is 60px wider after the drag and back to its previous width after Undo
+
+#### Scenario: Drag a header off the table
+- **WHEN** an editor drags the List price header onto empty canvas space and releases
+- **THEN** the List price column is removed from the table
+
+### Requirement: Column format and alignment
+A table column's format SHALL be one of the following, offered according to the column's value kind:
+- Automatic.
+- Number, with 0 to 6 decimals and an optional thousands separator.
+- Percent, with 0 to 6 decimals, showing 0.125 as 12.5%.
+- For date columns: Date, Month or Year.
+
+Alignment SHALL be Automatic (numbers right, everything else left), Left, Centre or Right. Header text SHALL be at most 200 characters, and empty header text SHALL mean the field's label.
+
+#### Scenario: Percent format
+- **WHEN** an editor sets the Discount pct column to Percent with 1 decimal
+- **THEN** a value of 0.125 shows as 12.5%
+
+#### Scenario: Header text cleared
+- **WHEN** an editor clears a renamed column's header text
+- **THEN** the header shows the field's label, including any aggregation suffix
+
+### Requirement: Outline tree
+In Editing, the Outline pane SHALL show the report's blocks as a tree whose children are each block's parts, in display order. It SHALL stay in sync with the selection both ways. It SHALL be the keyboard path to part editing:
+- Up and Down move through the tree;
+- Left and Right collapse and expand;
+- Enter selects;
+- Delete removes the selected block or part;
+- Alt+Up and Alt+Down reorder a table column or crosstab field.
+
+#### Scenario: Outline follows the canvas
+- **WHEN** an editor selects the Brand column on the canvas
+- **THEN** the Outline expands that table and highlights Brand
+
+#### Scenario: Reorder from the keyboard
+- **WHEN** an editor focuses Subcategory under a table in the Outline and presses Alt+Up
+- **THEN** Subcategory moves one place left in the table and stays selected

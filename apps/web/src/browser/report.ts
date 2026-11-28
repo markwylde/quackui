@@ -1,0 +1,963 @@
+import {
+  type Action,
+  blockFields,
+  blockParts,
+  blockQueries,
+  chartRoleSlots,
+  type DrillState,
+  drillInto,
+  drillUp,
+  dropChartRole,
+  type FieldInfo,
+  moveToIndex,
+  type Part,
+  removeChartSlot,
+  samePart,
+  setColumn,
+  turnInto,
+} from "@quackui/report";
+import {
+  AuthoredChartOptionsSchema,
+  type Block,
+  BlockLayoutSchema,
+  BlockSchema,
+  type BlockType,
+  CHART_PRESETS,
+  CHART_ROLE_IDS,
+  CHART_TEMPLATE_IDS,
+  CHART_TEMPLATES,
+  type ChartTemplateId,
+  COLUMN_ALIGNS,
+  ColumnFormatSchema,
+  defaultChartConfig,
+  FilterSchema,
+  FilterValueSchema,
+  isLegacyChartType,
+  MAX_BLOCK_FIELDS,
+  MAX_COLUMN_WIDTH,
+  MAX_REPORT_FILTERS,
+  MIN_COLUMN_WIDTH,
+  type ModelDefinition,
+  PageSizeSchema,
+  QueryResultSchema,
+  type ReportDefinition,
+  ReportDetailSchema,
+  ReportFilterSchema,
+  ReportLayoutSchema,
+  ReportProblemSchema,
+  type RunAnswers,
+  RunAnswersSchema,
+  SortSchema,
+} from "@quackui/shared";
+import type { QueryClient } from "@tanstack/react-query";
+import { flushSync } from "react-dom";
+import { z } from "zod";
+import { aggregationChoices, applyAggregation } from "@/components/report/aggregation";
+import type { Doc } from "@/components/report/canvas/history";
+import type { useReportRefresh } from "@/components/report/refresh";
+import { previewOptions, queryParts } from "@/components/report/results";
+import { commandBinding, commandsFor } from "./binding";
+import { available, CommandError, unavailable } from "./commands";
+import { applyReportEdits, commandGeometry, reportEdits } from "./report-edits";
+import {
+  blockIdResult,
+  documentNotes,
+  draftResult,
+  fieldNotes,
+  fieldResults,
+  layoutNotes,
+  reportBlockResult,
+} from "./report-help";
+import { reportRenderingResult } from "./report-rendering";
+import { getBrowserWorkspace } from "./workspace";
+
+const editing = commandBinding<{
+  docId: string;
+  draft: Doc;
+  revision: number;
+  dirty: boolean;
+  selection: unknown;
+  problems: unknown[];
+  fields: Map<string, FieldInfo>;
+  model: ModelDefinition;
+  dispatch: (action: Action) => void;
+  insert: (
+    type: BlockType,
+    fields?: string[],
+    keepSelection?: boolean,
+    chart?: ChartTemplateId,
+  ) => string | undefined;
+  duplicate: (block: Block, keepSelection?: boolean) => string | undefined;
+  commit: (draft: Doc) => void;
+  metadata: (patch: Partial<Pick<Doc, "name" | "description">>) => void;
+  select: (id: string | null, part?: Part) => void;
+  zoom: (zoom: "fit" | 1) => void;
+  undo: () => void;
+  redo: () => void;
+  save: () => Promise<unknown>;
+  discard: () => void;
+} | null>();
+const reportView = commandBinding<{
+  docId: string;
+  definition: ReportDefinition;
+  modelId: string;
+  model: ModelDefinition;
+  qc: QueryClient;
+  refresh: ReturnType<typeof useReportRefresh>["run"];
+  refreshView: ReturnType<typeof useReportRefresh>["view"];
+  canRefresh: boolean;
+  answers?: Partial<RunAnswers>;
+  drills?: Record<string, DrillState | null>;
+  inspectRendering?: (blockId: string) => z.output<typeof reportRenderingResult>;
+  setAnswers?: (answers: RunAnswers) => void;
+  setDrill?: (blockId: string, drill: DrillState | null) => void;
+  zoom: (zoom: "fit" | 1) => void;
+} | null>();
+export const useReportEditorCommands = editing.useBinding;
+export const useReportViewCommands = reportView.useBinding;
+
+const define = commandsFor({ get: () => editing.get() ?? undefined });
+const view = commandsFor({ get: () => reportView.get() ?? undefined });
+const refreshReport = commandsFor({ get: () => reportView.get() ?? undefined }, (context) =>
+  context.canRefresh ? available : unavailable("no_ready_blocks", "No blocks are ready to refresh"),
+);
+const reading = commandsFor({ get: () => reportView.get() ?? undefined }, (context) =>
+  context.setAnswers ? available : unavailable("context_unavailable", "Switch to Reading."),
+);
+type Editor = NonNullable<ReturnType<typeof editing.get>>;
+const doc = z.strictObject({ docId: z.string().min(1) });
+const block = doc.extend({ blockId: z.string().min(1) });
+const tableField = block.extend({ fieldId: z.string().min(1) });
+const fieldIds = z.array(z.string().min(1)).max(MAX_BLOCK_FIELDS);
+const docId = "report:report-id";
+const blockId = "b1";
+const example = { docId, blockId };
+const fieldExample = { ...example, fieldId: "field-id" };
+
+function target(context: { docId: string }, id: string) {
+  const workspace = getBrowserWorkspace();
+  if (context.docId !== id || workspace?.ws.get().active !== id || workspace.route.type !== "doc")
+    throw new CommandError("target_changed", "Activate the specified document first.");
+}
+
+function find(definition: ReportDefinition, blockId: string) {
+  const value = definition.blocks.find((block) => block.id === blockId);
+  if (!value) throw new CommandError("not_found", "Block is not in this report.");
+  return value;
+}
+
+function validateFields(context: Editor, ids: string[]) {
+  const missing = ids.filter((id) => !context.fields.has(id));
+  if (missing.length)
+    throw new CommandError("invalid_field", "Discover valid IDs with reports.fields.", {
+      fields: missing,
+    });
+}
+
+function apply(context: Editor, action: Action) {
+  flushSync(() => context.dispatch(action));
+  return editing.get()?.draft.def ?? context.draft.def;
+}
+
+function replace(context: Editor, next: Block) {
+  validateFields(context, blockFields(next));
+  return find(apply(context, { type: "block", id: next.id, block: next }), next.id);
+}
+
+define(
+  "reports.inspectDraft",
+  doc,
+  "Inspect the report draft",
+  {
+    description: "Definition, revision, metadata, selection, problems and dirty state",
+    schema: draftResult.extend({
+      docId: z.string(),
+      revision: z.number(),
+      dirty: z.boolean(),
+      problems: z.array(ReportProblemSchema),
+      selection: z.object({ blockId: z.string(), part: z.unknown().optional() }).nullable(),
+    }),
+    relatedCommands: ["reports.create", "workspace.open", "reports.fields"],
+    notes: documentNotes,
+  },
+  "Reads the live draft",
+  { docId },
+  (context, { docId }) => {
+    target(context, docId);
+    const { draft, revision, dirty, selection, problems } = context;
+    return { docId, ...draft, revision, dirty, selection, problems };
+  },
+);
+define(
+  "reports.fields",
+  doc,
+  "List report fields",
+  {
+    description: "Fields and their stable IDs",
+    schema: fieldResults,
+    relatedCommands: ["reports.create", "workspace.open", "tables.add", "blocks.setFields"],
+    notes: [...documentNotes, ...fieldNotes],
+  },
+  "Reads the report model",
+  { docId },
+  (context, { docId }) => {
+    target(context, docId);
+    return Array.from(context.fields.values());
+  },
+);
+define(
+  "reports.applyEdits",
+  doc.extend({ edits: reportEdits }),
+  "Apply a group of report edits",
+  {
+    description: "IDs of committed new blocks that remain in the draft",
+    schema: z.object({ addedBlockIds: z.array(z.string()) }),
+    relatedCommands: ["reports.fields", "reports.inspectDraft", "reports.save", "reports.undo"],
+    notes: [...documentNotes, ...fieldNotes, ...layoutNotes],
+  },
+  "Validates the final draft and applies the group as one undoable edit.",
+  {
+    docId,
+    edits: [
+      { type: "setMetadata", name: "Retail performance" },
+      {
+        type: "addBlock",
+        block: {
+          type: "chart",
+          chart: "bar",
+          title: "Sales by region",
+          category: "region",
+          measures: ["sales"],
+        },
+      },
+    ],
+  },
+  (context, input) => {
+    target(context, input.docId);
+    const { draft, addedBlockIds } = applyReportEdits(context.draft, context.model, input.edits);
+    flushSync(() => context.commit(draft));
+    return { addedBlockIds };
+  },
+);
+
+define(
+  "reports.setMetadata",
+  doc.extend({
+    name: z.string().max(200).optional(),
+    description: z.string().max(2000).optional(),
+  }),
+  "Change report details",
+  {
+    description: "Draft metadata",
+    schema: z.object({ name: z.string().optional(), description: z.string().optional() }),
+  },
+  "Makes one undoable draft edit",
+  { docId, name: "Sales" },
+  (context, { docId, ...patch }) => {
+    target(context, docId);
+    flushSync(() => context.metadata(patch));
+    return patch;
+  },
+);
+define(
+  "reports.save",
+  doc,
+  "Save the active report",
+  {
+    description: "Saved report or current revision if unchanged",
+    schema: z.union([
+      ReportDetailSchema,
+      z.object({ revision: z.number(), unchanged: z.literal(true) }),
+    ]),
+    relatedCommands: ["reports.inspectDraft", "operations.inspect", "decisions.answer"],
+    notes: ["On stale_revision, error.details.operationId identifies the recovery choice."],
+  },
+  "Commits the current draft",
+  { docId },
+  (context, { docId }) => {
+    target(context, docId);
+    return context.save();
+  },
+);
+for (const action of ["discard", "undo", "redo"] as const) {
+  define(
+    `reports.${action}`,
+    doc,
+    `${action} the current report draft`,
+    { description: "Current draft", schema: draftResult },
+    "Changes the active draft",
+    { docId },
+    (context, { docId }) => {
+      target(context, docId);
+      flushSync(context[action]);
+      return editing.get()?.draft;
+    },
+  );
+}
+const fieldPart = z.string().min(1);
+const part = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("column"), field: fieldPart }),
+  z.object({ kind: z.literal("axis") }),
+  z.object({ kind: z.literal("legend") }),
+  z.object({ kind: z.literal("value"), field: fieldPart }),
+  z.object({ kind: z.literal("row"), field: fieldPart }),
+  z.object({ kind: z.literal("crossColumn"), field: fieldPart }),
+  z.object({
+    kind: z.literal("chartRole"),
+    role: z.enum(CHART_ROLE_IDS),
+    slot: z.string().optional(),
+  }),
+]);
+
+define(
+  "reports.select",
+  doc.extend({ blockId: z.string().nullable(), part: part.optional() }),
+  "Select a report block or the report",
+  {
+    description: "Selected block ID",
+    schema: doc.extend({ blockId: z.string().nullable(), part: part.optional() }),
+  },
+  "Changes selection and Properties",
+  { docId, blockId },
+  (context, input) => {
+    target(context, input.docId);
+    const selected = input.blockId ? find(context.draft.def, input.blockId) : null;
+    if (
+      input.part &&
+      (!selected || !blockParts(selected).some((candidate) => samePart(candidate, input.part)))
+    )
+      throw new CommandError("not_found", "The selected part is not in this block.");
+    flushSync(() => context.select(input.blockId, input.part));
+    return input;
+  },
+);
+
+for (const [id, type] of [
+  ["tables.add", "table"],
+  ["charts.add", "chart"],
+  ["crosstabs.add", "crosstab"],
+] as const) {
+  define(
+    id,
+    doc.extend({ fieldIds: fieldIds.optional(), template: z.enum(CHART_TEMPLATE_IDS).optional() }),
+    `Add a ${type} to a report`,
+    {
+      description: "Committed block ID",
+      schema: blockIdResult,
+      notes: [...documentNotes, ...fieldNotes],
+      relatedCommands: ["reports.fields", "reports.inspectDraft", "blocks.setGeometry"],
+    },
+    "Makes one undoable draft edit. Use reports.fields to discover table columns.",
+    { docId, ...(type === "table" ? { fieldIds: ["region", "sales"] } : {}) },
+    (context, { docId, fieldIds, template }) => {
+      target(context, docId);
+      if (template && type !== "chart")
+        throw new CommandError("invalid_input", "A template is available for charts.");
+      if (fieldIds?.length && type !== "table")
+        throw new CommandError(
+          "invalid_input",
+          "Use blocks.setFields for chart and crosstab zones.",
+        );
+      validateFields(context, fieldIds ?? []);
+      if (new Set(fieldIds ?? []).size !== fieldIds?.length && fieldIds)
+        throw new CommandError("invalid_input", "Table columns must be distinct.");
+      let id: string | undefined;
+      flushSync(() => {
+        id = context.insert(type, fieldIds, true, template);
+      });
+      if (!id) throw new CommandError("block_limit", "The report has no room for another block.");
+      return { blockId: find(editing.get()?.draft.def ?? context.draft.def, id).id };
+    },
+  );
+}
+
+define(
+  "blocks.duplicate",
+  block,
+  "Duplicate a block",
+  {
+    description: "New block ID",
+    schema: blockIdResult,
+    notes: [...documentNotes, ...fieldNotes],
+    relatedCommands: ["reports.fields", "reports.inspectDraft", "blocks.setGeometry"],
+  },
+  "Copies a block in the live draft",
+  example,
+  (context, input) => {
+    target(context, input.docId);
+    const original = find(context.draft.def, input.blockId);
+    let id: string | undefined;
+    flushSync(() => {
+      id = context.duplicate(original, true);
+    });
+    if (!id) throw new CommandError("block_limit", "The report has no room for another block.");
+    return { blockId: find(editing.get()?.draft.def ?? context.draft.def, id).id };
+  },
+);
+define(
+  "blocks.remove",
+  block,
+  "Remove a block",
+  {
+    description: "Removed block ID",
+    schema: blockIdResult,
+    notes: [...documentNotes, ...fieldNotes],
+    relatedCommands: ["reports.fields", "reports.inspectDraft", "blocks.setGeometry"],
+  },
+  "Removes the block and clears its selection if needed",
+  example,
+  (context, input) => {
+    target(context, input.docId);
+    find(context.draft.def, input.blockId);
+    apply(context, { type: "remove", id: input.blockId });
+    return { blockId: input.blockId };
+  },
+);
+define(
+  "blocks.convert",
+  block.extend({ type: z.enum(["table", "crosstab", ...CHART_TEMPLATE_IDS]) }),
+  "Convert a block",
+  {
+    ...reportBlockResult,
+    description: "Converted block and dropped fields",
+    schema: z.object({ block: BlockSchema, dropped: z.array(z.string()) }),
+  },
+  "Changes block type while keeping compatible fields",
+  { ...example, type: "column" },
+  (context, input) => {
+    target(context, input.docId);
+    const original = find(context.draft.def, input.blockId);
+    const to =
+      input.type === "table" || input.type === "crosstab"
+        ? ({ type: input.type } as const)
+        : ({ type: "chart", chart: input.type } as const);
+    const changed = turnInto(
+      original,
+      to,
+      context.fields,
+      (id) => context.fields.get(id)?.label ?? id,
+    );
+    replace(context, changed.block);
+    return changed;
+  },
+);
+
+const slots = z.strictObject({
+  columns: fieldIds.optional(),
+  rows: fieldIds.optional(),
+  measures: fieldIds.optional(),
+  category: z.string().nullable().optional(),
+  series: z.string().nullable().optional(),
+  bindings: z.partialRecord(z.enum(CHART_ROLE_IDS), fieldIds).optional(),
+});
+define(
+  "blocks.setFields",
+  block.extend({ fields: slots }),
+  "Set the fields of a block",
+  reportBlockResult,
+  "Replaces the named zones in their supplied order",
+  { ...example, fields: { columns: ["region", "sales"] } },
+  (context, input) => {
+    target(context, input.docId);
+    const original = find(context.draft.def, input.blockId);
+    const { columns, bindings, ...fields } = input.fields;
+    if (original.type === "chart" && !isLegacyChartType(original.chart)) {
+      if (!bindings || Object.keys(input.fields).length !== 1)
+        throw new CommandError(
+          "invalid_input",
+          "Use bindings to update the named roles of this chart.",
+        );
+      const changes = CHART_ROLE_IDS.flatMap((role) => {
+        const ids = bindings[role];
+        if (!ids) return [];
+        const definition = CHART_TEMPLATES[original.chart].roles.find((entry) => entry.id === role);
+        if (!definition) throw new CommandError("invalid_input", `This chart has no ${role} role.`);
+        if (ids.length > definition.max)
+          throw new CommandError(
+            "invalid_input",
+            `${definition.label} accepts up to ${definition.max} fields.`,
+          );
+        if (new Set(ids).size !== ids.length)
+          throw new CommandError("invalid_input", "A field is repeated in a role.");
+        validateFields(context, ids);
+        return [{ role, ids, prior: chartRoleSlots(original, role) }];
+      });
+      let next = original;
+      for (const { role, ids, prior } of changes) {
+        for (const slot of prior) {
+          if (!ids.includes(slot.field))
+            next = removeChartSlot(
+              next,
+              role,
+              slot.id,
+              context.fields.get(slot.field)?.role === "measure",
+            );
+        }
+      }
+      for (const { role, ids, prior } of changes) {
+        for (const [index, id] of ids.entries()) {
+          if (chartRoleSlots(next, role).some((slot) => slot.field === id)) continue;
+          const info = context.fields.get(id);
+          if (!info) throw new CommandError("invalid_field", `Unknown field ${id}.`);
+          const assigned = dropChartRole(next, role, { id, role: info.role }, context.fields);
+          if (!assigned.ok) throw new CommandError("invalid_field", assigned.message);
+          next = assigned.block;
+          const old = prior[index];
+          const inUse =
+            old &&
+            Object.values(next.bindings ?? {})
+              .flat()
+              .some((entry) => entry.id === old.id);
+          if (old && !inUse) {
+            const set = chartRoleSlots(next, role).map((slot) =>
+              slot.id === assigned.slot.id ? { ...slot, id: old.id } : slot,
+            );
+            next = { ...next, bindings: { ...next.bindings, [role]: set } };
+          }
+        }
+        const byField = new Map(chartRoleSlots(next, role).map((slot) => [slot.field, slot]));
+        next = {
+          ...next,
+          bindings: {
+            ...next.bindings,
+            [role]: ids.flatMap((id) => {
+              const slot = byField.get(id);
+              return slot ? [slot] : [];
+            }),
+          },
+        };
+      }
+      return replace(context, next);
+    }
+    const allowed =
+      original.type === "table"
+        ? ["columns"]
+        : original.type === "chart"
+          ? ["category", "series", "measures"]
+          : ["rows", "columns", "measures"];
+    if (Object.keys(input.fields).some((key) => !allowed.includes(key)))
+      throw new CommandError("invalid_input", "These field zones are unavailable on the block.");
+    const next = BlockSchema.parse({
+      ...original,
+      ...fields,
+      ...(columns
+        ? {
+            columns:
+              original.type === "table"
+                ? columns.map(
+                    (field) =>
+                      original.columns.find((column) => column.field === field) ?? { field },
+                  )
+                : columns,
+          }
+        : {}),
+    });
+    const ids = blockFields(next);
+    validateFields(context, ids);
+    if (new Set(ids).size !== ids.length)
+      throw new CommandError("invalid_input", "A field is repeated.");
+    for (const id of next.type === "table" ? [] : next.measures) {
+      if (context.fields.get(id)?.role !== "measure")
+        throw new CommandError("invalid_field", "Use measure IDs in the measures zone.");
+    }
+    return replace(context, next);
+  },
+);
+define(
+  "charts.setOptions",
+  block.extend({
+    overrides: AuthoredChartOptionsSchema.nullish(),
+    preset: z.enum(CHART_PRESETS).optional(),
+    renderer: z.enum(["canvas", "svg"]).optional(),
+    scaleMidpoint: z.number().finite().nullish(),
+  }),
+  "Set chart appearance and option overrides",
+  reportBlockResult,
+  "Updates chart appearance in one undoable edit. Pass a null overrides value to reset authored options.",
+  { ...example, preset: "harbour" },
+  async (context, input) => {
+    target(context, input.docId);
+    const original = find(context.draft.def, input.blockId);
+    if (original.type !== "chart" || original.unavailableChart)
+      throw new CommandError("invalid_input", "Select an editable chart.");
+    const config = original.chartConfig ?? defaultChartConfig("legacy");
+    const next = {
+      ...original,
+      chartConfig: {
+        ...config,
+        ...(input.preset ? { preset: input.preset } : {}),
+        ...(input.renderer
+          ? { renderer: input.renderer === "canvas" ? undefined : input.renderer }
+          : {}),
+        ...(input.scaleMidpoint !== undefined
+          ? { scaleMidpoint: input.scaleMidpoint ?? undefined }
+          : {}),
+        ...(input.overrides !== undefined ? { overrides: input.overrides ?? undefined } : {}),
+      },
+    };
+    const { validateChartOptionsForWrite } = await import("@quackui/report/chart-option-write");
+    const issue = validateChartOptionsForWrite(next, (id) => context.fields.get(id)?.label)[0];
+    if (issue) throw new CommandError("invalid_input", `${issue.path} — ${issue.message}`);
+    const current = editing.get();
+    if (current?.docId !== input.docId || find(current.draft.def, input.blockId) !== original)
+      throw new CommandError("superseded", "The report changed while validating chart options.");
+    return replace(current, next);
+  },
+);
+define(
+  "blocks.setAggregation",
+  tableField.extend({ aggregation: z.string() }),
+  "Change a field aggregation",
+  reportBlockResult,
+  "Applies a supported aggregation in place",
+  { ...fieldExample, aggregation: "sum" },
+  (context, input) => {
+    target(context, input.docId);
+    const selected = find(context.draft.def, input.blockId);
+    const choice = aggregationChoices(selected, input.fieldId, context.fields, context.model).find(
+      (option) => option.key === input.aggregation,
+    );
+    if (!choice || choice.disabled)
+      throw new CommandError("invalid_input", choice?.disabled ?? "Aggregation is unavailable.");
+    const next = applyAggregation(selected, input.fieldId, choice);
+    return next ? replace(context, next) : selected;
+  },
+);
+define(
+  "blocks.setProperties",
+  block.extend({
+    properties: z.strictObject({
+      title: z.string().max(200).optional(),
+      limit: z.number().int().positive().max(10000).optional(),
+      pageSize: PageSizeSchema.optional(),
+      totals: z
+        .strictObject({ rows: z.boolean(), columns: z.boolean(), grand: z.boolean() })
+        .optional(),
+      fixedHeaders: z.boolean().optional(),
+      filters: z.array(FilterSchema).optional(),
+    }),
+  }),
+  "Configure block properties",
+  reportBlockResult,
+  'Updates title, max rows, rows per page (a number or "all"), totals, fixed headers or filters',
+  { ...example, properties: { title: "Sales by region" } },
+  (context, input) => {
+    target(context, input.docId);
+    return replace(
+      context,
+      BlockSchema.parse({ ...find(context.draft.def, input.blockId), ...input.properties }),
+    );
+  },
+);
+define(
+  "blocks.setSort",
+  block.extend({ sort: z.array(SortSchema).max(MAX_BLOCK_FIELDS) }),
+  "Set block sorting",
+  reportBlockResult,
+  "Replaces the sort keys",
+  { ...example, sort: [{ field: "sales", dir: "desc" }] },
+  (context, input) => {
+    target(context, input.docId);
+    validateFields(
+      context,
+      input.sort.map(({ field }) => field),
+    );
+    return replace(context, { ...find(context.draft.def, input.blockId), sort: input.sort });
+  },
+);
+define(
+  "blocks.setGeometry",
+  block.extend({ geometry: BlockLayoutSchema }),
+  "Move or resize a block",
+  {
+    description: "Committed geometry",
+    schema: BlockLayoutSchema,
+    notes: [...fieldNotes, ...layoutNotes],
+    relatedCommands: ["reports.inspectDraft", "reports.setLayout", "reports.inspectRendering"],
+  },
+  "Applies grid cells or logical page pixels from the page origin. The report layout clamps bounds and compacts the grid.",
+  { ...example, geometry: { x: 0, y: 0, w: 4, h: 3 } },
+  (context, input) => {
+    target(context, input.docId);
+    find(context.draft.def, input.blockId);
+    const rect = commandGeometry(context.draft.def, input.geometry);
+    return find(apply(context, { type: "layout", id: input.blockId, rect }), input.blockId).layout;
+  },
+);
+define(
+  "blocks.setOrder",
+  block.extend({ place: z.enum(["front", "back"]) }),
+  "Set block stacking",
+  { description: "Block IDs in stacking order", schema: z.array(z.string()) },
+  "Moves a block to the front or back",
+  { ...example, place: "front" },
+  (context, input) => {
+    target(context, input.docId);
+    find(context.draft.def, input.blockId);
+    return apply(context, { type: input.place, id: input.blockId }).blocks.map(({ id }) => id);
+  },
+);
+define(
+  "reports.setLayout",
+  doc.extend({ mode: z.enum(["free", "grid"]).optional(), snap: z.boolean().optional() }),
+  "Set report layout",
+  {
+    description: "Committed layout",
+    schema: ReportLayoutSchema,
+    notes: layoutNotes,
+    relatedCommands: ["blocks.setGeometry"],
+  },
+  "Changes layout mode and snapping",
+  { docId, mode: "grid" },
+  (context, { docId, ...patch }) => {
+    target(context, docId);
+    return apply(context, { type: "reportLayout", ...patch }).layout;
+  },
+);
+
+function column(context: Editor, input: z.output<typeof tableField>) {
+  target(context, input.docId);
+  const selected = find(context.draft.def, input.blockId);
+  if (selected.type !== "table" || !selected.columns.some(({ field }) => field === input.fieldId))
+    throw new CommandError("not_found", "Column is not in this table.");
+  return selected;
+}
+define(
+  "columns.setProperties",
+  tableField.extend({
+    properties: z.strictObject({
+      label: z.string().max(200).optional(),
+      width: z.number().int().min(MIN_COLUMN_WIDTH).max(MAX_COLUMN_WIDTH).nullable().optional(),
+      format: ColumnFormatSchema.nullable().optional(),
+      align: z.enum(COLUMN_ALIGNS).nullable().optional(),
+    }),
+  }),
+  "Format a table column",
+  reportBlockResult,
+  "Sets header, alignment, format or logical pixel width. Null restores the default.",
+  { ...fieldExample, properties: { width: 180 } },
+  (context, input) => {
+    const patch = Object.fromEntries(
+      Object.entries(input.properties).map(([key, value]) => [key, value ?? undefined]),
+    );
+    return replace(context, setColumn(column(context, input), input.fieldId, patch));
+  },
+);
+define(
+  "columns.reorder",
+  tableField.extend({ index: z.number().int().nonnegative() }),
+  "Move a table column",
+  reportBlockResult,
+  "Moves the named column to a zero-based index",
+  { ...fieldExample, index: 0 },
+  (context, input) =>
+    replace(context, moveToIndex(column(context, input), "columns", input.fieldId, input.index)),
+);
+
+for (const [id, prompts] of [
+  ["reports.setFilters", false],
+  ["reports.setPrompts", true],
+] as const) {
+  define(
+    id,
+    doc.extend({ filters: z.array(ReportFilterSchema).max(MAX_REPORT_FILTERS) }),
+    prompts ? "Set report prompts" : "Set report filters",
+    { description: "Committed filters", schema: z.array(ReportFilterSchema), notes: fieldNotes },
+    "Replaces filters of the selected kind",
+    { docId, filters: [] },
+    (context, input) => {
+      target(context, input.docId);
+      if (input.filters.some((filter) => !!filter.prompt !== prompts))
+        throw new CommandError(
+          "invalid_input",
+          prompts ? "All entries must include prompt settings." : "Supply fixed filters.",
+        );
+      const filters = [
+        ...context.draft.def.filters.filter((filter) => !!filter.prompt !== prompts),
+        ...input.filters,
+      ];
+      validateFields(
+        context,
+        filters.map(({ field }) => field),
+      );
+      if (
+        filters.length > MAX_REPORT_FILTERS ||
+        new Set(filters.map(({ id }) => id)).size !== filters.length
+      )
+        throw new CommandError("invalid_input", "Filters exceed the limit or repeat an ID.");
+      return apply(context, { type: "filters", filters }).filters;
+    },
+  );
+}
+view(
+  "reports.setZoom",
+  doc.extend({ zoom: z.enum(["fit", "actual"]) }),
+  "Zoom the report",
+  { description: "Zoom setting", schema: z.object({ zoom: z.enum(["fit", "actual"]) }) },
+  "Changes the displayed zoom",
+  { docId, zoom: "fit" },
+  (context, input) => {
+    target(context, input.docId);
+    flushSync(() => context.zoom(input.zoom === "fit" ? "fit" : 1));
+    return { zoom: input.zoom };
+  },
+);
+reading(
+  "reports.setAnswers",
+  doc.extend({ answers: RunAnswersSchema }),
+  "Answer report prompts",
+  { description: "Applied answers", schema: RunAnswersSchema },
+  "Changes Reading parameters",
+  { docId, answers: {} },
+  (context, input) => {
+    target(context, input.docId);
+    if (!context.setAnswers) throw new CommandError("context_unavailable", "Switch to Reading.");
+    flushSync(() => context.setAnswers?.(input.answers));
+    return input.answers;
+  },
+);
+reading(
+  "reports.drill",
+  block.extend({
+    fieldId: z.string().optional(),
+    value: FilterValueSchema.optional(),
+    row: z.record(z.string(), FilterValueSchema.nullable()).default({}),
+    depth: z.number().int().nonnegative().optional(),
+  }),
+  "Drill into a value or up to an ancestor",
+  {
+    description: "Current drill state",
+    schema: z
+      .object({
+        hierarchyId: z.string(),
+        field: z.string(),
+        startIndex: z.number(),
+        steps: z.array(
+          z.object({
+            value: FilterValueSchema.nullable(),
+            filters: z.array(z.object({ field: z.string(), value: FilterValueSchema })),
+          }),
+        ),
+      })
+      .nullable(),
+  },
+  "Changes the visible hierarchy context",
+  { ...example, fieldId: "region", value: "West" },
+  (context, input) => {
+    target(context, input.docId);
+    if (!context.setDrill) throw new CommandError("context_unavailable", "Switch to Reading.");
+    const current = context.drills?.[input.blockId] ?? null;
+    const original = find(context.definition, input.blockId);
+    const queries = blockQueries(original, context.definition, context.model, {
+      answers: context.answers,
+      drill: current,
+    });
+    const next =
+      input.depth !== undefined
+        ? current && drillUp(current, input.depth)
+        : input.fieldId && input.value !== undefined
+          ? drillInto(
+              current,
+              queries.kind === "ready" ? queries.block : original,
+              input.fieldId,
+              input.value,
+              input.row,
+              context.model,
+            )
+          : current;
+    flushSync(() => context.setDrill?.(input.blockId, next));
+    return next;
+  },
+);
+refreshReport(
+  "reports.refresh",
+  doc,
+  "Refresh report data",
+  {
+    description: "Published refresh outcomes",
+    schema: z.object({
+      refreshed: z.literal(true),
+      failedBlockIds: z.array(z.string()).optional(),
+    }),
+  },
+  "Recalculates the whole report and publishes its outcomes together",
+  { docId },
+  (context, input) => {
+    target(context, input.docId);
+    return context.refresh();
+  },
+);
+view(
+  "reports.results",
+  block,
+  "Read block results for the current report",
+  {
+    description: "Matching block query results or status",
+    schema: z.union([
+      z.object({ state: z.literal("ready"), results: z.record(z.string(), QueryResultSchema) }),
+      z.object({ state: z.literal("superseded") }),
+      z.object({ state: z.literal("pending") }),
+      z.object({ kind: z.literal("incomplete"), block: BlockSchema, needs: z.array(z.string()) }),
+      z.object({ kind: z.literal("waiting"), block: BlockSchema, prompts: z.array(z.string()) }),
+      z.object({ kind: z.literal("invalid"), block: BlockSchema, message: z.string() }),
+    ]),
+    relatedCommands: ["reports.inspectDraft", "reports.inspectRendering"],
+  },
+  "Reads every result part for the current draft, prompt answers and drill",
+  example,
+  async (context, input) => {
+    target(context, input.docId);
+    const selected = find(context.definition, input.blockId);
+    const q = blockQueries(selected, context.definition, context.model, {
+      answers: context.answers,
+      drill: context.drills?.[input.blockId] ?? null,
+    });
+    if (q.kind !== "ready") return q;
+    const override = context.refreshView.blockState(q.specs);
+    if (override?.status === "error") throw override.error;
+    if (override?.status === "pending") return { state: "pending" };
+    if (override?.status === "success") return { state: "ready", results: override.results };
+    const results = await Promise.all(
+      queryParts(q.specs).map(async ([name, spec]) => [
+        name,
+        await context.qc.fetchQuery(
+          previewOptions(context.modelId, spec, context.refreshView.scope),
+        ),
+      ]),
+    );
+    const current = reportView.get();
+    if (
+      current?.docId !== context.docId ||
+      current.definition !== context.definition ||
+      current.answers !== context.answers ||
+      current.drills !== context.drills ||
+      current.model !== context.model ||
+      current.refreshView !== context.refreshView
+    )
+      return { state: "superseded" };
+    return { state: "ready", results: Object.fromEntries(results) };
+  },
+);
+
+reading(
+  "reports.inspectRendering",
+  block,
+  "Inspect a rendered table or crosstab",
+  {
+    description: "Rendered row counts and overflow",
+    schema: reportRenderingResult,
+    notes: [
+      "Switch to Reading and let the block render. Dimensions are CSS pixels. fullyVisibleRows counts rows that fit vertically in the current table viewport, excluding space behind the table header. Counts apply to rows rendered on the current page.",
+    ],
+    relatedCommands: ["reports.results", "blocks.setGeometry", "workspace.setMode"],
+  },
+  "Reads the browser layout for the current table",
+  example,
+  (context, input) => {
+    target(context, input.docId);
+    const selected = find(context.definition, input.blockId);
+    if (selected.type === "chart")
+      throw new CommandError("invalid_input", "Select a table or crosstab.");
+    return context.inspectRendering?.(input.blockId) ?? { state: "not_rendered" };
+  },
+);

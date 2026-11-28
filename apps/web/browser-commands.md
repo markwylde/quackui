@@ -1,0 +1,60 @@
+# Browser commands
+
+Open QuackUI in a browser and evaluate JavaScript in the page context.
+
+```js
+window.quack.help();
+await window.quack.invoke("example.unknown");
+```
+
+The first call returns the API version and command catalog. Pass a listed command ID to `help(id)` for its input schema, examples, result and effects. The second call demonstrates the structured error envelope with an unknown ID. A successful invocation returns `{ ok: true, value }`.
+
+Availability reflects the signed-in session and current workspace. Use IDs from inspection and list commands when building command inputs.
+
+## Report editing
+
+From a signed-in tab, discover the report and its fields before adding a table. Open an existing report in Editing or invoke `reports.create` with a model ID.
+
+```js
+const workspace = await window.quack.invoke("workspace.inspect");
+const docId = workspace.value.active;
+const fields = await window.quack.invoke("reports.fields", { docId });
+// Select the field IDs for the table in the order they should appear.
+const fieldIds = fields.value.slice(0, 2).map(({ id }) => id);
+const added = await window.quack.invoke("tables.add", { docId, fieldIds });
+```
+
+The editor shows the new block immediately. `reports.save` persists the draft, and `reports.undo` uses the same history as the ribbon. Run commands execute the saved revision.
+
+## Pending decisions
+
+Closing a dirty tab or requesting a deletion can return `{ state: "pending", operationId }` as the success value. Call `operations.inspect` with that ID to read the visible decision and its allowed choices. The user can answer in the browser, or the caller can invoke `decisions.answer` with the displayed `decisionId` and a `choice` ID. Inspect the operation again to read its final outcome. Recent completed operations are kept for inspection while the workspace remains open.
+
+For `sources.upload`, pass a browser `File` as the `file` input. `window.quack` uses the signed-in tab's access and existing validation.
+
+## Grouped edits and rendered rows
+
+Once `reports.create`, `workspace.open`, or `workspace.setMode` completes a report transition, the requested editor or reader is ready for its next command. If a transition returns a pending operation, wait for that operation to succeed. The editor-ready signal covers the draft and model fields. Queries load independently.
+
+Use `help("reports.applyEdits")` for the edit shapes and `help("blocks.setGeometry")` for grid and free-form dimensions. Detailed authoring help includes `resultSchema` for the success value and `relatedCommands` for finding IDs. A group validates the final draft and adds one undo step.
+
+```js
+const { value } = await window.quack.invoke("reports.applyEdits", {
+  docId,
+  edits: [
+    { type: "setMetadata", name: "Sales scorecard" },
+    {
+      type: "addBlock",
+      block: {
+        type: "table",
+        title: "Sales by region",
+        columns: fieldIds,
+        layout: { x: 0, y: 0, w: 560, h: 360 },
+      },
+    },
+  ],
+});
+const [blockId] = value.addedBlockIds;
+```
+
+After saving and switching to Reading, call `reports.inspectRendering` with `{ docId, blockId }`. The command reports horizontal and vertical overflow, and how many rows fit vertically on the current table page. A `not_rendered` result means the table is unavailable or its preview has yet to render.

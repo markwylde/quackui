@@ -1,0 +1,708 @@
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import {
+  MAX_QUERY_BATCH_REQUEST_BYTES,
+  MAX_QUERY_BATCH_SPECS,
+  type ModelDefinition,
+  QueryBatchResponseSchema,
+  type QueryResult,
+  type QuerySpecInput,
+  QuerySpecSchema,
+} from "@quackui/shared";
+import { createWebServer } from "../../web/server.ts";
+import { HttpError } from "../src/http.ts";
+import { QueryService, runQueryWorker, workerStats } from "../src/query/service.ts";
+import {
+  createUser,
+  makeDb,
+  reviewAll,
+  type SourcesApp,
+  sourceByPath,
+  startSourcesApp,
+} from "./fixtures.ts";
+import { hasDb, readJson } from "./harness.ts";
+
+const D = (t: string, c: string) => `d:retail.main.${t}.${c}`;
+const M = (t: string, c: string, a: string) => `m:retail.main.${t}.${c}.${a}`;
+const category = D("dim_product", "category");
+const year = D("dim_date", "year");
+const salesQty = M("sales", "quantity", "sum");
+const S = (x: QuerySpecInput) => QuerySpecSchema.parse(x);
+const threads = () => readdirSync("/proc/self/task").length;
+
+async function code(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+    return "ok";
+  } catch (e) {
+    return e instanceof HttpError ? e.code : String(e);
+  }
+}
+
+async function until(condition: () => boolean) {
+  for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10);
+  expect(condition()).toBe(true);
+}
+
+describe.skipIf(!hasDb)("query engine API", () => {
+  let app: SourcesApp;
+  let viewer: string;
+  let retailModel: string;
+  let shopModel: string;
+  let shopSource: { id: string };
+  const shopFile = () => join(app.dataDir, "shop.duckdb");
+
+  const run = (id: string, body: unknown, cookie = viewer) =>
+    app.req(`/api/models/${id}/query`, { json: body, cookie });
+
+  async function createModel(name: string, sourceId: string) {
+    const d = await readJson(
+      await app.req("/api/models/draft", { json: { sources: [{ sourceId }] }, cookie: app.admin }),
+    );
+    const r = await app.req("/api/models", {
+      json: { name, sources: d.sources, definition: reviewAll(d.definition) as ModelDefinition },
+      cookie: app.admin,
+    });
+    expect(r.status).toBe(201);
+    return (await readJson(r)).model.id as string;
+  }
+
+  beforeAll(async () => {
+    app = await startSourcesApp();
+    await makeDb(join(app.dataDir, "shop.duckdb"), [
+      // kind_id is not declared unique: the join relies on the statistics.
+      "CREATE TABLE dim_kind (kind_id INTEGER, kind_name VARCHAR)",
+      "CREATE TABLE fact_sale (sale_id INTEGER PRIMARY KEY, kind_id INTEGER, amount DOUBLE)",
+      "INSERT INTO dim_kind VALUES (1, 'a'), (2, 'b')",
+      "INSERT INTO fact_sale VALUES (1, 1, 10), (2, 2, 20), (3, 2, 5)",
+    ]);
+    await app.sources.run();
+    viewer = await createUser(app, "viewer");
+    retailModel = await createModel(
+      "Retail",
+      (await sourceByPath(app, "samples/retail.duckdb")).id,
+    );
+    shopSource = await sourceByPath(app, "shop.duckdb");
+    shopModel = await createModel("Shop", shopSource.id);
+  });
+  afterAll(() => app.close());
+
+  const service = (over: Partial<SourcesApp["config"]["query"]> = {}) =>
+    new QueryService(app.sql, { ...app.config.query, ...over }, app.sources);
+  const batchPath = () => `/api/models/${retailModel}/query/batch`;
+  const batchBody = (specs = [S({ measures: [salesQty] })]) => ({
+    expectedModelVersion: 1,
+    specs,
+  });
+  const batch = (body = batchBody()) => app.req(batchPath(), { json: body, cookie: viewer });
+
+  test("report batch enforces access, model version and spec count", async () => {
+    expect((await app.req(batchPath(), { json: batchBody() })).status).toBe(401);
+    expect(
+      (
+        await app.req(batchPath(), {
+          json: batchBody(),
+          cookie: viewer,
+          headers: { origin: "https://unrelated.example" },
+        })
+      ).status,
+    ).toBe(403);
+    const mismatch = await batch({ ...batchBody(), expectedModelVersion: 2 });
+    expect(mismatch.status).toBe(409);
+    expect((await readJson(mismatch)).error).toMatchObject({
+      code: "model_version_mismatch",
+      details: { currentVersion: 1 },
+    });
+    expect(
+      (
+        await batch(
+          batchBody(
+            Array.from({ length: MAX_QUERY_BATCH_SPECS + 1 }, () => S({ measures: [salesQty] })),
+          ),
+        )
+      ).status,
+    ).toBe(400);
+    expect((await batch(batchBody([]))).status).toBe(400);
+  });
+
+  test("report batch rejects oversized JSON before parsing fixed-length or streamed bodies", async () => {
+    const bytes = new Uint8Array(MAX_QUERY_BATCH_REQUEST_BYTES + 1).fill(32);
+    for (const body of [
+      bytes,
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < bytes.length; i += 64 * 1024) {
+            controller.enqueue(bytes.subarray(i, i + 64 * 1024));
+          }
+          controller.close();
+        },
+      }),
+    ]) {
+      const res = await app.req(batchPath(), {
+        method: "POST",
+        body,
+        cookie: viewer,
+        headers: { "content-type": "application/json" },
+      });
+      expect(res.status).toBe(413);
+      expect((await readJson(res)).error.code).toBe("too_large");
+    }
+  });
+
+  test("report batch uses fresh ordered results alongside multiple local errors", async () => {
+    const qty = S({ measures: [salesQty] });
+    await run(retailModel, { spec: qty });
+    expect((await readJson(await run(retailModel, { spec: qty }))).cached).toBe(true);
+    const res = await batch(
+      batchBody([
+        S({ measures: ["bad-one"] }),
+        qty,
+        S({ dimensions: [year] }),
+        S({ measures: ["bad-two"] }),
+      ]),
+    );
+    expect(res.status).toBe(200);
+    const parsed = QueryBatchResponseSchema.parse(await readJson(res));
+    expect(parsed.outcomes).toMatchObject([
+      { error: { code: "invalid_query" } },
+      { result: { cached: false, modelVersion: 1, columns: [{ id: salesQty }] } },
+      { result: { cached: false, modelVersion: 1, columns: [{ id: year }] } },
+      { error: { code: "invalid_query" } },
+    ]);
+    for (const outcome of parsed.outcomes) {
+      if ("result" in outcome) expect(parsed.completedAt >= outcome.result.ranAt).toBe(true);
+    }
+  });
+
+  test("report batch distinguishes per-query and combined result sizes", async () => {
+    const spec = S({ measures: [salesQty] });
+    const wide = S({ dimensions: [D("dim_product", "product_name")] });
+    const local = QueryBatchResponseSchema.parse(
+      JSON.parse(
+        await service({ maxResultBytes: 50 }).runBatch(retailModel, batchBody([spec, wide])),
+      ),
+    );
+    expect(local.outcomes).toMatchObject([
+      { result: { rowCount: 1 } },
+      { error: { code: "query_too_large" } },
+    ]);
+    const sample = JSON.parse(await service().runBatch(retailModel, batchBody([spec])));
+    const limit = Buffer.byteLength(JSON.stringify(sample)) + 20;
+    const svc = service({ batchMaxResultBytes: limit });
+    expect(
+      await svc.runBatch(retailModel, batchBody([spec, spec])).catch((error) => error),
+    ).toMatchObject({
+      code: "batch_result_too_large",
+      details: { limitBytes: limit, largest: [{ index: 0 }, { index: 1 }] },
+    });
+  });
+
+  test("report batch rejects a source replacement or changed WAL between queries", async () => {
+    const file = join(app.dataDir, "samples", "retail.duckdb");
+    const backup = `${file}.backup`;
+    const wal = `${file}.wal`;
+    const spec = S({ measures: [salesQty] });
+    for (const change of [
+      () => {
+        renameSync(file, backup);
+        copyFileSync(backup, file);
+      },
+      () => writeFileSync(wal, "changed WAL"),
+    ]) {
+      const svc = service();
+      const execute = svc.execute.bind(svc);
+      const spy = spyOn(svc, "execute").mockImplementation(async (...args) => {
+        const result = await execute(...args);
+        change();
+        return result;
+      });
+      try {
+        expect(await code(svc.runBatch(retailModel, batchBody([spec, spec])))).toBe(
+          "source_changed",
+        );
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        if (await Bun.file(backup).exists()) renameSync(backup, file);
+        rmSync(wal, { force: true });
+      }
+    }
+  });
+
+  test("public batch route allows slow requests, then enforces deadline and disconnect cancellation", async () => {
+    const proxy = createWebServer({ apiUrl: app.base, staticDir: app.dataDir, port: 0 });
+    const origin = `http://127.0.0.1:${proxy.port}`;
+    const send = (signal?: AbortSignal) =>
+      fetch(`${origin}${batchPath()}`, {
+        method: "POST",
+        headers: { origin, cookie: viewer, "content-type": "application/json" },
+        body: JSON.stringify(batchBody()),
+        signal,
+      });
+    const previousTimeout = app.config.query.batchTimeoutMs;
+    const execute = app.queries.execute.bind(app.queries);
+    const spy = spyOn(app.queries, "execute");
+    try {
+      spy.mockImplementationOnce(async (...args) => {
+        await Bun.sleep(10_200);
+        return execute(...args);
+      });
+      expect((await send()).status).toBe(200);
+
+      spy.mockImplementation((loaded, compiled, signal) =>
+        execute(
+          loaded,
+          { ...compiled, sql: "SELECT sum(sin(i)) FROM range(10000000000) t(i)" },
+          signal,
+        ),
+      );
+      app.config.query.batchTimeoutMs = 300;
+      const timed = await send();
+      expect(timed.status).toBe(504);
+      expect((await readJson(timed)).error.code).toBe("query_timeout");
+      expect(app.queries.limiter.running).toBe(0);
+      app.config.query.batchTimeoutMs = previousTimeout;
+
+      const slots = Array.from({ length: app.config.query.concurrency });
+      for (const queued of [false, true]) {
+        const releases = queued
+          ? await Promise.all(slots.map(() => app.queries.limiter.acquire()))
+          : [];
+        try {
+          const ctl = new AbortController();
+          const pending = send(ctl.signal).catch(() => null);
+          await until(() =>
+            queued ? app.queries.limiter.queued === 1 : app.queries.limiter.running === 1,
+          );
+          ctl.abort();
+          expect(await pending).toBeNull();
+          await until(() =>
+            queued ? app.queries.limiter.queued === 0 : app.queries.limiter.running === 0,
+          );
+        } finally {
+          for (const release of releases) release();
+        }
+      }
+    } finally {
+      app.config.query.batchTimeoutMs = previousTimeout;
+      spy.mockRestore();
+      proxy.stop(true);
+    }
+  }, 30_000);
+
+  test("a report batch that becomes busy partway preserves Retry-After", async () => {
+    const spy = spyOn(app.queries, "execute");
+    const execute = QueryService.prototype.execute.bind(app.queries);
+    spy.mockImplementationOnce(execute).mockRejectedValueOnce(new HttpError(503, "busy", "Busy"));
+    try {
+      const spec = S({ measures: [salesQty] });
+      const res = await batch(batchBody([spec, spec]));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("5");
+      expect(await readJson(res)).toEqual({
+        error: {
+          code: "busy",
+          message: "Busy",
+          details: { queryIndex: 1 },
+        },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("the report batch deadline also covers pending model metadata", async () => {
+    const svc = service({ batchTimeoutMs: 50 });
+    const gate = Promise.withResolvers<never>();
+    const load = spyOn(svc, "load").mockReturnValue(gate.promise);
+    try {
+      expect(await code(svc.runBatch(retailModel, batchBody()))).toBe("query_timeout");
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(svc.limiter.running).toBe(0);
+    } finally {
+      gate.reject(new Error("Metadata lookup ended"));
+      load.mockRestore();
+    }
+  });
+
+  test("a viewer runs a query: typed columns, rows, SQL; the repeat is cached", async () => {
+    await app.sql`DELETE FROM query_cache`;
+    const body = { spec: { dimensions: [year], measures: [salesQty] } };
+    const r = await run(retailModel, body);
+    expect(r.status).toBe(200);
+    const first = (await readJson(r)) as QueryResult;
+    expect(first.columns.map((c) => [c.id, c.role, c.kind])).toEqual([
+      [year, "dimension", "number"],
+      [salesQty, "measure", "number"],
+    ]);
+    expect(first.columns[0]?.type).toBe("SMALLINT");
+    expect(first.rows.length).toBe(3);
+    expect(first.rows.every((row) => row.every((v) => typeof v === "number"))).toBe(true);
+    expect(first.cached).toBe(false);
+    expect(first.truncated).toBe(false);
+    expect(first.sql).toContain("WITH p0 AS");
+    expect(first.modelVersion).toBe(1);
+    const second = (await readJson(await run(retailModel, body))) as QueryResult;
+    expect(second.cached).toBe(true);
+    expect(second.rows).toEqual(first.rows);
+    expect(second.columns).toEqual(first.columns);
+    const refreshed = (await readJson(
+      await run(retailModel, { ...body, cache: "refresh" }),
+    )) as QueryResult;
+    expect(refreshed.cached).toBe(false);
+  });
+
+  test("access: anonymous 401, foreign origin 403, unknown model 404", async () => {
+    const body = { spec: { measures: [salesQty] } };
+    expect((await app.req(`/api/models/${retailModel}/query`, { json: body })).status).toBe(401);
+    expect(
+      (
+        await app.req(`/api/models/${retailModel}/query`, {
+          json: body,
+          cookie: viewer,
+          headers: { origin: "http://evil.example" },
+        })
+      ).status,
+    ).toBe(403);
+    expect((await run(crypto.randomUUID(), body)).status).toBe(404);
+  });
+
+  test("malformed bodies are bad_request; semantic problems are invalid_query", async () => {
+    const bad = await run(retailModel, { spec: { measures: "nope" } });
+    expect(bad.status).toBe(400);
+    expect((await readJson(bad)).error.code).toBe("bad_request");
+    const invalid = await run(retailModel, {
+      spec: { dimensions: ["d:web.main.sessions.device"], measures: [salesQty, "m:nope"] },
+    });
+    expect(invalid.status).toBe(400);
+    const err = (await readJson(invalid)).error;
+    expect(err.code).toBe("invalid_query");
+    expect(err.details.problems.map((p: { itemId: string }) => p.itemId)).toContain("m:nope");
+  });
+
+  test("preview returns SQL without running or caching", async () => {
+    await app.sql`DELETE FROM query_cache`;
+    const r = await app.req(`/api/models/${retailModel}/query/sql`, {
+      json: {
+        spec: {
+          dimensions: [category],
+          measures: [salesQty, M("returns", "return_quantity", "sum")],
+        },
+      },
+      cookie: viewer,
+    });
+    expect(r.status).toBe(200);
+    const body = await readJson(r);
+    expect(body.sql.match(/\bp\d AS \(/g)).toHaveLength(2);
+    expect(body.rows).toBeUndefined();
+    const [{ n }] = await app.sql`SELECT count(*)::int AS n FROM query_cache`;
+    expect(n).toBe(0);
+  });
+
+  test("equivalent specs share a cache entry; TTL 0 and oversize results aren't cached", async () => {
+    await app.sql`DELETE FROM query_cache`;
+    const f1 = { field: category, op: "in", values: ["Toys", "Home"] };
+    const f2 = { field: year, op: "gte", values: [2024] };
+    await run(retailModel, {
+      spec: { dimensions: [category], measures: [salesQty], filters: [f1, f2] },
+    });
+    const again = await readJson(
+      await run(retailModel, {
+        spec: {
+          dimensions: [category],
+          measures: [salesQty],
+          filters: [f2, { ...f1, values: ["Home", "Toys", "Home"] }],
+        },
+      }),
+    );
+    expect(again.cached).toBe(true);
+
+    await app.sql`DELETE FROM query_cache`;
+    const spec = { dimensions: [category], measures: [salesQty] };
+    const off = service({ cacheTtlMs: 0 });
+    expect((await off.run(retailModel, S(spec))).cached).toBe(false);
+    expect((await off.run(retailModel, S(spec))).cached).toBe(false);
+    await service({ cacheMaxBytes: 10 }).run(retailModel, S(spec));
+    const [{ n }] = await app.sql`SELECT count(*)::int AS n FROM query_cache`;
+    expect(n).toBe(0);
+  });
+
+  test("a data change invalidates the cache even before a rescan", async () => {
+    const spec = { dimensions: [], measures: ["m:shop.main.fact_sale.amount.sum"] };
+    const a = (await readJson(await run(shopModel, { spec }))) as QueryResult;
+    expect(a.rows).toEqual([[35]]);
+    expect(((await readJson(await run(shopModel, { spec }))) as QueryResult).cached).toBe(true);
+    await makeDb(shopFile(), ["INSERT INTO fact_sale VALUES (4, 1, 100)"]);
+    const b = (await readJson(await run(shopModel, { spec }))) as QueryResult;
+    expect(b.cached).toBe(false);
+    expect(b.rows).toEqual([[135]]);
+    const fresh = QueryBatchResponseSchema.parse(
+      JSON.parse(await service().runBatch(shopModel, batchBody([S(spec), S(spec)]))),
+    );
+    expect(fresh.outcomes).toMatchObject([
+      { result: { rows: [[135]], cached: false } },
+      { result: { rows: [[135]], cached: false } },
+    ]);
+  });
+
+  test("a result whose file changed while it ran is returned but not cached", async () => {
+    await app.sql`DELETE FROM query_cache`;
+    class Racy extends QueryService {
+      calls = 0;
+      protected override async fileState(loaded: Parameters<QueryService["fileState"]>[0]) {
+        const state = await super.fileState(loaded);
+        return this.calls++ === 0 ? state : state.map((s) => [...s.slice(0, 4), 1]);
+      }
+    }
+    const racy = new Racy(app.sql, app.config.query, app.sources);
+    const r = await racy.run(retailModel, S({ dimensions: [], measures: [salesQty] }));
+    expect(r.rows.length).toBe(1);
+    const [{ n }] = await app.sql`SELECT count(*)::int AS n FROM query_cache`;
+    expect(n).toBe(0);
+  });
+
+  test("purge removes expired entries and trims to the total size", async () => {
+    await app.sql`DELETE FROM query_cache`;
+    const put = (key: string, bytes: number, expires: string, created: string) => app.sql`
+      INSERT INTO query_cache (key, model_id, model_version, result, bytes, created_at, expires_at)
+      VALUES (${key}, ${retailModel}, 1, '{}'::jsonb, ${bytes}, now() + ${created}::interval, now() + ${expires}::interval)`;
+    await put("old", 10, "-1 minute", "-2 hours");
+    await put("a", 600, "1 hour", "-3 minutes");
+    await put("b", 600, "1 hour", "-2 minutes");
+    await put("c", 600, "1 hour", "-1 minutes");
+    const out = await service({ cacheTotalBytes: 1300 }).purge();
+    expect(out).toEqual({ expired: 1, trimmed: 1 });
+    const keys = (await app.sql`SELECT key FROM query_cache ORDER BY key`).map(
+      (r: { key: string }) => r.key,
+    );
+    expect(keys).toEqual(["b", "c"]);
+  });
+
+  test("source_not_ready comes before model_needs_review; a broken key needs review", async () => {
+    const spec = { spec: { measures: ["m:shop.main.fact_sale.amount.sum"] } };
+    await app.sql`UPDATE sources SET status = 'error', fingerprint = 'x' WHERE id = ${shopSource.id}`;
+    let r = await run(shopModel, spec);
+    expect([r.status, (await readJson(r)).error.code]).toEqual([409, "source_not_ready"]);
+    await app.sql`UPDATE sources SET status = 'pending' WHERE id = ${shopSource.id}`;
+    await app.sources.run();
+    r = await run(shopModel, spec);
+    expect(r.status).toBe(200);
+
+    // A duplicate key: the data-only change keeps the fingerprint, but the join is unsafe now.
+    await makeDb(shopFile(), ["INSERT INTO dim_kind VALUES (2, 'b again')"]);
+    await app.sources.run();
+    r = await run(shopModel, {
+      spec: {
+        dimensions: ["d:shop.main.dim_kind.kind_name"],
+        measures: ["m:shop.main.fact_sale.amount.sum"],
+      },
+    });
+    const err = (await readJson(r)).error;
+    expect([r.status, err.code]).toEqual([409, "model_needs_review"]);
+    expect(err.details.problems.map((p: { code: string }) => p.code)).toContain(
+      "join_target_not_unique",
+    );
+
+    await app.sql`UPDATE sources SET fingerprint = 'changed' WHERE id = ${shopSource.id}`;
+    r = await run(shopModel, spec);
+    expect((await readJson(r)).error.details.changes).toEqual([
+      { alias: "shop", sourceId: shopSource.id, reason: "schema_changed" },
+    ]);
+  });
+
+  test("timeouts answer 504 and free the slot; later queries still run", async () => {
+    const quick = service({ timeoutMs: 30 });
+    expect(
+      await code(quick.run(retailModel, S({ dimensions: [category], measures: [salesQty] }))),
+    ).toBe("query_timeout");
+    expect(quick.limiter.running).toBe(0);
+    const ok = await service({ cacheTtlMs: 0 }).run(
+      retailModel,
+      S({
+        measures: [salesQty],
+        dimensions: [],
+      }),
+    );
+    expect(ok.rows.length).toBe(1);
+  });
+
+  test("a full queue answers busy at once; an aborted caller frees its place", async () => {
+    const until = async (cond: () => boolean) => {
+      for (let i = 0; i < 500 && !cond(); i++) await Bun.sleep(10);
+      expect(cond()).toBe(true);
+    };
+    const spec = S({ dimensions: [category], measures: [salesQty] });
+
+    const one = service({ concurrency: 1, queue: 0, cacheTtlMs: 0 });
+    const release = await one.limiter.acquire();
+    expect(await code(one.run(retailModel, spec))).toBe("busy");
+    release();
+
+    const queued = service({ concurrency: 1, queue: 1, cacheTtlMs: 0 });
+    const hold = await queued.limiter.acquire();
+    const ctl = new AbortController();
+    const waiting = queued.run(retailModel, spec, { signal: ctl.signal });
+    await until(() => queued.limiter.queued === 1);
+    ctl.abort();
+    expect(await code(waiting)).toBe("cancelled");
+    expect(queued.limiter.queued).toBe(0);
+    hold();
+    expect(queued.limiter.running).toBe(0);
+
+    // Aborting a running query stops it and frees the slot.
+    const slowSpec = S({
+      dimensions: [D("dim_product", "product_name"), D("dim_customer", "last_name")],
+      measures: [salesQty],
+    });
+    const ctl2 = new AbortController();
+    const live = queued.run(retailModel, slowSpec, { signal: ctl2.signal });
+    await until(() => queued.limiter.running === 1);
+    ctl2.abort();
+    expect(["cancelled", "ok"]).toContain(await code(live));
+    expect(queued.limiter.running).toBe(0);
+  });
+
+  test("a queued query gives up at its deadline; an already-aborted signal never runs", async () => {
+    const svc = service({ concurrency: 1, queue: 1, timeoutMs: 150, cacheTtlMs: 0 });
+    const hold = await svc.limiter.acquire();
+    const started = performance.now();
+    expect(await code(svc.run(retailModel, S({ measures: [salesQty] })))).toBe("query_timeout");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(svc.limiter.queued).toBe(0);
+    hold();
+
+    const ctl = new AbortController();
+    ctl.abort();
+    const r = await runQueryWorker(
+      {
+        attachments: [],
+        sql: "SELECT 1",
+        params: [],
+        readRows: 2,
+        maxBytes: 1000,
+        memoryMb: 256,
+        threads: 1,
+      },
+      { timeoutMs: 10_000, signal: ctl.signal },
+    );
+    expect(r.ok ? "ok" : r.code).toBe("aborted");
+  });
+
+  test("the HTTP busy answer carries Retry-After", async () => {
+    const limiter = app.queries.limiter;
+    const releases: (() => void)[] = [];
+    for (let i = 0; i < app.config.query.concurrency; i++) releases.push(await limiter.acquire());
+    const body = { spec: { dimensions: [], measures: [salesQty] }, cache: "refresh" };
+    const waiters = Array.from({ length: app.config.query.queue }, () => run(retailModel, body));
+    while (limiter.queued < app.config.query.queue) await Bun.sleep(10);
+    const r = await run(retailModel, body);
+    expect(r.status).toBe(503);
+    expect(r.headers.get("retry-after")).toBe("5");
+    for (const release of releases) release();
+    expect((await Promise.all(waiters)).map((w) => w.status).every((st) => st === 200)).toBe(true);
+  }, 60_000);
+
+  test("source files are never modified by queries", async () => {
+    const file = join(app.dataDir, "samples", "retail.duckdb");
+    const before = {
+      hash: createHash("sha256").update(readFileSync(file)).digest("hex"),
+      mtime: statSync(file).mtimeMs,
+    };
+    await service({ cacheTtlMs: 0 }).run(
+      retailModel,
+      S({
+        dimensions: [category],
+        measures: [salesQty],
+      }),
+    );
+    expect(createHash("sha256").update(readFileSync(file)).digest("hex")).toBe(before.hash);
+    expect(statSync(file).mtimeMs).toBe(before.mtime);
+  });
+});
+
+describe("query worker", () => {
+  const job = (sql: string) => ({
+    attachments: [],
+    sql,
+    params: [],
+    readRows: 100,
+    maxBytes: 1_000_000,
+    memoryMb: 256,
+    threads: 2,
+  });
+
+  test("converts every value type", async () => {
+    const r = await runQueryWorker(
+      job(`SELECT true, 1::TINYINT, 9007199254740993::BIGINT, 42::UBIGINT, 1.5::DOUBLE, 'nan'::DOUBLE,
+                  12.34::DECIMAL(10,2), 123456789012345678.12::DECIMAL(38,2), DATE '2024-01-02',
+                  TIMESTAMP '2024-01-02 03:04:05.123456', TIMESTAMPTZ '2024-01-02 03:04:05+00', 'x', NULL::INTEGER`),
+      { timeoutMs: 30_000 },
+    );
+    if (!r.ok) throw new Error(r.error);
+    expect(r.rows).toEqual([
+      [
+        true,
+        1,
+        "9007199254740993",
+        42,
+        1.5,
+        "NaN",
+        12.34,
+        "123456789012345678.12",
+        "2024-01-02",
+        "2024-01-02T03:04:05.123456",
+        "2024-01-02T03:04:05Z",
+        "x",
+        null,
+      ],
+    ]);
+    expect(r.types.slice(0, 3)).toEqual(["BOOLEAN", "TINYINT", "BIGINT"]);
+  });
+
+  test("the byte budget counts UTF-8 and JSON escaping", async () => {
+    const r = await runQueryWorker(
+      { ...job("SELECT repeat(chr(10), 60)"), maxBytes: 100 },
+      { timeoutMs: 30_000 },
+    );
+    expect(r.ok ? "ok" : r.code).toBe("too_large");
+    const accented = await runQueryWorker(
+      { ...job("SELECT repeat('é', 60)"), maxBytes: 100 },
+      { timeoutMs: 30_000 },
+    );
+    expect(accented.ok ? "ok" : accented.code).toBe("too_large");
+  });
+
+  test("results over the byte budget are refused", async () => {
+    const r = await runQueryWorker(
+      { ...job("SELECT repeat('x', 1000) FROM range(100)"), maxBytes: 10_000 },
+      { timeoutMs: 30_000 },
+    );
+    expect(r.ok ? "ok" : r.code).toBe("too_large");
+  });
+
+  test("repeated timeouts stop the query and leave no threads behind", async () => {
+    const slow = job("SELECT count(*) FROM range(100000000000) a");
+    await runQueryWorker(job("SELECT 1"), { timeoutMs: 30_000 });
+    const baseline = threads();
+    const forced = workerStats.forcedTerminations;
+    for (let i = 0; i < 20; i++) {
+      const r = await runQueryWorker(slow, { timeoutMs: 100 });
+      expect(r.ok ? "ok" : r.code).toBe("timeout");
+    }
+    // Every worker stopped on interrupt (none needed a forced terminate, which leaks), and the
+    // thread count did not grow the way leaked DuckDB instances make it grow (~50 per worker).
+    expect(workerStats.forcedTerminations).toBe(forced);
+    // Threads from earlier tests may still be winding down; a leak would add ~1000 here.
+    await Bun.sleep(1000);
+    expect(threads()).toBeLessThan(baseline + 250);
+  }, 120_000);
+});

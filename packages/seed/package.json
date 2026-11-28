@@ -1,0 +1,23 @@
+{
+  "name": "@quackui/seed",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "quackui-seed": "./src/cli.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "bun test",
+    "generate": "bun src/cli.ts"
+  },
+  "dependencies": {
+    "@duckdb/node-api": "2.0.1-r.1"
+  },
+  "devDependencies": {
+    "@quackui/config": "workspace:*"
+  }
+}

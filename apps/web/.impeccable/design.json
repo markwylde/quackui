@@ -1,0 +1,671 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-26T00:00:00Z",
+  "title": "Design System: QuackUI",
+  "extensions": {
+    "colorMeta": {
+      "duck": {
+        "role": "primary",
+        "displayName": "Duck Yellow",
+        "tonalRamp": [
+          "#5c4300",
+          "#a87a00",
+          "#e2b21a",
+          "#f5c518",
+          "#ffd84d",
+          "#fbf1cc",
+          "#fff3c4",
+          "#fffbea"
+        ],
+        "dark": "#f5c518"
+      },
+      "duck-rule": {
+        "role": "primary",
+        "displayName": "Duck Rule",
+        "tonalRamp": [
+          "#5c4300",
+          "#a87a00",
+          "#e2b21a",
+          "#f5c518",
+          "#ffd84d",
+          "#fbf1cc",
+          "#fff3c4",
+          "#fffbea"
+        ],
+        "dark": "#e2b21a"
+      },
+      "duck-ink": {
+        "role": "primary",
+        "displayName": "Duck Ink",
+        "tonalRamp": [
+          "#5c4300",
+          "#a87a00",
+          "#e2b21a",
+          "#f5c518",
+          "#ffd84d",
+          "#fbf1cc",
+          "#fff3c4",
+          "#fffbea"
+        ],
+        "dark": "#f2cf57"
+      },
+      "duck-deep": {
+        "role": "primary",
+        "displayName": "Duck Deep",
+        "tonalRamp": [
+          "#5c4300",
+          "#a87a00",
+          "#e2b21a",
+          "#f5c518",
+          "#ffd84d",
+          "#fbf1cc",
+          "#fff3c4",
+          "#fffbea"
+        ],
+        "dark": "#f5d766"
+      },
+      "duck-tint": {
+        "role": "primary",
+        "displayName": "Duck Tint",
+        "tonalRamp": [
+          "#5c4300",
+          "#a87a00",
+          "#e2b21a",
+          "#f5c518",
+          "#ffd84d",
+          "#fbf1cc",
+          "#fff3c4",
+          "#fffbea"
+        ],
+        "dark": "#3a3112"
+      },
+      "duck-selected": {
+        "role": "primary",
+        "displayName": "Duck Selected",
+        "tonalRamp": [
+          "#5c4300",
+          "#a87a00",
+          "#e2b21a",
+          "#f5c518",
+          "#ffd84d",
+          "#fbf1cc",
+          "#fff3c4",
+          "#fffbea"
+        ],
+        "dark": "#2f2914"
+      },
+      "duck-hover": {
+        "role": "primary",
+        "displayName": "Duck Hover",
+        "tonalRamp": [
+          "#5c4300",
+          "#a87a00",
+          "#e2b21a",
+          "#f5c518",
+          "#ffd84d",
+          "#fbf1cc",
+          "#fff3c4",
+          "#fffbea"
+        ],
+        "dark": "#8a6d0c"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#f3efe8"
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Stone Canvas",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#161513"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Paper Surface",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#1f1d1a"
+      },
+      "chrome": {
+        "role": "neutral",
+        "displayName": "Chrome",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#262421"
+      },
+      "strip": {
+        "role": "neutral",
+        "displayName": "Tab Strip",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#1b1a17"
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#3a3732"
+      },
+      "line-soft": {
+        "role": "neutral",
+        "displayName": "Soft Rule",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#2e2b27"
+      },
+      "line-strip": {
+        "role": "neutral",
+        "displayName": "Strip Rule",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#34312c"
+      },
+      "field": {
+        "role": "neutral",
+        "displayName": "Field Border",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#4a4640"
+      },
+      "fg": {
+        "role": "neutral",
+        "displayName": "Ink Text",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#f1ede6"
+      },
+      "fg-2": {
+        "role": "neutral",
+        "displayName": "Text 2",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#ddd8cf"
+      },
+      "fg-3": {
+        "role": "neutral",
+        "displayName": "Text 3",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#c6c0b6"
+      },
+      "fg-4": {
+        "role": "neutral",
+        "displayName": "Text 4",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#aaa398"
+      },
+      "fg-muted": {
+        "role": "neutral",
+        "displayName": "Muted Text",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#8f897f"
+      },
+      "fg-faint": {
+        "role": "neutral",
+        "displayName": "Faint Text",
+        "tonalRamp": [
+          "#1c1b18",
+          "#3a3832",
+          "#5f5b52",
+          "#8c877b",
+          "#b5b1a6",
+          "#dad6cb",
+          "#f3f1ea",
+          "#faf9f5"
+        ],
+        "dark": "#6c675f"
+      },
+      "title": {
+        "role": "neutral",
+        "displayName": "Title Bar",
+        "tonalRamp": [
+          "#0f0e0d",
+          "#161513",
+          "#1b1a17",
+          "#1f1d1a",
+          "#262421",
+          "#2e2b27",
+          "#3a3732",
+          "#4a4640"
+        ],
+        "dark": "#0f0e0d"
+      },
+      "menu": {
+        "role": "neutral",
+        "displayName": "File Menu",
+        "tonalRamp": [
+          "#0f0e0d",
+          "#161513",
+          "#1b1a17",
+          "#1f1d1a",
+          "#262421",
+          "#2e2b27",
+          "#3a3732",
+          "#4a4640"
+        ],
+        "dark": "#1a1917"
+      },
+      "menu-active": {
+        "role": "neutral",
+        "displayName": "File Menu Active",
+        "tonalRamp": [
+          "#0f0e0d",
+          "#161513",
+          "#1b1a17",
+          "#1f1d1a",
+          "#262421",
+          "#2e2b27",
+          "#3a3732",
+          "#4a4640"
+        ],
+        "dark": "#2c2a26"
+      },
+      "warn-bg": {
+        "role": "status",
+        "displayName": "Warning Ground",
+        "dark": "#2d2612"
+      },
+      "ok": {
+        "role": "status",
+        "displayName": "Success",
+        "dark": "#6fd3a0"
+      },
+      "bad": {
+        "role": "status",
+        "displayName": "Error",
+        "dark": "#f39a8f"
+      },
+      "info": {
+        "role": "status",
+        "displayName": "Info",
+        "dark": "#8cc4ea"
+      }
+    },
+    "typographyMeta": {
+      "page-title": {
+        "displayName": "Page title",
+        "purpose": "File page h1."
+      },
+      "doc-title": {
+        "displayName": "Doc title",
+        "purpose": "Document header h1."
+      },
+      "preview-title": {
+        "displayName": "Preview title",
+        "purpose": "Preview aside heading."
+      },
+      "form-title": {
+        "displayName": "Form title",
+        "purpose": "FormPanel headings."
+      },
+      "panel-title": {
+        "displayName": "Panel title",
+        "purpose": "DocPanel 40px heading row."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "File pages, dialogs, inputs, buttons, File menu."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Preview rows and Start card descriptions."
+      },
+      "workspace": {
+        "displayName": "Workspace",
+        "purpose": "Ribbon, tabs, panes, status bar, grid headers."
+      },
+      "section-label": {
+        "displayName": "Section label",
+        "purpose": "11px uppercase 0.04em fg-4 heading of a pane, preview or Properties section; never a kicker."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Paths, SQL, identifiers."
+      }
+    },
+    "shadows": [
+      {
+        "name": "menu",
+        "value": "0 6px 20px rgb(0 0 0 / 0.14)",
+        "purpose": "Dropdown menus."
+      },
+      {
+        "name": "toast",
+        "value": "0 6px 20px rgb(0 0 0 / 0.2)",
+        "purpose": "Transient editor notice."
+      },
+      {
+        "name": "dialog",
+        "value": "0 24px 60px rgb(0 0 0 / 0.28)",
+        "purpose": "Modal dialogs over a 35% ink overlay."
+      },
+      {
+        "name": "palette",
+        "value": "0 18px 48px rgb(0 0 0 / 0.2)",
+        "purpose": "Search and command palette."
+      },
+      {
+        "name": "drawer",
+        "value": "0 8px 28px rgb(0 0 0 / 0.25)",
+        "purpose": "Side panes as drawers under 768px."
+      },
+      {
+        "name": "floating-group",
+        "value": "0 8px 24px rgb(0 0 0 / 0.18)",
+        "purpose": "Floating dockview groups."
+      },
+      {
+        "name": "rule-tab-active",
+        "value": "inset 0 2px 0 var(--color-accent-rule)",
+        "purpose": "Active document and pane tab top rule (a rule, not depth)."
+      },
+      {
+        "name": "rule-row-selected",
+        "value": "inset 0 0 0 1px var(--color-accent-rule)",
+        "purpose": "Selected grid row outline."
+      }
+    ],
+    "motion": [
+      {
+        "name": "color-transition",
+        "value": "color, background-color, border-color 150ms",
+        "purpose": "Button state changes (transition-colors)."
+      },
+      {
+        "name": "sash",
+        "value": "0.1s after a 0.3s delay",
+        "purpose": "Dockview sash highlight."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.01ms",
+        "purpose": "All transitions and animations under prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px",
+        "purpose": "Below: title bar search collapses to an icon."
+      },
+      {
+        "name": "md",
+        "value": "768px",
+        "purpose": "Below: File menu becomes a top strip, dockview becomes static with drawer panes, page padding 16px."
+      },
+      {
+        "name": "xl",
+        "value": "1280px",
+        "purpose": "Below: preview aside stacks under the list."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ink button for a page's main action.",
+      "html": "<button class=\"ds-btn-primary\">New report</button>",
+      "css": ".ds-btn-primary { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; display:inline-flex; align-items:center; height:32px; padding:0 14px; font-size:13px; font-weight:500; background:var(--color-ink, #1c1b18); color:var(--color-white, #fff); border:0; border-radius:2px; transition:background-color .15s; } .ds-btn-primary:hover { background:#292524; } .ds-btn-primary:focus-visible { outline:2px solid var(--color-accent-rule, #e2b21a); outline-offset:1px; }"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Secondary actions beside a primary.",
+      "html": "<button class=\"ds-btn-outline\">Duplicate</button>",
+      "css": ".ds-btn-outline { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; display:inline-flex; align-items:center; height:32px; padding:0 14px; font-size:13px; font-weight:500; background:var(--color-surface, #fff); color:var(--color-fg, #1c1b18); border:1px solid var(--color-field, #cfcabd); border-radius:2px; transition:background-color .15s; } .ds-btn-outline:hover { background:var(--color-hover, #f3f1ea); } .ds-btn-outline:focus-visible { outline:2px solid var(--color-accent-rule, #e2b21a); outline-offset:1px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "32px field with a duck focus outline.",
+      "html": "<input class=\"ds-input\" placeholder=\"Filter by name\">",
+      "css": ".ds-input { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; height:32px; width:240px; padding:0 10px; font-size:13px; color:var(--color-fg, #1c1b18); background:var(--color-surface, #fff); border:1px solid var(--color-field, #cfcabd); border-radius:2px; } .ds-input::placeholder { color:var(--color-fg-muted, #8c877b); } .ds-input:focus { border-color:var(--color-fg-4, #5f5b52); outline:2px solid rgb(245 197 24 / .6); outline-offset:0; }"
+    },
+    {
+      "name": "Badge",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Square status chip: a tint and its ink, no ring.",
+      "html": "<span class=\"ds-badge\">3 blocks</span> <span class=\"ds-badge ds-badge-ok\">Succeeded</span> <span class=\"ds-badge ds-badge-duck\">2</span>",
+      "css": ".ds-badge { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; display:inline-flex; align-items:center; height:20px; padding:0 6px; font-size:11px; font-weight:600; line-height:1; border-radius:2px; background:var(--color-chrome, #f3f1ea); color:var(--color-fg-3, #4a473f); } .ds-badge-ok { background:var(--color-ok-bg, #e6f3ea); color:var(--color-ok, #1e7a4c); } .ds-badge-duck { background:var(--color-tint, #fbf1cc); color:var(--color-accent-deep, #5c4300); }"
+    },
+    {
+      "name": "Ribbon",
+      "kind": "nav",
+      "refersTo": "ribbon-tab-row",
+      "description": "File button, tabs with a 3px duck underline, contextual tinted group.",
+      "html": "<div class=\"ds-ribbon\"><button class=\"ds-ribbon-file\">File</button><button class=\"ds-ribbon-tab\">Home</button><button class=\"ds-ribbon-tab is-on\">Insert</button><span class=\"ds-ribbon-ctx\"><span class=\"ds-ribbon-ctx-label\">Selected block</span><button class=\"ds-ribbon-tab\">Chart tools</button></span></div>",
+      "css": ".ds-ribbon { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; display:flex; align-items:stretch; height:32px; padding:0 6px; background:var(--color-surface, #fff); border-bottom:1px solid var(--color-line-soft, #ece9e1); font-size:12px; } .ds-ribbon-file { margin-right:4px; padding:0 16px; border:0; font:inherit; font-weight:600; background:var(--color-accent, #f5c518); color:#1c1b18; } .ds-ribbon-file:hover { background:var(--color-duck-300, #ffd84d); } .ds-ribbon-tab { padding:0 12px; border:0; background:none; font:inherit; color:var(--color-fg-2, #3a3832); } .ds-ribbon-tab:hover { background:var(--color-hover, #f3f1ea); } .ds-ribbon-tab.is-on { font-weight:600; color:var(--color-fg, #1c1b18); box-shadow:inset 0 -3px 0 var(--color-accent-rule, #e2b21a); } .ds-ribbon-ctx { display:flex; margin-left:10px; border-top:2px solid var(--color-accent-rule, #e2b21a); background:var(--color-tint, #fbf1cc); } .ds-ribbon-ctx-label { display:flex; align-items:center; padding:0 8px 0 10px; font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--color-accent-deep, #5c4300); } .ds-ribbon-ctx .ds-ribbon-tab { background:var(--color-surface, #fff); }"
+    },
+    {
+      "name": "Tab Strip",
+      "kind": "nav",
+      "refersTo": "tab-strip",
+      "description": "30px strip shared by document and pane tabs; the active tab carries a 2px duck top rule.",
+      "html": "<div class=\"ds-tabs\"><span class=\"ds-tab is-on\">Sales overview</span><span class=\"ds-tab\">Retail</span><span class=\"ds-tab\">retail.duckdb</span></div>",
+      "css": ".ds-tabs { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; display:flex; height:30px; background:var(--color-strip, #f2f0ea); border-bottom:1px solid var(--color-line-strip, #e2ded3); font-size:12px; } .ds-tab { display:flex; align-items:center; padding:0 12px; border-right:1px solid var(--color-line-strip, #e2ded3); color:var(--color-fg-3, #4a473f); cursor:default; } .ds-tab:hover { background:var(--color-hover, #f3f1ea); } .ds-tab.is-on { background:var(--color-surface, #fff); color:var(--color-fg, #1c1b18); font-weight:600; box-shadow:inset 0 2px 0 var(--color-accent-rule, #e2b21a); }"
+    },
+    {
+      "name": "File Menu",
+      "kind": "nav",
+      "refersTo": "file-menu",
+      "description": "230px dark backstage; the active item has a 3px duck inset rule.",
+      "html": "<nav class=\"ds-filemenu\"><a class=\"ds-fm-item\">Home</a><a class=\"ds-fm-item is-on\">Reports</a><a class=\"ds-fm-item\">Models</a></nav>",
+      "css": ".ds-filemenu { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; display:flex; flex-direction:column; width:230px; padding:12px 0; background:var(--color-menu, #2b2a26); font-size:13px; } .ds-fm-item { display:flex; align-items:center; height:38px; padding:0 18px; color:var(--color-menu-fg, #dedbd2); cursor:pointer; } .ds-fm-item:hover { background:var(--color-menu-active, #3d3b35); } .ds-fm-item.is-on { background:var(--color-menu-active, #3d3b35); color:var(--color-title-fg, #edebe4); font-weight:600; box-shadow:inset 3px 0 0 var(--color-accent, #f5c518); }"
+    },
+    {
+      "name": "Data Grid",
+      "kind": "custom",
+      "refersTo": "datagrid-row",
+      "description": "Bordered list with a chrome header; the selected row is duck-selected with a 1px duck-rule outline.",
+      "html": "<div class=\"ds-grid\"><div class=\"ds-grid-row ds-grid-head\"><span>Report</span><span>Model</span><span style=\"text-align:right\">Blocks</span></div><div class=\"ds-grid-row is-on\"><span>Sales overview</span><span>Retail</span><span style=\"text-align:right\">3</span></div><div class=\"ds-grid-row\"><span>Web funnel</span><span>Web</span><span style=\"text-align:right\">5</span></div></div>",
+      "css": ".ds-grid { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; border:1px solid var(--color-line, #dad6cb); background:var(--color-surface, #fff); font-size:13px; color:var(--color-fg, #1c1b18); font-variant-numeric:tabular-nums; } .ds-grid-row { display:grid; grid-template-columns:2fr 1fr 64px; column-gap:16px; padding:9px 14px; border-top:1px solid var(--color-line-soft, #ece9e1); } .ds-grid-row:hover { background:rgb(243 241 234 / .6); } .ds-grid-head { padding:8px 14px; border-top:0; background:var(--color-chrome, #f3f1ea); color:var(--color-fg-2, #3a3832); font-size:12px; font-weight:600; } .ds-grid-row.is-on { background:var(--color-selected, #fffbea); box-shadow:inset 0 0 0 1px var(--color-accent-rule, #e2b21a); }"
+    },
+    {
+      "name": "Pane Section",
+      "kind": "custom",
+      "refersTo": "pane-section",
+      "description": "Pane block with an 11px uppercase heading and 28px items.",
+      "html": "<div class=\"ds-pane\"><h3 class=\"ds-pane-label\">Chart</h3><button class=\"ds-pane-item is-on\">Net sales by region</button><button class=\"ds-pane-item\">Categories</button></div>",
+      "css": ".ds-pane { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; padding:10px 0; background:var(--color-surface, #fff); border-bottom:1px solid var(--color-line-soft, #ece9e1); } .ds-pane-label { margin:0 12px 6px; font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--color-fg-4, #5f5b52); } .ds-pane-item { display:flex; align-items:center; width:100%; height:28px; padding:0 12px; border:0; background:none; font:inherit; font-size:12px; text-align:left; color:var(--color-fg-2, #3a3832); } .ds-pane-item:hover { background:var(--color-hover, #f3f1ea); } .ds-pane-item.is-on { background:var(--color-selected, #fffbea); color:var(--color-fg, #1c1b18); font-weight:600; box-shadow:inset 2px 0 0 var(--color-accent-rule, #e2b21a); }"
+    },
+    {
+      "name": "Status Bar",
+      "kind": "custom",
+      "refersTo": "status-bar",
+      "description": "26px facts bar with tone dots and the Fit | Actual size toggle.",
+      "html": "<div class=\"ds-status\"><span>3 blocks</span><span><i class=\"ds-dot\"></i>Saved · revision 1</span><span style=\"flex:1\"></span><span class=\"ds-seg\"><b class=\"is-on\">Fit</b><b>Actual size</b></span><span>72%</span></div>",
+      "css": ".ds-status { font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif; display:flex; align-items:center; gap:16px; height:26px; padding:0 12px; background:var(--color-chrome, #f3f1ea); border-top:1px solid var(--color-line, #dad6cb); font-size:12px; color:var(--color-fg-2, #3a3832); font-variant-numeric:tabular-nums; } .ds-status > span { display:flex; align-items:center; gap:6px; } .ds-dot { width:7px; height:7px; border-radius:50%; background:var(--color-ok, #1e7a4c); } .ds-status > .ds-seg { gap:0; border:1px solid var(--color-field, #cfcabd); } .ds-seg b { height:20px; line-height:20px; padding:0 10px; font-weight:400; background:var(--color-surface, #fff); } .ds-seg b.is-on { background:var(--color-ink, #1c1b18); color:var(--color-white, #fff); font-weight:600; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Ledger Desk",
+    "overview": "QuackUI is one desktop document suite, not a site of pages. A dark title bar frames the window; File (a dark backstage menu) manages things; the workspace holds open documents as tabs in docked panes; commands live in one ribbon; a status bar states facts about the active document. The world is an office application built from warm stone paper, ink, and 1px rules, with one duck-yellow accent that does nothing but say *here*: the active tab, the active File page, the selection.\n\nDensity is a working tool's density: 12px workspace text, 11px labels, 13px body on File pages, tabular numerals everywhere numbers line up. Surfaces are flat and square; structure comes from rules and tone steps (canvas, surface, chrome, strip), never from cards floating on shadows. It refuses the SaaS sidebar-plus-cards dashboard.\n\nDark mode keeps the same shape: warm near-blacks step up from canvas to surface to chrome, text steps hold at least 4.5:1 on the surface, and the title bar and File menu stay the darkest layer so the window keeps its frame.",
+    "keyCharacteristics": [
+      "Warm stone neutrals and ink (#1c1b18); one duck-yellow accent.",
+      "Square corners (2px max on components, 0 on chrome) and 1px rules.",
+      "Dark title bar and dark File menu frame a light working area.",
+      "Ribbon, backstage File menu, docked panes and a status bar: Office-style desktop form.",
+      "Inter Variable throughout, 11 to 24px, weights 400/500/600 (700 only for the wordmark and the contextual tab label).",
+      "Flat: shadows only on menus, dialogs, the command palette and narrow-screen drawers."
+    ],
+    "rules": [
+      {
+        "name": "The Here Rule",
+        "body": "Duck yellow marks only where you are and what you chose: the active tab, the active File page, the selection, focus, and the File button. Everything else is stone and ink.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink Button Rule",
+        "body": "A page's main action is an ink button, not a yellow one. Yellow fill stays on the File button and the avatar.",
+        "section": "colors"
+      },
+      {
+        "name": "The Rule-Not-Fill Rule",
+        "body": "An active or selected state is shown with a 1 to 3px inset rule in duck-rule on a lighter ground, never by flooding the element in yellow.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two-Step Rule",
+        "body": "Workspace chrome is 12px, its labels 11px. Nothing in the docked workspace goes above 12px except document titles and report content.",
+        "section": "typography"
+      },
+      {
+        "name": "The Label-Is-The-Heading Rule",
+        "body": "The 11px uppercase label is a section's own heading inside a pane or preview; it is never a kicker set above another heading.",
+        "section": "typography"
+      },
+      {
+        "name": "The Shared Frame Rule",
+        "body": "Every File page uses FilePage, every list DataGrid, every preview the Preview* parts, every document DocBody/DocHeader/DocPanel. New pages compose these rather than restating their padding.",
+        "section": "layout"
+      },
+      {
+        "name": "The Only-What-Floats Rule",
+        "body": "A shadow means the thing is above the window: a menu, dialog, palette, drawer or floating group. Nothing that sits in the layout gets one.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** use the semantic tokens (canvas, surface, chrome, strip, line, fg-*) for new work; reach for the stone scale only inside existing report components.",
+      "**Do** mark active and selected states with a duck-rule inset rule: 2px top on tabs, 3px under the active ribbon tab and beside the active File item, 2px left on pane items, 1px around a selected grid row.",
+      "**Do** make the page's main action an ink primary button, with outline buttons beside it.",
+      "**Do** build File pages from FilePage, DataGrid and the Preview parts, and documents from DocBody, DocHeader and DocPanel, so padding stays 24/28/24/36 on pages and 20 by 24 in documents.",
+      "**Do** keep workspace chrome at 12px, labels at 11px, and set every column of numbers in tabular numerals.",
+      "**Do** use Lucide icons at 1.5 to 1.8 stroke: 26px in big ribbon commands and Start cards, 17px in the File menu, 13 to 15px elsewhere.",
+      "**Do** stack the preview under the list below 1280px and turn the File menu into a top strip and side panes into drawers below 768px."
+    ],
+    "donts": [
+      "**Don't** fill buttons, panels or banners with duck yellow; the yellow fill is for the File button and the avatar only.",
+      "**Don't** round corners past 2px or add a radius to window chrome.",
+      "**Don't** put a shadow on anything that sits in the layout; only menus, dialogs, the palette, drawers and floating groups float.",
+      "**Don't** build the SaaS sidebar-plus-cards dashboard: management lives in File, open work lives in tabs.",
+      "**Don't** add a second typeface or a heading above 24px in the app chrome.",
+      "**Don't** set an 11px uppercase label above a heading as a kicker; it is only ever the section's own heading.",
+      "**Don't** hard-code hex values in components; add or reuse a token so dark mode follows."
+    ]
+  }
+}

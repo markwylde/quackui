@@ -1,0 +1,142 @@
+import { SQL } from "bun";
+import { createRoutes, notFound } from "../src/app.ts";
+import { ensureBootstrapAdmin } from "../src/auth/bootstrap.ts";
+import { type Config, loadConfig } from "../src/config.ts";
+import type { SampleState } from "../src/http.ts";
+import { startJobs } from "../src/jobs.ts";
+import { migrate } from "../src/migrate.ts";
+import { QueryService } from "../src/query/service.ts";
+import { ScheduleService } from "../src/runs/schedules.ts";
+import { RunService } from "../src/runs/service.ts";
+import { SourcesService } from "../src/sources/service.ts";
+
+export const ADMIN = { email: "admin@quackui.local", password: "quackui-admin" };
+
+const BASE_URL = process.env.TEST_DATABASE_URL;
+export const hasDb = Boolean(BASE_URL);
+
+/** Create an isolated database for one test file. */
+export async function freshDatabase(): Promise<{
+  sql: SQL;
+  url: string;
+  drop: () => Promise<void>;
+}> {
+  if (!BASE_URL) throw new Error("TEST_DATABASE_URL not set (run scripts/test.sh)");
+  const admin = new SQL(BASE_URL, { max: 1 });
+  const name = `t_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+  await admin.unsafe(`CREATE DATABASE ${name}`);
+  const url = new URL(BASE_URL);
+  url.pathname = `/${name}`;
+  const sql = new SQL(url.toString(), { max: 10 });
+  return {
+    sql,
+    url: url.toString(),
+    drop: async () => {
+      await sql.close();
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      await admin.close();
+    },
+  };
+}
+
+export type TestApp = {
+  sql: SQL;
+  base: string;
+  config: Config;
+  samples: { state: SampleState };
+  sources: SourcesService;
+  queries: QueryService;
+  runs: RunService;
+  schedules: ScheduleService;
+  /** pg-boss, when started with `jobs: true`. */
+  boss: Awaited<ReturnType<typeof startJobs>> | null;
+  /** fetch against the app with a same-origin Origin header on mutating requests. */
+  req: (
+    path: string,
+    init?: RequestInit & { json?: unknown; cookie?: string },
+  ) => Promise<Response>;
+  login: (
+    email: string,
+    password: string,
+    ip?: string,
+  ) => Promise<{ res: Response; cookie: string | null }>;
+  close: () => Promise<void>;
+};
+
+export async function startApp(
+  env: Record<string, string> = {},
+  opts: { jobs?: boolean } = {},
+): Promise<TestApp> {
+  const db = await freshDatabase();
+  const config = loadConfig({ DATABASE_URL: db.url, ...env });
+  await migrate(db.sql);
+  await ensureBootstrapAdmin(db.sql, config);
+  const samples = { state: { status: "ready" } as SampleState };
+  const sources = new SourcesService(db.sql, config, { introspectTimeoutMs: 60_000 });
+  const queries = new QueryService(db.sql, config.query, sources);
+  const runs = new RunService(db.sql, config.runs, queries);
+  const schedules = new ScheduleService(db.sql, runs);
+  const boss = opts.jobs ? await startJobs(db.sql, sources, queries, runs, schedules) : null;
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    maxRequestBodySize: config.maxUploadBytes + 1024 * 1024,
+    routes: createRoutes({
+      sql: db.sql,
+      config,
+      samples: () => samples.state,
+      sources,
+      queries,
+      runs,
+      schedules,
+    }),
+    fetch: () => notFound(),
+  });
+  const base = `http://127.0.0.1:${server.port}`;
+
+  const req: TestApp["req"] = (path, init = {}) => {
+    const headers = new Headers(init.headers);
+    const method = (init.method ?? (init.json !== undefined ? "POST" : "GET")).toUpperCase();
+    if (!["GET", "HEAD"].includes(method) && !headers.has("origin")) headers.set("origin", base);
+    if (init.json !== undefined) headers.set("content-type", "application/json");
+    if (init.cookie) headers.set("cookie", init.cookie);
+    return fetch(`${base}${path}`, {
+      ...init,
+      method,
+      headers,
+      body: init.json !== undefined ? JSON.stringify(init.json) : init.body,
+    });
+  };
+
+  const login: TestApp["login"] = async (email, password, ip) => {
+    const headers: Record<string, string> = {};
+    if (ip) headers["x-forwarded-for"] = ip;
+    const res = await req("/api/auth/login", { json: { email, password }, headers });
+    const set = res.headers.get("set-cookie");
+    return { res, cookie: set ? (set.split(";")[0] ?? null) : null };
+  };
+
+  return {
+    sql: db.sql,
+    base,
+    config,
+    samples,
+    sources,
+    queries,
+    runs,
+    schedules,
+    boss,
+    req,
+    login,
+    close: async () => {
+      server.stop(true);
+      await boss?.stop({ graceful: false, timeout: 1000 }).catch(() => {});
+      await sources.run().catch(() => {});
+      await db.drop();
+    },
+  };
+}
+
+/** Parse a JSON response body loosely for assertions. */
+// biome-ignore lint/suspicious/noExplicitAny: test helper
+export const readJson = (r: Response): Promise<any> => r.json();

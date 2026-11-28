@@ -1,0 +1,174 @@
+import {
+  ChangePasswordRequestSchema,
+  CreateUserRequestSchema,
+  LoginRequestSchema,
+  ResetPasswordRequestSchema,
+  UpdateUserRequestSchema,
+  type User,
+} from "@quackui/shared";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useLocation, useNavigate } from "react-router";
+import { z } from "zod";
+import { ME_KEY, useMe } from "@/auth";
+import { ApiError, api } from "@/lib/api";
+import { USERS_KEY } from "@/lib/keys";
+import { commandBinding, commandsFor } from "./binding";
+import { available, CommandError, noInput, unavailable } from "./commands";
+
+export function safeNext(next: string | null): string {
+  return next?.startsWith("/") && !next.startsWith("//") && !next.startsWith("/login")
+    ? next
+    : "/home";
+}
+
+export async function signIn(qc: QueryClient, input: z.output<typeof LoginRequestSchema>) {
+  const user = await api.login(input);
+  qc.setQueryData(ME_KEY, user);
+  return user;
+}
+
+export async function changePassword(
+  qc: QueryClient,
+  input: z.output<typeof ChangePasswordRequestSchema>,
+) {
+  const user = await api.changePassword(input);
+  qc.setQueryData(ME_KEY, user);
+  return user;
+}
+
+const session = commandBinding<{
+  qc: QueryClient;
+  user: User | null | undefined;
+  next: string;
+  navigate: ReturnType<typeof useNavigate>;
+}>();
+const define = commandsFor(session);
+const defineSignIn = commandsFor(session, ({ user }) =>
+  user ? unavailable("already_authenticated", "Sign out before switching accounts.") : available,
+);
+const viewer = { role: "viewer", user: ({ user }: { user?: User | null }) => user } as const;
+const admin = { ...viewer, role: "admin" } as const;
+const userId = "00000000-0000-4000-8000-000000000001";
+
+async function credentials<T>(action: () => Promise<T>) {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw new CommandError(error.code, `Account request failed (${error.status}).`);
+    }
+    throw error;
+  }
+}
+
+define(
+  "auth.inspect",
+  noInput,
+  "Inspect the session",
+  "Current user or null",
+  "Reads session state",
+  {},
+  ({ user }) => user ?? null,
+);
+defineSignIn(
+  "auth.signIn",
+  LoginRequestSchema,
+  "Sign in",
+  "Current user",
+  "Starts a session and opens the app",
+  { email: "user@example.com", password: "example-password" },
+  async ({ qc, user, next, navigate }, input) => {
+    if (user)
+      throw new CommandError("already_authenticated", "Sign out before switching accounts.");
+    const signedIn = await credentials(() => signIn(qc, input));
+    await navigate(next, { replace: true });
+    return signedIn;
+  },
+);
+define(
+  "auth.changePassword",
+  ChangePasswordRequestSchema,
+  "Change your password",
+  "Current user",
+  "Changes your password and ends other sessions",
+  { currentPassword: "old-example", newPassword: "new-example" },
+  ({ qc }, input) => credentials(() => changePassword(qc, input)),
+  viewer,
+);
+define(
+  "samples.inspect",
+  noInput,
+  "Inspect sample data preparation",
+  "Sample data status",
+  "Reads status",
+  {},
+  async () => (await api.health()).samples,
+  viewer,
+);
+define(
+  "users.list",
+  noInput,
+  "List users",
+  "User records",
+  "Reads user administration",
+  {},
+  () => api.listUsers(),
+  admin,
+);
+
+async function updateUsers(qc: QueryClient, action: () => Promise<User>) {
+  const user = await action();
+  if (qc.getQueryData<User>(ME_KEY)?.id === user.id) qc.setQueryData(ME_KEY, user);
+  await qc.invalidateQueries({ queryKey: USERS_KEY });
+  return user;
+}
+
+define(
+  "users.create",
+  CreateUserRequestSchema,
+  "Create a user",
+  "Created user",
+  "Creates an account",
+  {
+    email: "new@example.com",
+    password: "example-password",
+    displayName: "New User",
+    role: "viewer",
+  },
+  ({ qc }, input) => updateUsers(qc, () => credentials(() => api.createUser(input))),
+  admin,
+);
+define(
+  "users.update",
+  z.strictObject({ userId: z.uuid(), changes: UpdateUserRequestSchema }),
+  "Update a user",
+  "Updated user",
+  "Updates role, status or account details",
+  { userId, changes: { role: "editor" } },
+  ({ qc }, input) => updateUsers(qc, () => api.updateUser(input.userId, input.changes)),
+  admin,
+);
+define(
+  "users.resetPassword",
+  ResetPasswordRequestSchema.extend({ userId: z.uuid() }),
+  "Reset a password",
+  "Updated user",
+  "Sets a temporary password and ends the user's sessions",
+  { userId, password: "example-password" },
+  ({ qc }, input) =>
+    updateUsers(qc, () => credentials(() => api.resetPassword(input.userId, input.password))),
+  admin,
+);
+
+export function useSessionCommands() {
+  const qc = useQueryClient();
+  const user = useMe().data;
+  const navigate = useNavigate();
+  const { search } = useLocation();
+  session.useBinding({
+    qc,
+    user,
+    navigate,
+    next: safeNext(new URLSearchParams(search).get("next")),
+  });
+}
