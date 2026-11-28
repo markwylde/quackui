@@ -12,6 +12,7 @@ import {
   OP_ARITY,
   type Problem,
   parseMeasureRef,
+  parsePeriod,
   type QuerySpec,
   type TableRef,
 } from "@quackui/shared";
@@ -29,7 +30,18 @@ export type NormalisedSpec = {
 
 const stable = (v: unknown) => JSON.stringify(v);
 
-/** Canonical form: `in` values sorted and de-duplicated first, then filters sorted. */
+export function sortFilters(filters: NormalisedSpec["filters"]) {
+  return filters.sort((a, b) => {
+    const x = stable(a);
+    const y = stable(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  });
+}
+
+/**
+ * Canonical form: `in` values sorted and de-duplicated first, then filters sorted.
+ * `in_period` filters are left as they are; `plan()` replaces them with resolved dates.
+ */
 export function normalise(spec: QuerySpec, maxRows: number): NormalisedSpec {
   const filters = spec.filters.map((f) => {
     let values = [...(f.values ?? [])];
@@ -42,11 +54,7 @@ export function normalise(spec: QuerySpec, maxRows: number): NormalisedSpec {
     }
     return { field: f.field, op: f.op, values };
   });
-  filters.sort((a, b) => {
-    const x = stable(a);
-    const y = stable(b);
-    return x < y ? -1 : x > y ? 1 : 0;
-  });
+  sortFilters(filters);
   return {
     dimensions: [...spec.dimensions],
     measures: [...spec.measures],
@@ -196,6 +204,26 @@ export function resolve(
           : `Filter "${f.op}" on "${label}" needs ${min} to ${max} values`,
         f.field,
       );
+      continue;
+    }
+    if (f.op === "in_period") {
+      if (!d || kind !== "date") {
+        add(
+          "filter_op",
+          `"In period" only works on date dimensions; "${label}" is ${d ? kind : "a measure"}`,
+          f.field,
+        );
+        continue;
+      }
+      if (!parsePeriod(f.values[0])) {
+        add(
+          "filter_value",
+          `${JSON.stringify(f.values[0])} is not a period for "${label}"`,
+          f.field,
+        );
+        continue;
+      }
+      resolved.dimFilters.push({ dim: d, filter: f });
       continue;
     }
     if ((f.op === "contains" || f.op === "starts_with") && kind !== "text") {

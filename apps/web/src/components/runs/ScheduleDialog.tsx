@@ -226,6 +226,9 @@ export function ScheduleDialog({
               </option>
             ))}
           </Select>
+          <p className="text-xs text-fg-3">
+            This zone also decides period dates, such as “today” or “previous month”, in each run.
+          </p>
         </div>
 
         <section aria-label="Next runs" className="border border-line-soft bg-canvas px-3 py-2">
@@ -268,6 +271,7 @@ export function ScheduleDialog({
                     field={{ ...field, label: lbl }}
                     op={f.op}
                     values={values}
+                    timeZone={timezone}
                     onChange={(v) => {
                       const nextAnswers = { ...answers };
                       if (v.length) nextAnswers[f.id] = v;

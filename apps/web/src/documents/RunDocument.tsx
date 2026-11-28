@@ -1,6 +1,7 @@
 import {
   type Block,
   isActiveRun,
+  periodLabel,
   type QueryResult,
   type RunDetail,
   type RunPart,
@@ -24,6 +25,7 @@ import { useMemo, useState } from "react";
 import { hasRole } from "@/auth";
 import { BlockResultView, blockTitle } from "@/components/report/BlockView";
 import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
+import { PeriodDates } from "@/components/report/periods";
 import { formatValue } from "@/components/report/results";
 import {
   dateTime,
@@ -348,6 +350,8 @@ export function RunDocument() {
     if (!r) return <DocLoading what="run" />;
     const answers = Object.entries(r.answers);
     const promptLabel = (pid: string) => r.labels?.prompts[pid] ?? pid;
+    const isPeriodPrompt = (pid: string) =>
+      r.definition.filters.some((f) => f.id === pid && f.op === "in_period");
     return (
       <DocBody>
         <DocHeader
@@ -385,11 +389,20 @@ export function RunDocument() {
                 <dd>
                   {v === null
                     ? "cleared"
-                    : v.map((x) => formatValue(x, undefined, "dimension")).join(", ")}
+                    : v
+                        .map((x) =>
+                          isPeriodPrompt(pid) && typeof x === "string"
+                            ? periodLabel(x)
+                            : formatValue(x, undefined, "dimension"),
+                        )
+                        .join(", ")}
                 </dd>
               </div>
             ))}
           </dl>
+        )}
+        {r.resolvedPeriods && r.resolvedPeriods.length > 0 && (
+          <PeriodDates dates={r.resolvedPeriods} label={(id) => r.labels?.fields[id] ?? id} />
         )}
         {r.status !== "skipped" && r.definition.blocks.length > 0 && (
           <section aria-label="Results">

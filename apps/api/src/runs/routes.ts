@@ -1,6 +1,7 @@
 import {
   type QueryResult,
   ReportDefinitionReadSchema,
+  type ResolvedPeriodInfo,
   RUN_LIST_MAX,
   RUN_STATUSES,
   type RunAnswers,
@@ -84,8 +85,12 @@ async function detail(sql: SQL, id: string): Promise<{ run: RunDetail }> {
     report_revision: number;
     model_id: string;
     model_version: number | null;
+    period_zone: string | null;
+    as_of: Date | null;
+    resolved_periods: unknown;
   }[] = await sql`
-    SELECT answers, definition, labels, report_revision, model_id, model_version
+    SELECT answers, definition, labels, report_revision, model_id, model_version,
+      period_zone, as_of, resolved_periods
     FROM report_runs WHERE id = ${id}`;
   const queries: {
     seq: number;
@@ -123,6 +128,9 @@ async function detail(sql: SQL, id: string): Promise<{ run: RunDetail }> {
       reportRevision: e.report_revision,
       modelId: e.model_id,
       modelVersion: e.model_version,
+      periodZone: e.period_zone,
+      asOf: e.as_of?.toISOString() ?? null,
+      resolvedPeriods: parseJson<ResolvedPeriodInfo[]>(e.resolved_periods) ?? null,
       queries: queries.map((q) => ({
         seq: q.seq,
         blockId: q.block_id,

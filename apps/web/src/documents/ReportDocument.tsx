@@ -31,6 +31,12 @@ import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { ValuesInput } from "@/components/report/filters";
 import { REPORTS_KEY, useLabels, useReportWithModel } from "@/components/report/hooks";
 import {
+  PeriodDates,
+  resultPeriods,
+  useViewPeriods,
+  ViewPeriodsProvider,
+} from "@/components/report/periods";
+import {
   type RefreshPublication,
   ReportRefreshView,
   useReportRefresh,
@@ -384,119 +390,134 @@ function ReportReading({
     },
   ];
 
+  const published = useMemo(
+    () =>
+      publication
+        ? [...publication.outcomes.values()].flatMap((o) => resultPeriods(o.results))
+        : [],
+    [publication],
+  );
   return (
     <ReportRefreshView.Provider value={refresh.view}>
-      <DocRibbon tabs={tabs} mode={mode} />
-      <Status
-        items={[
-          { text: plural(def.blocks.length, "block") },
-          { text: def.layout.mode === "free" ? "Free-form" : "Grid" },
-          { text: `${r.model.name} · revision ${r.revision}` },
-          {
-            text: `Saved ${timeAgo(r.updatedAt)}${r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}`,
-          },
-          refresh.status,
-        ]}
-        zoom={
-          def.layout.mode === "free"
-            ? {
-                actual,
-                pct: Math.round((actual ? 1 : Math.min(fit, 1)) * 100),
-                onChange: setActual,
-              }
-            : null
-        }
-      />
-      {prompts.length > 0 && (
-        <PromptBar
-          key={params.toString()}
-          prompts={prompts}
-          answers={answers}
-          model={model}
-          modelId={r.model.id}
-          onApply={apply}
-        />
-      )}
-      <DocBody>
-        <DocHeader
-          title={r.name}
-          meta={
-            <>
-              {r.description ? `${r.description} · ` : ""}
-              {r.model.name} · revision {r.revision} · saved {timeAgo(r.updatedAt)}
-              {r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}
-            </>
+      <ViewPeriodsProvider
+        generation={publication?.generation ?? null}
+        published={published}
+        recalculate={refresh.run}
+      >
+        <DocRibbon tabs={tabs} mode={mode} />
+        <Status
+          items={[
+            { text: plural(def.blocks.length, "block") },
+            { text: def.layout.mode === "free" ? "Free-form" : "Grid" },
+            { text: `${r.model.name} · revision ${r.revision}` },
+            {
+              text: `Saved ${timeAgo(r.updatedAt)}${r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}`,
+            },
+            refresh.status,
+          ]}
+          zoom={
+            def.layout.mode === "free"
+              ? {
+                  actual,
+                  pct: Math.round((actual ? 1 : Math.min(fit, 1)) * 100),
+                  onChange: setActual,
+                }
+              : null
           }
         />
-        {runNow.error && (
-          <Alert>
-            {runNow.error instanceof ApiError ? runNow.error.message : "Couldn’t start a run"}
-          </Alert>
-        )}
-        {refresh.error && <Alert>{refresh.error}</Alert>}
-        {duplicate.error && (
-          <Alert>
-            {duplicate.error instanceof ApiError
-              ? duplicate.error.message
-              : "Couldn’t duplicate the report"}
-          </Alert>
-        )}
-        {ignored.length > 0 && (
-          <p role="status" className="text-xs text-warn-fg">
-            Ignored answers that don’t fit: {ignored.join(", ")}.
-          </p>
-        )}
-        {def.blocks.length === 0 ? (
-          <p className="py-14 text-center text-fg-3">
-            This report has no blocks yet.{canEdit ? " Switch to Editing to add some." : ""}
-          </p>
-        ) : (
-          <ReportLayoutView
-            blocks={def.blocks}
-            layout={def.layout}
-            actual={actual}
-            onFit={setFit}
-            render={(b) => {
-              const drill = drills[b.id] ?? null;
-              return (
-                <section
-                  ref={(element) => {
-                    if (element) renderedBlocks.current.set(b.id, element);
-                    else renderedBlocks.current.delete(b.id);
-                  }}
-                  aria-label={blockTitle(b, label)}
-                  className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
-                >
-                  <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
-                    {blockTitle(b, label)}
-                  </h2>
-                  {drill && (
-                    <Breadcrumb
-                      drill={drill}
-                      onUp={(depth) => setDrills({ ...drills, [b.id]: drillUp(drill, depth) })}
-                    />
-                  )}
-                  <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
-                    <BlockBody
-                      modelId={r.model.id}
-                      model={model}
-                      report={def}
-                      block={b}
-                      answers={answers}
-                      drill={drill}
-                      onDrill={(next) => setDrills({ ...drills, [b.id]: next })}
-                      mode="viewer"
-                      label={label}
-                      promptLabel={promptLabel}
-                    />
-                  </div>
-                </section>
-              );
-            }}
+        {prompts.length > 0 && (
+          <PromptBar
+            key={params.toString()}
+            prompts={prompts}
+            answers={answers}
+            model={model}
+            modelId={r.model.id}
+            onApply={apply}
+            timeZone={def.timeZone}
           />
         )}
-      </DocBody>
-      {remove.error && <Alert>{"Couldn’t delete the report"}</Alert>}
+        <DocBody>
+          <DocHeader
+            title={r.name}
+            meta={
+              <>
+                {r.description ? `${r.description} · ` : ""}
+                {r.model.name} · revision {r.revision} · saved {timeAgo(r.updatedAt)}
+                {r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}
+              </>
+            }
+          />
+          {runNow.error && (
+            <Alert>
+              {runNow.error instanceof ApiError ? runNow.error.message : "Couldn’t start a run"}
+            </Alert>
+          )}
+          {refresh.error && <Alert>{refresh.error}</Alert>}
+          {duplicate.error && (
+            <Alert>
+              {duplicate.error instanceof ApiError
+                ? duplicate.error.message
+                : "Couldn’t duplicate the report"}
+            </Alert>
+          )}
+          <ViewDates label={label} />
+          {ignored.length > 0 && (
+            <p role="status" className="text-xs text-warn-fg">
+              Ignored answers that don’t fit: {ignored.join(", ")}.
+            </p>
+          )}
+          {def.blocks.length === 0 ? (
+            <p className="py-14 text-center text-fg-3">
+              This report has no blocks yet.{canEdit ? " Switch to Editing to add some." : ""}
+            </p>
+          ) : (
+            <ReportLayoutView
+              blocks={def.blocks}
+              layout={def.layout}
+              actual={actual}
+              onFit={setFit}
+              render={(b) => {
+                const drill = drills[b.id] ?? null;
+                return (
+                  <section
+                    ref={(element) => {
+                      if (element) renderedBlocks.current.set(b.id, element);
+                      else renderedBlocks.current.delete(b.id);
+                    }}
+                    aria-label={blockTitle(b, label)}
+                    className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
+                  >
+                    <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
+                      {blockTitle(b, label)}
+                    </h2>
+                    {drill && (
+                      <Breadcrumb
+                        drill={drill}
+                        onUp={(depth) => setDrills({ ...drills, [b.id]: drillUp(drill, depth) })}
+                      />
+                    )}
+                    <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
+                      <BlockBody
+                        modelId={r.model.id}
+                        model={model}
+                        report={def}
+                        block={b}
+                        answers={answers}
+                        drill={drill}
+                        onDrill={(next) => setDrills({ ...drills, [b.id]: next })}
+                        mode="viewer"
+                        label={label}
+                        promptLabel={promptLabel}
+                      />
+                    </div>
+                  </section>
+                );
+              }}
+            />
+          )}
+        </DocBody>
+        {remove.error && <Alert>{"Couldn’t delete the report"}</Alert>}
+      </ViewPeriodsProvider>
     </ReportRefreshView.Provider>
   );
 }
@@ -508,7 +529,9 @@ function PromptBar({
   model,
   modelId,
   onApply,
+  timeZone,
 }: {
+  timeZone?: string;
   prompts: ReportFilter[];
   answers: Record<string, PromptAnswer | undefined>;
   model: ModelDefinition;
@@ -551,6 +574,7 @@ function PromptBar({
                 field={{ ...field, label: f.prompt?.label ?? field.label }}
                 op={f.op}
                 values={current(f)}
+                timeZone={timeZone}
                 onChange={(v) => setDraft({ ...draft, [f.id]: v.length ? v : undefined })}
               />
               {!f.prompt?.required && (
@@ -586,6 +610,23 @@ function PromptBar({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The resolved dates and zone of the data on screen. */
+function ViewDates({ label }: { label: (id: string) => string }) {
+  const view = useViewPeriods();
+  if (!view) return null;
+  return (
+    <>
+      <PeriodDates dates={view.dates} label={label} />
+      {view.failed && (
+        <p role="status" className="text-xs text-warn-fg">
+          The day has changed, but the report couldn’t be recalculated for the new dates. Showing
+          the earlier dates; use Refresh Data to try again.
+        </p>
+      )}
+    </>
   );
 }
 

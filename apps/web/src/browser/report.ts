@@ -48,6 +48,7 @@ import {
   type RunAnswers,
   RunAnswersSchema,
   SortSchema,
+  TimeZoneSchema,
 } from "@quackui/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import { flushSync } from "react-dom";
@@ -66,6 +67,7 @@ import {
   fieldNotes,
   fieldResults,
   layoutNotes,
+  periodNotes,
   reportBlockResult,
 } from "./report-help";
 import { reportRenderingResult } from "./report-rendering";
@@ -762,7 +764,11 @@ for (const [id, prompts] of [
     id,
     doc.extend({ filters: z.array(ReportFilterSchema).max(MAX_REPORT_FILTERS) }),
     prompts ? "Set report prompts" : "Set report filters",
-    { description: "Committed filters", schema: z.array(ReportFilterSchema), notes: fieldNotes },
+    {
+      description: "Committed filters",
+      schema: z.array(ReportFilterSchema),
+      notes: [...fieldNotes, ...periodNotes],
+    },
     "Replaces filters of the selected kind",
     { docId, filters: [] },
     (context, input) => {
@@ -789,6 +795,26 @@ for (const [id, prompts] of [
     },
   );
 }
+define(
+  "reports.setTimeZone",
+  doc.extend({ timeZone: TimeZoneSchema.nullable() }),
+  "Set the report time zone",
+  {
+    description: "The report time zone; null means UTC",
+    schema: z.object({ timeZone: z.string().nullable() }),
+    notes: [
+      ...periodNotes,
+      "Read the current zone as def.timeZone from reports.inspectDraft; absent means UTC.",
+    ],
+  },
+  "Changes which date is today for period filters, for every viewer",
+  { docId, timeZone: "Europe/London" },
+  (context, input) => {
+    target(context, input.docId);
+    const def = apply(context, { type: "timeZone", timeZone: input.timeZone ?? undefined });
+    return { timeZone: def.timeZone ?? null };
+  },
+);
 view(
   "reports.setZoom",
   doc.extend({ zoom: z.enum(["fit", "actual"]) }),
@@ -806,7 +832,7 @@ reading(
   "reports.setAnswers",
   doc.extend({ answers: RunAnswersSchema }),
   "Answer report prompts",
-  { description: "Applied answers", schema: RunAnswersSchema },
+  { description: "Applied answers", schema: RunAnswersSchema, notes: periodNotes },
   "Changes Reading parameters",
   { docId, answers: {} },
   (context, input) => {

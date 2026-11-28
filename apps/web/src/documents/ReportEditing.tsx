@@ -991,6 +991,7 @@ export function ReportEditing({
         <div className="mx-auto max-w-full" style={{ width: Math.round(PAGE_WIDTH * scale) }}>
           <FilterZone
             name="Report filters"
+            timeZone={def.timeZone}
             filters={def.filters}
             model={model}
             modelId={initial.model.id}

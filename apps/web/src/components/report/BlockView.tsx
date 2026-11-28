@@ -26,6 +26,7 @@ import { CrosstabView } from "./CrosstabView";
 import { Chart } from "./charts/Chart";
 import type { ChartSlotMemory } from "./charts/chartPalette";
 import { TemplateChart } from "./charts/TemplateChart";
+import { resultPeriods, useViewPeriods } from "./periods";
 import { ReportRefreshView } from "./refresh";
 import { describeError, type SpecName, useBlockResults } from "./results";
 import { type DrillHandler, TableView } from "./TableView";
@@ -87,7 +88,18 @@ export const BlockBody = memo(function BlockBody({
     q.kind === "ready" && !override ? q.specs : null,
     refresh?.scope,
   );
-  const r = override ?? preview;
+  const loaded = override ?? preview;
+  // A result that resolved a period to other dates than the view shows is held back while the
+  // whole view is recalculated, so blocks never show different dates side by side.
+  const periods = useViewPeriods();
+  const found = useMemo(() => resultPeriods(loaded.results), [loaded.results]);
+  const agrees = !periods || loaded.status !== "success" || periods.agrees(found);
+  useEffect(() => {
+    if (!periods || loaded.status !== "success") return;
+    if (agrees) periods.adopt(found);
+    else periods.disagree();
+  }, [periods, loaded.status, agrees, found]);
+  const r = agrees ? loaded : { status: "pending" as const, error: null, results: {} };
   const effective = q.block;
   // Preview fetches may temporarily unmount the plot, but the block's colour identities survive.
   const slotMemory = useRef<ChartSlotMemory["current"]>(undefined);
@@ -129,6 +141,13 @@ export const BlockBody = memo(function BlockBody({
       </Note>
     );
   if (q.kind === "invalid") return <Note>{q.message}</Note>;
+  if (!agrees && periods?.failed)
+    return (
+      <Note>
+        This block’s data is for a different day than the rest of the report. Use Refresh Data to
+        update the whole report.
+      </Note>
+    );
   if (r.status === "error") {
     const e = describeError(r.error, label);
     return (

@@ -2,14 +2,22 @@
 import type { SourceCatalogs } from "@quackui/catalog/validate";
 import {
   type Dimension,
+  isValidTimeZone,
   type Join,
   type Measure,
   type ModelDefinition,
   type Problem,
+  parsePeriod,
+  type ResolvedPeriod,
   refKey,
+  resolvePeriodOn,
   type TableRef,
+  todayIn,
 } from "@quackui/shared";
-import { type NormalisedSpec, type Resolved, resolve } from "./spec.ts";
+import { type NormalisedSpec, type Resolved, resolve, sortFilters } from "./spec.ts";
+
+/** The clock and zone periods resolve against. The server supplies the instant. */
+export type PeriodClock = { asOf: Date; timeZone?: string };
 
 /** A join tree rooted at one table: BFS order, with the join used to reach each table. */
 export type Tree = { order: string[]; via: Map<string, Join>; refs: Map<string, TableRef> };
@@ -32,6 +40,8 @@ export type Plan = {
   passes: Pass[];
   dimensionsOnly: boolean;
   catalogs: SourceCatalogs;
+  /** Each `in_period` filter with the dates it was replaced by. */
+  resolvedPeriods: ResolvedPeriod[];
 };
 
 export function joinTree(def: ModelDefinition, root: TableRef): Tree {
@@ -115,13 +125,43 @@ function detailRoot(def: ModelDefinition, targets: string[], treeFor: (root: Tab
   return candidates[0];
 }
 
+/** Replace validated `in_period` filters with `between` on dates resolved from the clock. */
+function resolvePeriods(
+  spec: NormalisedSpec,
+  resolved: Resolved,
+  clock: PeriodClock,
+): { spec: NormalisedSpec; resolvedPeriods: ResolvedPeriod[] } {
+  const timeZone = clock.timeZone ?? "UTC";
+  const today = todayIn(clock.asOf, timeZone);
+  const resolvedPeriods: ResolvedPeriod[] = [];
+  const swap = new Map<NormalisedSpec["filters"][number], NormalisedSpec["filters"][number]>();
+  for (const f of spec.filters) {
+    if (f.op !== "in_period") continue;
+    const period = parsePeriod(f.values[0]);
+    if (!period) continue; // resolve() refused it already
+    const dates = resolvePeriodOn(period, today);
+    resolvedPeriods.push({ field: f.field, period: String(f.values[0]), timeZone, ...dates });
+    swap.set(f, { field: f.field, op: "between", values: [dates.start, dates.end] });
+  }
+  if (!swap.size) return { spec, resolvedPeriods };
+  for (const df of resolved.dimFilters) df.filter = swap.get(df.filter) ?? df.filter;
+  const filters = sortFilters(spec.filters.map((f) => swap.get(f) ?? f));
+  return { spec: { ...spec, filters }, resolvedPeriods };
+}
+
 export function plan(
   def: ModelDefinition,
   catalogs: SourceCatalogs,
-  spec: NormalisedSpec,
+  input: NormalisedSpec,
+  clock: PeriodClock = { asOf: new Date() },
 ): { plan: Plan } | { problems: Problem[] } {
-  const { resolved, problems } = resolve(def, catalogs, spec);
+  if (clock.timeZone !== undefined && !isValidTimeZone(clock.timeZone))
+    return {
+      problems: [{ code: "time_zone", message: `"${clock.timeZone}" isn't a time zone` }],
+    };
+  const { resolved, problems } = resolve(def, catalogs, input);
   if (problems.length) return { problems };
+  const { spec, resolvedPeriods } = resolvePeriods(input, resolved, clock);
   const add = (code: string, message: string, itemId?: string) =>
     problems.push(itemId ? { code, message, itemId } : { code, message });
 
@@ -158,7 +198,7 @@ export function plan(
       measures: [],
       tableKeys: tableKeysOf(best.root, best.joins),
     });
-    return { plan: { spec, resolved, passes, dimensionsOnly: true, catalogs } };
+    return { plan: { spec, resolved, passes, dimensionsOnly: true, catalogs, resolvedPeriods } };
   }
 
   // Group measures into passes: plain per root table, latest-period per (root, over).
@@ -216,5 +256,7 @@ export function plan(
     }
   }
   if (problems.length) return { problems };
-  return { plan: { spec, resolved, passes, dimensionsOnly: false, catalogs } };
+  return {
+    plan: { spec, resolved, passes, dimensionsOnly: false, catalogs, resolvedPeriods },
+  };
 }

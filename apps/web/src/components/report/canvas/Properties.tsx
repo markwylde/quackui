@@ -52,6 +52,7 @@ import { ChartAppearance } from "../charts/ChartAppearance";
 import { ChartBindings } from "../charts/ChartBindings";
 import { FieldPicker } from "../DropZone";
 import { FilterZone } from "../filters";
+import { timeZones } from "../periods";
 import { partName } from "./Outline";
 
 const ChartAdvanced = lazy(() => import("../charts/ChartAdvanced"));
@@ -199,6 +200,31 @@ export function ReportProperties({
             Snap to grid and guides
           </label>
         )}
+      </Section>
+      <Section title="Time zone">
+        <div className="text-[13px]">
+          <Select
+            aria-label="Report time zone"
+            value={def.timeZone ?? "UTC"}
+            onChange={(e) =>
+              dispatch({
+                type: "timeZone",
+                timeZone: e.target.value === "UTC" && !def.timeZone ? undefined : e.target.value,
+              })
+            }
+            className="h-7 text-xs"
+          >
+            {timeZones(def.timeZone).map((z) => (
+              <option key={z} value={z}>
+                {z}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <p className="text-xs text-stone-500">
+          Decides which date is “today” for period filters, for every viewer and manual run.
+          Schedules use their own zone.
+        </p>
       </Section>
       <Section title="Blocks">
         <p className="text-xs text-stone-500">
@@ -601,6 +627,7 @@ export function BlockProperties({
           <Section title="Filters">
             <FilterZone
               fields={fields}
+              timeZone={def.timeZone}
               name="Block filters"
               filters={withIds(block.filters)}
               model={model}

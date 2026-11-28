@@ -15,6 +15,8 @@ import {
   type ReportSummary,
   UpdateReportRequestSchema,
   unsupportedChart,
+  WRITE_FEATURES,
+  writeFeaturesUsed,
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { errors, type Handler, HttpError, json } from "../http.ts";
@@ -93,6 +95,28 @@ function checkChartWriteVersion(
       { chartWriteVersion: CHART_WRITE_VERSION },
     );
   }
+}
+
+/**
+ * Refuses a save when the stored or submitted definition uses a report feature the client
+ * didn't declare it can round-trip (design D6). `previous` is the stored raw JSON.
+ */
+function checkWriteFeatures(
+  declared: string[] | undefined,
+  submitted: unknown,
+  previous?: unknown,
+) {
+  const known = new Set<string>(WRITE_FEATURES);
+  const have = new Set(declared ?? []);
+  const used = new Set([...writeFeaturesUsed(submitted), ...writeFeaturesUsed(previous)]);
+  const missing = [...used].filter((f) => known.has(f) && !have.has(f)).sort();
+  if (missing.length)
+    throw new HttpError(
+      409,
+      "unsupported_write_features",
+      "Reload or upgrade the editor: this report uses features it can't save",
+      { missing },
+    );
 }
 
 function withChartDefaults(
@@ -192,6 +216,7 @@ export function reportRoutes(handler: Handler) {
         const modelId = body.modelId.toLowerCase();
         const submitted = body.definition ?? defaultDefinition();
         checkChartWriteVersion(body.chartWriteVersion, submitted);
+        checkWriteFeatures(body.writeFeatures, submitted);
         const def = withChartDefaults(submitted, body.chartWriteVersion);
         const user = ctx.user?.id ?? null;
         try {
@@ -233,6 +258,7 @@ export function reportRoutes(handler: Handler) {
             const previous = parseJson(r.definition);
             checkStoredChartCompatibility(previous);
             checkChartWriteVersion(body.chartWriteVersion, body.definition, previous);
+            checkWriteFeatures(body.writeFeatures, body.definition, previous);
             const definition = withChartDefaults(body.definition, body.chartWriteVersion, previous);
             await checkAgainstModel(tx, r.model_id, definition);
             await tx`
