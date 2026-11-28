@@ -5,9 +5,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export COMPOSE_PROJECT_NAME=quackui-e2e
-# The stack plus a stand-in identity provider for the single sign-on tests.
+# The stack plus a stand-in identity provider and mail server for the tests.
 export COMPOSE_FILE=docker-compose.yml:compose.e2e.yml
 export E2E_OIDC_PORT="${E2E_OIDC_PORT:-18081}"
+export E2E_MAIL_PORT="${E2E_MAIL_PORT:-18082}"
 export QUACKUI_PORT="${E2E_PORT:-18080}"
 export QUACKUI_DATA_PATH=./.e2e-data
 export QUACKUI_SAMPLE_SCALE=small
@@ -30,5 +31,6 @@ docker compose up -d --build --wait
 docker run --rm --network host --ipc host \
   -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -e BASE_URL="http://localhost:${QUACKUI_PORT}" \
+  -e MAIL_URL="http://localhost:${E2E_MAIL_PORT}" \
   -v "$ROOT":/w -w /w/e2e \
   "$PW_IMAGE" npx playwright test "$@"

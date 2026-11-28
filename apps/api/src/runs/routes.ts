@@ -25,7 +25,7 @@ import {
   reportLevels,
   requireReport,
 } from "../access/index.ts";
-import { type RunAccessRow, runDataChecker } from "../access/rows.ts";
+import { type RunAccessRow, rowSettings, runDataChecker } from "../access/rows.ts";
 import { type Ctx, errors, type Handler, hasRole, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 
@@ -163,6 +163,7 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
       canCancel: row.requested_by === a.id || lvl >= EDIT,
       alert: withheld ? null : parseJson<AlertResult>(e.alert_result),
       canSend: !withheld && lvl >= EDIT && hasRole(a, "editor"),
+      restricted: (await rowSettings(sql, row.model_id)).enabled,
       answers: (parseJson<RunAnswers>(e.answers) ?? {}) as RunAnswers,
       definition: ReportDefinitionReadSchema.parse(parseJson(e.definition)),
       labels: parseJson<RunLabels>(e.labels) ?? null,
@@ -336,7 +337,7 @@ export function runRoutes(handler: Handler) {
       GET: handler({ access: "viewer" }, async (ctx) => {
         const id = idParam(ctx.params, "Report");
         await requireReport(ctx.deps.sql, actor(ctx), id, "view");
-        return { schedules: await ctx.deps.schedules.list(id, actor(ctx)) };
+        return ctx.deps.schedules.listFor(id, actor(ctx));
       }),
       POST: handler({ access: "editor", body: ScheduleRequestSchema }, async (ctx, body) => {
         const id = idParam(ctx.params, "Report");

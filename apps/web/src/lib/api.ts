@@ -9,6 +9,10 @@ import {
   type CreateModelRequest,
   type CreateReportRequest,
   type CreateUserRequest,
+  DeliveryListResponseSchema,
+  DestinationListResponseSchema,
+  type DestinationRequest,
+  DestinationResponseSchema,
   type DraftRequest,
   DraftResponseSchema,
   decodeExportNotices,
@@ -57,9 +61,12 @@ import {
   SchedulePreviewResponseSchema,
   type ScheduleRequest,
   ScheduleResponseSchema,
+  type SendRunRequest,
   SourceDetailResponseSchema,
   SourceListResponseSchema,
   SqlPreviewSchema,
+  type TestDestinationRequest,
+  TestDestinationResponseSchema,
   type UpdateFolderRequest,
   type UpdateModelRequest,
   type UpdateReportRequest,
@@ -375,8 +382,9 @@ export const api = {
   cancelRun: async (id: string) =>
     (await request(`/api/runs/${id}/cancel`, RunResponseSchema, { method: "POST" })).run,
 
-  listSchedules: async (reportId: string) =>
-    (await request(`/api/reports/${reportId}/schedules`, ScheduleListResponseSchema)).schedules,
+  /** A report's schedules, and whether its model has row security. */
+  listSchedules: (reportId: string) =>
+    request(`/api/reports/${reportId}/schedules`, ScheduleListResponseSchema),
   createSchedule: async (reportId: string, body: ScheduleRequest) =>
     (await request(`/api/reports/${reportId}/schedules`, ScheduleResponseSchema, { body }))
       .schedule,
@@ -384,6 +392,25 @@ export const api = {
     (await request(`/api/schedules/${id}`, ScheduleResponseSchema, { method: "PUT", body }))
       .schedule,
   deleteSchedule: (id: string) => request(`/api/schedules/${id}`, null, { method: "DELETE" }),
+
+  /** Everything but secrets for admins; names, types and whether enabled for editors. */
+  listDestinations: () => request("/api/destinations", DestinationListResponseSchema),
+  createDestination: async (body: DestinationRequest) =>
+    (await request("/api/destinations", DestinationResponseSchema, { body })).destination,
+  updateDestination: async (id: string, body: DestinationRequest) =>
+    (await request(`/api/destinations/${id}`, DestinationResponseSchema, { method: "PUT", body }))
+      .destination,
+  deleteDestination: (id: string) => request(`/api/destinations/${id}`, null, { method: "DELETE" }),
+  testDestination: (id: string, body: TestDestinationRequest) =>
+    request(`/api/destinations/${id}/test`, TestDestinationResponseSchema, { body }),
+  listDeliveries: async (runId: string) =>
+    (await request(`/api/runs/${runId}/deliveries`, DeliveryListResponseSchema)).deliveries,
+  sendRun: async (runId: string, body: SendRunRequest) =>
+    (await request(`/api/runs/${runId}/deliveries`, DeliveryListResponseSchema, { body }))
+      .deliveries,
+  retryDelivery: async (id: string) =>
+    (await request(`/api/deliveries/${id}/retry`, DeliveryListResponseSchema, { method: "POST" }))
+      .deliveries,
   previewSchedule: async (cron: string, timezone: string) =>
     (
       await request("/api/schedules/preview", SchedulePreviewResponseSchema, {

@@ -496,8 +496,9 @@ describe.skipIf(!hasDb)("schedule alerts", () => {
       });
       const m = x.mailTo(viewer.email);
       const all = `${m?.headers.join("\n")}\n${m?.text}`;
+      // As words: the raw message also holds random ids.
       for (const secret of ["Alert", "greater", "75", "FR", "80", "meets"])
-        expect(m?.text).not.toContain(secret);
+        expect(all).not.toMatch(new RegExp(`\\b${secret}\\b`));
       expect(all).toContain(`/runs/${runId}`);
     });
 

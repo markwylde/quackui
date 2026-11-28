@@ -33,14 +33,14 @@ Requires changes 1–4 (folders and permissions, row-level security, OIDC SSO, r
 
 ## 6. Web interface
 
-- [ ] 6.1 Add the admin File › Destinations page and navigation entry with write-only secrets and Test, and verify component tests for admin and non-admin navigation
-- [ ] 6.2 Add delivery and alert sections to the schedule dialog with the ownership notice and, for secured models, what ineligible targets will get (link only, or nothing for alerts), and show alert state in the Schedules tab, verified by component tests
-- [ ] 6.3 Add Send, delivery history with Retry on failed deliveries, and alert outcome to the run document, and verify component tests for viewers, view-only editors and differing row access
-- [ ] 6.4 Add the matching `window.quack` commands without exposing stored secrets, and verify the command coverage test passes
+- [x] 6.1 Add the admin File › Destinations page and navigation entry with write-only secrets and Test, and verify component tests for admin and non-admin navigation
+- [x] 6.2 Add delivery and alert sections to the schedule dialog with the ownership notice and, for secured models, what ineligible targets will get (link only, or nothing for alerts), and show alert state in the Schedules tab, verified by component tests
+- [x] 6.3 Add Send, delivery history with Retry on failed deliveries, and alert outcome to the run document, and verify component tests for viewers, view-only editors and differing row access
+- [x] 6.4 Add the matching `window.quack` commands without exposing stored secrets, and verify the command coverage test passes
 
 ## 7. Documentation and integration
 
-- [ ] 7.1 Document destinations, Slack scopes, webhook signature verification, the secret key and its backup, ownership, recipient protection, alert re-arming when a report is saved, internal CA trust for allowlisted webhooks and new settings in README, `.env.example` and Compose, and verify names match `config.ts`
+- [x] 7.1 Document destinations, Slack scopes, webhook signature verification, the secret key and its backup, ownership, recipient protection, alert re-arming when a report is saved, internal CA trust for allowlisted webhooks and new settings in README, `.env.example` and Compose, and verify names match `config.ts`
 - [ ] 7.2 Add a Playwright flow that configures an email destination, schedules a delivery with an alert and checks the captured message and history, and verify `scripts/test.sh`, `scripts/e2e.sh`, `scripts/smoke.sh`, typecheck and lint pass
 
 ## 8. Relative date periods

@@ -5,9 +5,21 @@ import type {
   ReportDefinition,
   RunAnswers,
   Schedule,
+  ScheduleRequest,
 } from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
+import { useDestinations } from "@/components/delivery/DeliveryFields";
+import {
+  type AlertDraft,
+  alertDraftOf,
+  alertOf,
+  type DeliveryDraft,
+  deliveryProblem,
+  deliveryRequest,
+  draftOf,
+} from "@/components/delivery/delivery";
+import { AlertSection, DeliveriesSection } from "@/components/delivery/ScheduleDelivery";
 import { ValuesInput } from "@/components/report/filters";
 import { DAYS, type Frequency, fromCron, timeZones, toCron } from "@/components/runs/cron";
 import { dateTime } from "@/components/runs/RunBits";
@@ -45,7 +57,9 @@ function changeKind(f: Frequency, kind: Frequency["kind"]): Frequency {
 
 /** What saving someone else's schedule does. */
 export const ownershipNote = (s: Schedule) =>
-  `Saving makes you its owner: it will run as you, with your access, instead of as ${s.owner?.displayName ?? "its previous owner"}. Its runs will use your data access, including your row security, so they may show different rows.`;
+  `Saving makes you its owner: it will run as you, with your access, instead of as ${s.owner?.displayName ?? "its previous owner"}. Its runs will use your data access, including your row security, so they may show different rows.${
+    s.deliveries?.length || s.alert ? " So will its alert and what it delivers." : ""
+  }`;
 
 /** The next turns of a cron, asked of the server as the editor types. */
 function useNextRuns(cron: string, timezone: string) {
@@ -62,13 +76,14 @@ function useNextRuns(cron: string, timezone: string) {
   });
 }
 
-/** Add or edit a schedule: how often, in which time zone, with which prompt answers. */
+/** Add or edit a schedule: how often, with which prompt answers, and what it delivers. */
 export function ScheduleDialog({
   reportId,
   modelId,
   def,
   model,
   editing,
+  restricted,
   onClose,
 }: {
   reportId: string;
@@ -76,6 +91,8 @@ export function ScheduleDialog({
   def: ReportDefinition;
   model: ModelDefinition;
   editing: Schedule | "new";
+  /** Row security is on for the report's model. */
+  restricted: boolean;
   onClose: () => void;
 }) {
   const ids = useId();
@@ -90,12 +107,28 @@ export function ScheduleDialog({
   const [timezone, setTimezone] = useState(start?.timezone ?? zones.current);
   const [enabled, setEnabled] = useState(start?.enabled ?? true);
   const [answers, setAnswers] = useState<RunAnswers>(start?.answers ?? {});
+  const [deliveries, setDeliveries] = useState<DeliveryDraft[]>(
+    (start?.deliveries ?? []).map(draftOf),
+  );
+  const [alert, setAlert] = useState<AlertDraft | null>(
+    start?.alert ? alertDraftOf(start.alert) : null,
+  );
+  const destinations = useDestinations().data?.destinations ?? [];
+  const destinationOf = (d: DeliveryDraft) => destinations.find((x) => x.id === d.destinationId);
   const cron = toCron(freq);
   const next = useNextRuns(cron, timezone);
   const qc = useQueryClient();
   const save = useMutation({
     mutationFn: () => {
-      const body = { name, cron, timezone, enabled, answers };
+      const body: ScheduleRequest = { name, cron, timezone, enabled, answers };
+      // What wasn't touched is left out, so the stored deliveries and alert stay as they are.
+      if (deliveries.length || start?.deliveries?.length)
+        body.deliveries = deliveries.map((d) => ({
+          ...(d.id ? { id: d.id } : {}),
+          ...deliveryRequest(d, destinationOf(d)?.type ?? "webhook"),
+          failureNotices: d.failureNotices,
+        }));
+      if (alert || start?.alert) body.alert = alert ? alertOf(alert) : null;
       return start ? api.updateSchedule(start.id, body) : api.createSchedule(reportId, body);
     },
     onSuccess: async () => {
@@ -110,12 +143,18 @@ export function ScheduleDialog({
     return Array.isArray(v) && v.length > 0 && !!validateAnswer(f, v, model, def);
   });
 
+  const label = (id: string) => fields.get(id)?.label ?? id;
+  const badDelivery =
+    deliveries.some((d) => deliveryProblem(d, destinationOf(d))) ||
+    (!!alert && (!alertOf(alert) || !deliveries.length));
+
   return (
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
       title={start ? `Edit “${start.name}”` : "New schedule"}
       description="Runs the report at these times with these answers. Each run is kept in Runs."
+      wide
     >
       <form
         className="flex flex-col gap-3.5"
@@ -292,6 +331,24 @@ export function ScheduleDialog({
           </fieldset>
         )}
 
+        <DeliveriesSection
+          deliveries={deliveries}
+          onChange={setDeliveries}
+          def={def}
+          label={label}
+          conditional={!!alert}
+          restricted={restricted}
+        />
+        <AlertSection
+          alert={alert}
+          onChange={setAlert}
+          def={def}
+          fields={fields}
+          label={label}
+          problem={start?.alertProblem ?? null}
+          hasDeliveries={deliveries.length > 0}
+        />
+
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
@@ -316,7 +373,10 @@ export function ScheduleDialog({
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!name.trim() || badAnswer || save.isPending}>
+          <Button
+            type="submit"
+            disabled={!name.trim() || badAnswer || badDelivery || save.isPending}
+          >
             {start ? "Save schedule" : "Add schedule"}
           </Button>
         </DialogActions>

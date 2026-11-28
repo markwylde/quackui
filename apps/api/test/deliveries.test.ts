@@ -710,6 +710,20 @@ describe.skipIf(!hasDb)("scheduled deliveries", () => {
       expect(x.mailTo(guest.email)?.attachments).toEqual([]);
     });
 
+    test("the schedule list and run detail say the model is secured", async () => {
+      const told = async (reportId: string, cookie: string) => {
+        const { restricted } = await readJson(
+          await x.req(`/api/reports/${reportId}/schedules`, { cookie }),
+        );
+        const s = await make([hook()], {}, cookie, reportId);
+        const runId = await x.run(s.id);
+        const { run } = await readJson(await x.req(`/api/runs/${runId}`, { cookie }));
+        return [restricted, run.restricted];
+      };
+      expect(await told(secured, ukEditor.cookie)).toEqual([true, true]);
+      expect(await told(report, editor.cookie)).toEqual([false, false]);
+    });
+
     test("enabled with no rules: an admin's run carries no data to an outside address", async () => {
       const bare = await x.createModel(`Bare ${uid()}`);
       await x.secure(bare, {});

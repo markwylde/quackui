@@ -1,5 +1,5 @@
 # Added by scripts/e2e.sh: a stand-in OpenID Connect provider so the browser tests can sign in
-# with single sign-on. Never use these settings outside tests.
+# with single sign-on, and a mail server that keeps what it is sent. Never use these settings outside tests.
 services:
   oidc:
     image: oven/bun:1-debian
@@ -25,8 +25,16 @@ services:
       timeout: 5s
       retries: 30
 
+  mail:
+    image: axllent/mailpit:v1.27
+    command: ["--disable-version-check", "--smtp-disable-rdns"]
+    ports:
+      - "${E2E_MAIL_PORT:-18082}:8025"
+
   api:
     environment:
+      # A fixed key for this throwaway stack only.
+      QUACKUI_SECRET_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
       QUACKUI_PUBLIC_URL: http://localhost:${QUACKUI_PORT:-18080}
       QUACKUI_OIDC_ISSUER: http://oidc:9000
       QUACKUI_OIDC_CLIENT_ID: quackui-e2e

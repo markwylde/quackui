@@ -25,10 +25,13 @@ import {
   PanelRight,
   Printer,
   RotateCw,
+  Send,
   XCircle,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useExportCommands } from "@/browser/export";
+import { RunAlert } from "@/components/delivery/AlertState";
+import { DeliveryHistory, SendDialog } from "@/components/delivery/RunDelivery";
 import { useExports } from "@/components/export/exports";
 import { runPrintPayload } from "@/components/print/payloads";
 import { usePrint } from "@/components/print/print";
@@ -318,11 +321,23 @@ export function RunDocument() {
     () => new Map((results.data ?? []).map((r) => [r.seq, r])),
     [results.data],
   );
+  // Who may send the run may read where it went.
+  const canSend = run.data?.canSend ?? false;
+  const deliveriesKey = [...runKey(doc.ref), "deliveries"];
+  const deliveries = useQuery({
+    queryKey: deliveriesKey,
+    queryFn: () => api.listDeliveries(doc.ref),
+    enabled: canSend && !gone && !!run.data && !isActiveRun(run.data.status),
+    refetchInterval: (q) =>
+      doc.active && q.state.data?.some((d) => d.status === "pending") ? 3000 : false,
+  });
   useForgetWhenGone(
     setGone,
-    [run.error, results.error],
-    [runKey(doc.ref), [...runKey(doc.ref), "results", done]],
+    [run.error, results.error, deliveries.error],
+    [runKey(doc.ref), [...runKey(doc.ref), "results", done], deliveriesKey],
   );
+  const [sending, setSending] = useState(false);
+  const [bottomTab, setBottomTab] = useState<string>();
   const resultState = results.isError ? "error" : results.isFetching ? "loading" : "settled";
   const [actual, setActual] = useState(false);
   const [fit, setFit] = useState(1);
@@ -403,7 +418,24 @@ export function RunDocument() {
       ? { docId: doc.id, kind: "run", reason: exportReason, exportFile, print, printReason }
       : null,
   );
+  const sendReason = !r
+    ? "Loading…"
+    : active
+      ? "The run hasn’t finished"
+      : r.status !== "succeeded" && r.status !== "partial"
+        ? "Only a run with results can be sent"
+        : !canSend
+          ? "Sending needs edit access to the report and its data"
+          : null;
   const exportCommands: Command[] = [
+    {
+      id: "run.send",
+      label: "Send",
+      icon: Send,
+      keywords: "deliver email slack webhook share",
+      disabled: sendReason,
+      run: () => setSending(true),
+    },
     {
       id: "run.export",
       label: "Export",
@@ -578,6 +610,7 @@ export function RunDocument() {
           </Alert>
         )}
         {r.error && r.status !== "succeeded" && <Alert>{r.error}</Alert>}
+        {r.alert && <RunAlert result={r.alert} />}
         {exports.panel}
         {printer.error && <Alert title="Couldn’t print">{printer.error}</Alert>}
         {r.dataWithheld && (
@@ -691,6 +724,8 @@ export function RunDocument() {
       />
       <PaneSlot
         side="bottom"
+        tab={bottomTab}
+        onTab={setBottomTab}
         tabs={[
           {
             id: "log",
@@ -719,6 +754,24 @@ export function RunDocument() {
               <PaneEmpty>{r ? "Nothing logged yet." : "Loading…"}</PaneEmpty>
             ),
           },
+          ...(canSend && !active
+            ? [
+                {
+                  id: "deliveries",
+                  label: "Deliveries",
+                  count: deliveries.data?.length,
+                  alert: deliveries.data?.some((d) => d.status === "failed"),
+                  content: (
+                    <DeliveryHistory
+                      runId={doc.ref}
+                      historyKey={deliveriesKey}
+                      list={deliveries.data}
+                      error={deliveries.error}
+                    />
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
       <Status
@@ -740,6 +793,18 @@ export function RunDocument() {
         }
       />
       {body()}
+      {sending && r && (
+        <SendDialog
+          run={r}
+          label={label}
+          onClose={() => setSending(false)}
+          onSent={(list) => {
+            qc.setQueryData(deliveriesKey, list);
+            ws.setPane("bottom", { hidden: false });
+            setBottomTab("deliveries");
+          }}
+        />
+      )}
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </>
   );

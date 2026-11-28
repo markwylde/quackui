@@ -110,6 +110,8 @@ export const RunDetailSchema = RunSummarySchema.extend({
   alert: AlertResultSchema.nullable().optional(),
   /** Whether the caller may send the run and read its delivery history. */
   canSend: z.boolean().optional(),
+  /** Row security is on for the run's model, so ineligible targets get no data. */
+  restricted: z.boolean().optional(),
   queries: z.array(RunQueryInfoSchema),
   logs: z.array(RunLogSchema),
 });
@@ -192,7 +194,12 @@ export const ScheduleSchema = z.object({
 export type Schedule = z.infer<typeof ScheduleSchema>;
 
 export const ScheduleResponseSchema = z.object({ schedule: ScheduleSchema });
-export const ScheduleListResponseSchema = z.object({ schedules: z.array(ScheduleSchema) });
+export const ScheduleListResponseSchema = z.object({
+  schedules: z.array(ScheduleSchema),
+  /** Row security is on for the report's model. */
+  restricted: z.boolean().optional(),
+});
+export type ScheduleListResponse = z.infer<typeof ScheduleListResponseSchema>;
 
 export const SchedulePreviewRequestSchema = z.object({
   cron: z.string().trim().min(1).max(200),

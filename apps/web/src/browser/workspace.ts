@@ -79,7 +79,7 @@ define(
   { page: "reports" },
   async ({ shell }, input) => {
     if (
-      ((input.page === "users" || input.page === "groups") && shell.user.role !== "admin") ||
+      (["users", "groups", "destinations"].includes(input.page) && shell.user.role !== "admin") ||
       (input.page === "new" && shell.user.role === "viewer")
     )
       throw new CommandError("forbidden", "You cannot open this File page.");

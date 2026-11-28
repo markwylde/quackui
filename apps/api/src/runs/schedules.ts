@@ -12,6 +12,7 @@ import {
   type RunStatus,
   type Schedule,
   type ScheduleDelivery,
+  type ScheduleListResponse,
   type ScheduleRequestSchema,
 } from "@quackui/shared";
 import type { SQL } from "bun";
@@ -255,6 +256,16 @@ export class ScheduleService {
       ) l ON true
       WHERE ${where.id ? sql`s.id = ${where.id}` : sql`s.report_id = ${where.reportId ?? null}`}
       ORDER BY s.name`;
+  }
+
+  /** A report's schedules, and whether its model has row security. */
+  async listFor(reportId: string, viewer: Actor): Promise<ScheduleListResponse> {
+    const [r]: { model_id: string }[] = await this.sql`
+      SELECT model_id FROM reports WHERE id = ${reportId}`;
+    return {
+      schedules: await this.list(reportId, viewer),
+      restricted: r ? (await rowSettings(this.sql, r.model_id)).enabled : false,
+    };
   }
 
   async list(reportId: string, viewer: Actor): Promise<Schedule[]> {
