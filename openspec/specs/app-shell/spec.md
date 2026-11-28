@@ -21,15 +21,15 @@ The web app SHALL show the login page to anyone without a valid session and SHAL
 - **THEN** they land on File › Home
 
 ### Requirement: Primary navigation
-After sign-in the app SHALL be one desktop window. Navigation SHALL be the File view, whose menu lists Home, New, Reports, Models, Sources, Runs and Account. Users SHALL appear only for admins, and New only for editors and admins. Every File page and document SHALL have its own address, so links, reloads and browser back and forward work. An unknown address SHALL show a not-found message.
+After sign-in the app SHALL be one desktop window. Navigation SHALL be the File view, whose menu lists Home, New, Reports, Models, Sources, Runs and Account. Users and Groups SHALL appear only for admins, and New only for editors and admins. Every File page and document SHALL have its own address, so links, reloads and browser back and forward work. An unknown address SHALL show a not-found message.
 
 #### Scenario: Admin navigation
 - **WHEN** an admin opens File
-- **THEN** the menu shows Home, New, Reports, Models, Sources, Runs, Users and Account
+- **THEN** the menu shows Home, New, Reports, Models, Sources, Runs, Users, Groups and Account
 
 #### Scenario: Viewer navigation
 - **WHEN** a viewer opens File
-- **THEN** the menu shows Home, Reports, Models, Sources, Runs and Account but not New or Users, and opening `/admin/users` directly shows a not-authorised message
+- **THEN** the menu shows Home, Reports, Models, Sources, Runs and Account but not New, Users or Groups, and opening `/admin/users` directly shows a not-authorised message
 
 #### Scenario: Wide window
 - **WHEN** a user opens File › Reports in a 2400px-wide window

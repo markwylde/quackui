@@ -144,11 +144,15 @@ The model SHALL show which sources changed and which model items reference table
 - **THEN** the model is at a new version with status `ok`
 
 ### Requirement: Model access by role
-Every signed-in user SHALL be able to list models and read any version's definition and field tree. Only admins SHALL be able to create, edit, rename or delete models. Deleting a model SHALL also delete its versions. Deleting a model that reports use SHALL be refused with 409 `model_in_use`, stating how many reports use it.
+Users SHALL list and read (any version's definition and field tree) only models they have use of; admins SHALL have use of all. Other model ids SHALL answer 404. Only admins SHALL be able to create, edit, rename, delete or grant use of models. The reports listed for a model SHALL be only those the caller can view. Deleting a model SHALL also delete its versions. Deleting a model that reports use SHALL be refused with 409 `model_in_use`, stating how many reports use it.
 
 #### Scenario: Editor reads a model
-- **WHEN** an editor opens a model
+- **WHEN** an editor with use of a model opens it
 - **THEN** they see its field tree and versions but no Edit or Delete actions, and edit requests return 403
+
+#### Scenario: Editor without use
+- **WHEN** an editor without use requests a model
+- **THEN** the API answers 404
 
 #### Scenario: Model used by reports
 - **WHEN** an admin deletes a model that two reports use
