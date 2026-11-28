@@ -1,3 +1,5 @@
+import { type BlockContext, reportFilters } from "@quackui/report";
+import type { ReportDefinition } from "@quackui/shared";
 import {
   datesLabel,
   formatPeriod,
@@ -329,6 +331,30 @@ export function ViewPeriodsProvider({
     [dates, agrees, adopt, disagree, failed],
   );
   return <ViewPeriodsContext.Provider value={value}>{children}</ViewPeriodsContext.Provider>;
+}
+
+/** Keys of the periods a report's filters use now, with these prompt answers. */
+export function activePeriodKeys(
+  def: ReportDefinition,
+  answers?: BlockContext["answers"],
+): Set<string> {
+  const keys = new Set<string>();
+  const add = (f: { field: string; op: string; values?: unknown[] }) => {
+    if (f.op === "in_period")
+      keys.add(periodKey({ field: f.field, period: String(f.values?.[0]) }));
+  };
+  for (const f of reportFilters(def, answers).filters) add(f);
+  for (const b of def.blocks) for (const f of b.filters) add(f);
+  return keys;
+}
+
+/** The dates of a refresh publication's results. */
+export function publishedPeriods(
+  publication: { outcomes: Map<string, { results: Partial<Record<string, QueryResult>> }> } | null,
+): ResolvedPeriod[] {
+  return publication
+    ? [...publication.outcomes.values()].flatMap((o) => resultPeriods(o.results))
+    : [];
 }
 
 /** "Order date: Last 30 days, 2026-10-30 to 2026-11-28 (Europe/London)" for each period. */

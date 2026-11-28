@@ -1,10 +1,4 @@
-import {
-  type DrillState,
-  drillUp,
-  fieldIndex,
-  reportFilters,
-  validateAnswer,
-} from "@quackui/report";
+import { type DrillState, drillUp, fieldIndex, validateAnswer } from "@quackui/report";
 import {
   type FilterValue,
   type ModelDefinition,
@@ -37,8 +31,10 @@ import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { ValuesInput } from "@/components/report/filters";
 import { REPORTS_KEY, useLabels, useReportWithModel } from "@/components/report/hooks";
 import {
+  activePeriodKeys,
   PeriodDates,
-  resultPeriods,
+  periodKey,
+  publishedPeriods,
   useViewPeriods,
   ViewPeriodsProvider,
 } from "@/components/report/periods";
@@ -397,22 +393,8 @@ function ReportReading({
   ];
 
   // Periods in effect now, so a changed answer's old dates aren't listed.
-  const activePeriods = useMemo(() => {
-    const keys = new Set<string>();
-    const add = (f: { field: string; op: string; values?: unknown[] }) => {
-      if (f.op === "in_period") keys.add(JSON.stringify([f.field, String(f.values?.[0])]));
-    };
-    for (const f of reportFilters(def, answers).filters) add(f);
-    for (const b of def.blocks) for (const f of b.filters) add(f);
-    return keys;
-  }, [def, answers]);
-  const published = useMemo(
-    () =>
-      publication
-        ? [...publication.outcomes.values()].flatMap((o) => resultPeriods(o.results))
-        : [],
-    [publication],
-  );
+  const activePeriods = useMemo(() => activePeriodKeys(def, answers), [def, answers]);
+  const published = useMemo(() => publishedPeriods(publication), [publication]);
   return (
     <ReportRefreshView.Provider value={refresh.view}>
       <ViewPeriodsProvider
@@ -634,7 +616,7 @@ function PromptBar({
 function ViewDates({ label, active }: { label: (id: string) => string; active: Set<string> }) {
   const view = useViewPeriods();
   if (!view) return null;
-  const dates = view.dates.filter((p) => active.has(JSON.stringify([p.field, p.period])));
+  const dates = view.dates.filter((p) => active.has(periodKey(p)));
   return (
     <>
       <PeriodDates dates={dates} label={label} />
