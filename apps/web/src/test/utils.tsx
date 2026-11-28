@@ -40,7 +40,12 @@ export function mockApi(handlers: Record<string, Handler | { status?: number; bo
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost:8080");
     const method = (init?.method ?? "GET").toUpperCase();
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const body =
+      init?.body instanceof FormData
+        ? init.body
+        : init?.body
+          ? JSON.parse(String(init.body))
+          : undefined;
     const call = { method, path: url.pathname, body };
     calls.push(call);
     const h = handlers[`${method} ${url.pathname}`];

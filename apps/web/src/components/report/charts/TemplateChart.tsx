@@ -202,10 +202,9 @@ export function TemplateChart({
   }, [plot, ids, series, slots, palette, block, result]);
   const resolution = useResolvedChartOptions(resolutionInput);
   const table = useMemo(() => {
-    const draft = newBlock("table", block.id, block.layout);
-    if (draft.type !== "table") throw new Error("Expected a table");
+    const draft = newBlock("table", block.id, block.layout, block.tabId);
     return { ...draft, columns: result.columns.map(({ id }) => ({ field: id })) };
-  }, [block.id, block.layout, result.columns]);
+  }, [block.id, block.layout, block.tabId, result.columns]);
   const field = plot.drillField;
   const canDrill = field && drill?.can(field);
   const rowForMark = useCallback(

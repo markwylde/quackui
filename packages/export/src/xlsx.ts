@@ -214,7 +214,8 @@ export async function writeXlsx(
     if (doc.rowScope === "limited" || doc.rowScope === "none")
       line(["Rows", "Limited by your data access: the file holds only the rows you can see"]);
     line([]);
-    line(["Block", "Sheet", "Notes"], true);
+    const tabs = doc.blocks.some((b) => b.tab !== undefined);
+    line(["Block", "Sheet", ...(tabs ? ["Tab"] : []), "Notes"], true);
     for (const b of doc.blocks) {
       const plan = plans.get(b.id);
       const notes = [
@@ -222,7 +223,7 @@ export async function writeXlsx(
         ...b.notices.map((n) => n.message),
         ...(plan?.notices.map((n) => n.message) ?? []),
       ];
-      line([b.title, sheetOf.get(b.id) ?? "", notes.join(" ")]);
+      line([b.title, sheetOf.get(b.id) ?? "", ...(tabs ? [b.tab ?? ""] : []), notes.join(" ")]);
     }
     await info.commit();
     check();

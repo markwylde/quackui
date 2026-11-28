@@ -1,0 +1,181 @@
+/** Splitting a sectioned tab's partitioned results into sections. Pure; shared by every drawer. */
+import type {
+  DataBlock,
+  QueryResult,
+  ReportDefinition,
+  ReportTab,
+  ResultValue,
+  RunPart,
+  TabSection,
+} from "@quackui/shared";
+import { returnedRows } from "./alerts.ts";
+import { valueLabel } from "./chart.ts";
+import { blockFields } from "./fields.ts";
+import { compareValues } from "./pivot.ts";
+
+/** The most sections a tab shows on screen and in a PDF. Data files include every one. */
+export const MAX_SECTIONS = 100;
+
+export type PartResults = Partial<Record<RunPart, QueryResult>>;
+
+/** A stable key for a section value. */
+export const sectionKey = (value: ResultValue): string => JSON.stringify(value);
+
+/** A section value as its heading shows it. */
+export const sectionLabel = (value: ResultValue): string =>
+  value === null ? "No value" : valueLabel(value);
+
+/** The section of the tab a block is on. */
+export const sectionOf = (
+  report: Pick<ReportDefinition, "tabs">,
+  block: { tabId: string },
+): TabSection | undefined => report.tabs.find((t) => t.id === block.tabId)?.section;
+
+const columnOf = (result: QueryResult, field: string) =>
+  result.columns.findIndex((c) => c.id === field);
+
+/** Every section value in the main results of a tab's blocks, in section order, empty last. */
+export function sectionValues(
+  section: TabSection,
+  mains: Iterable<QueryResult | undefined>,
+): ResultValue[] {
+  const values = new Map<string, ResultValue>();
+  for (const main of mains) {
+    if (!main) continue;
+    const at = columnOf(main, section.field);
+    if (at < 0) continue;
+    for (const row of main.rows) {
+      const value = row[at] ?? null;
+      values.set(sectionKey(value), value);
+    }
+  }
+  const sign = section.dir === "desc" ? -1 : 1;
+  return [...values.values()].sort((a, b) =>
+    a === null || b === null ? compareValues(a, b) : sign * compareValues(a, b),
+  );
+}
+
+/** Whether a block itself shows a field, so its sections keep that column. */
+const showsField = (block: DataBlock, field: string) => blockFields(block).includes(field);
+
+/** Rows by section value of one result; the partition column goes unless the block shows it. */
+function splitResult(
+  result: QueryResult,
+  field: string,
+  keepColumn: boolean,
+): (value: ResultValue) => QueryResult {
+  const at = columnOf(result, field);
+  const groups = new Map<string, ResultValue[][]>();
+  const without = (row: ResultValue[]) => row.filter((_, i) => i !== at);
+  if (at >= 0)
+    for (const row of result.rows) {
+      const key = sectionKey(row[at] ?? null);
+      const list = groups.get(key) ?? [];
+      list.push(keepColumn ? row : without(row));
+      groups.set(key, list);
+    }
+  const columns = at < 0 || keepColumn ? result.columns : result.columns.filter((_, i) => i !== at);
+  const limited = new Set(result.limitedPartitions?.map(sectionKey));
+  return (value) => {
+    const rows = groups.get(sectionKey(value)) ?? [];
+    return {
+      ...result,
+      columns,
+      rows,
+      rowCount: rows.length,
+      limitedPartitions: limited.has(sectionKey(value)) ? [value] : [],
+    };
+  };
+}
+
+/** A sectioned block's results for one section value; every part is split the same way. */
+export function sectionSplitter(
+  block: DataBlock,
+  field: string,
+  results: PartResults,
+): (value: ResultValue) => PartResults {
+  const parts = Object.entries(results).flatMap(([part, r]) => {
+    if (!r) return [];
+    const keep =
+      part === "rowTotals"
+        ? block.type === "crosstab" && block.rows.includes(field)
+        : part === "colTotals"
+          ? block.type === "crosstab" && block.columns.includes(field)
+          : part === "grand"
+            ? false
+            : showsField(block, field);
+    return [[part, splitResult(r, field, keep)] as const];
+  });
+  return (value) => Object.fromEntries(parts.map(([part, split]) => [part, split(value)]));
+}
+
+export type TabSections = {
+  section: TabSection;
+  /** The values to show, in order. */
+  values: ResultValue[];
+  /** Sections there are, before the cap. */
+  total: number;
+  /** A result was cut by the server, or not kept, so values may be missing. */
+  mayBeMissing: boolean;
+  /** One block's results in one section; undefined when the block has no results. */
+  results: (blockId: string, value: ResultValue) => PartResults | undefined;
+  /** A block's rows across all sections, which set its colour scales' ends. */
+  scale: (blockId: string) => QueryResult | undefined;
+};
+
+/** A block's main result across all sections, with each section's Max rows applied. */
+export function scaleRows(block: DataBlock, main: QueryResult, field: string): QueryResult {
+  return { ...main, rows: returnedRows(block, main, field).rows };
+}
+
+/**
+ * A sectioned tab from its blocks' results. `omitted` says a block's rows exist but were not kept
+ * (a run's storage budget). Conditional formatting scales use the unsplit result.
+ */
+export function tabSections(
+  section: TabSection,
+  blocks: { block: DataBlock; results?: PartResults; omitted?: boolean }[],
+  cap = MAX_SECTIONS,
+): TabSections {
+  const all = sectionValues(
+    section,
+    blocks.map((b) => b.results?.main),
+  );
+  const splitters = new Map(
+    blocks.flatMap((b) =>
+      b.results?.main
+        ? [[b.block.id, sectionSplitter(b.block, section.field, b.results)] as const]
+        : [],
+    ),
+  );
+  // The same objects each time, so what is drawn from them stays memoised.
+  const split = new Map<string, PartResults>();
+  const scales = new Map<string, QueryResult | undefined>();
+  return {
+    section,
+    values: all.slice(0, cap),
+    total: all.length,
+    mayBeMissing: blocks.some(
+      (b) => b.omitted || Object.values(b.results ?? {}).some((r) => r?.truncated),
+    ),
+    results: (blockId, value) => {
+      const key = JSON.stringify([blockId, value]);
+      const parts = split.get(key) ?? splitters.get(blockId)?.(value);
+      if (parts) split.set(key, parts);
+      return parts;
+    },
+    scale: (blockId) => {
+      if (!scales.has(blockId)) {
+        const b = blocks.find((x) => x.block.id === blockId);
+        scales.set(blockId, b?.results?.main && scaleRows(b.block, b.results.main, section.field));
+      }
+      return scales.get(blockId);
+    },
+  };
+}
+
+/** A tab by id, or the first. */
+export const tabOrFirst = (
+  report: Pick<ReportDefinition, "tabs">,
+  id: string | null | undefined,
+): ReportTab => (report.tabs.find((t) => t.id === id) ?? report.tabs[0]) as ReportTab;

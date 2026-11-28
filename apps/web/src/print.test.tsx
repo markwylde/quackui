@@ -310,6 +310,90 @@ describe("Print layout", () => {
   });
 });
 
+describe("Print tabs, sections and content", () => {
+  const image = "7b0d1c2e-0000-4000-8000-000000000001";
+  const def = ReportDefinitionSchema.parse({
+    tabs: [
+      { id: "tab1", name: "Cover" },
+      { id: "tab2", name: "Detail", section: { field: "d:cat", dir: "asc" } },
+    ],
+    blocks: [
+      {
+        id: "n",
+        tabId: "tab1",
+        type: "text",
+        markdown: "## Notes\n\n<b>raw</b>",
+        layout: { x: 0, y: 0, w: 400, h: 100 },
+      },
+      {
+        id: "i",
+        tabId: "tab1",
+        type: "image",
+        imageId: image,
+        alt: "Logo",
+        layout: { x: 400, y: 0, w: 200, h: 100 },
+      },
+      tableBlock({ tabId: "tab2", columns: ["d:year", "m:qty"] }),
+    ],
+  });
+  const sectionData = (n: number) =>
+    resultOf(
+      [
+        col("d:cat", "Category", "dimension"),
+        col("d:year", "Year", "dimension", "number"),
+        col("m:qty", "Quantity", "measure", "number"),
+      ],
+      Array.from({ length: n }, (_, i) => [`S${String(i).padStart(3, "0")}`, 2024, i + 1]),
+    );
+  const draw = (n: number) =>
+    render(
+      <PrintLayout
+        payload={payload(
+          def,
+          { t: { status: "ok", results: { main: sectionData(n) } } },
+          { assets: { [image]: { type: "image/png", data: btoa("x") } } },
+        )}
+      />,
+    ).container;
+
+  test("every tab prints under its name, sections under theirs, content in place", () => {
+    const c = within(draw(2));
+    expect(c.getByRole("heading", { name: "Cover" })).toBeTruthy();
+    expect(c.getByRole("heading", { name: "Detail" })).toBeTruthy();
+    expect(c.getByRole("heading", { name: "Category: S000" })).toBeTruthy();
+    expect(c.getByRole("heading", { name: "Category: S001" })).toBeTruthy();
+    expect(c.getByRole("heading", { name: "Notes" })).toBeTruthy();
+    expect(c.getByText("<b>raw</b>")).toBeTruthy();
+    expect(c.getByRole("img", { name: "Logo" }).getAttribute("src")).toStartWith("blob:");
+    expect(c.queryByRole("columnheader", { name: "Category" })).toBeNull();
+  });
+
+  test("text longer than its box grows instead of being cut", () => {
+    const long = ReportDefinitionSchema.parse({
+      blocks: [
+        {
+          id: "n",
+          type: "text",
+          markdown: "word ".repeat(600),
+          layout: { x: 0, y: 0, w: 480, h: 160 },
+        },
+        { id: "s", type: "text", markdown: "Hi", layout: { x: 500, y: 0, w: 480, h: 160 } },
+      ],
+    });
+    const { container } = render(<PrintLayout payload={payload(long, {})} />);
+    const flow = container.querySelector("[data-print-flow] [data-block-id=n]");
+    expect(flow?.className).not.toContain("overflow-hidden");
+    expect(container.querySelector("[data-print-band] [data-block-id=s]")).toBeTruthy();
+  });
+
+  test("the first 100 sections print, and the printout says so", () => {
+    const container = draw(130);
+    const c = within(container);
+    expect(c.getAllByRole("heading", { name: /^Category: / })).toHaveLength(100);
+    expect(container.textContent).toContain("Showing the first 100 of 130 sections.");
+  });
+});
+
 describe("Print sections", () => {
   const blocks = (
     list: { id: string; type: string; x: number; y: number; w: number; h: number }[],

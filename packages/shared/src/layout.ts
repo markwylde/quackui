@@ -42,11 +42,15 @@ export const NEW_BLOCK_SIZE = {
     table: { w: 480, h: 240 },
     chart: { w: 520, h: 320 },
     crosstab: { w: 560, h: 280 },
+    text: { w: 480, h: 160 },
+    image: { w: 320, h: 200 },
   },
   grid: {
     table: { w: 5, h: 6 },
     chart: { w: 6, h: 8 },
     crosstab: { w: 6, h: 7 },
+    text: { w: 5, h: 4 },
+    image: { w: 4, h: 5 },
   },
 } as const;
 
@@ -62,6 +66,9 @@ export function placeBelow(
   const b = bottomOf(rects);
   return { x: 0, y: rects.length ? b + (mode === "free" ? GUTTER : 0) : 0, ...size };
 }
+
+/** The tab a report saved before tabs existed is read as. */
+export const DEFAULT_TAB = { id: "tab1", name: "Page 1" } as const;
 
 type RawBlock = Record<string, unknown>;
 
@@ -90,36 +97,57 @@ export function flowLayout(blocks: RawBlock[]): BlockLayout[] {
   return out;
 }
 
+/** Adds one tab to a definition saved before tabs, and puts blocks naming no tab on the first. */
+function normalizeTabs(def: Record<string, unknown>): Record<string, unknown> {
+  const tabs = def.tabs === undefined ? [{ ...DEFAULT_TAB }] : def.tabs;
+  const blocks = def.blocks as RawBlock[];
+  const first = Array.isArray(tabs) ? (tabs[0] as RawBlock | undefined)?.id : undefined;
+  if (def.tabs !== undefined && blocks.every((b) => b.tabId !== undefined)) return def;
+  return {
+    ...def,
+    tabs,
+    blocks: blocks.map((b) =>
+      b.tabId === undefined || def.tabs === undefined ? { ...b, tabId: first } : b,
+    ),
+  };
+}
+
 /**
- * Gives every block a layout. A legacy definition (no block has one) is flowed using `width`;
- * otherwise blocks keep their layout and any missing one is placed below the rest. Idempotent.
+ * Gives every block a layout and a tab. A legacy definition (no block has a layout) is flowed
+ * using `width`; otherwise blocks keep their layout and any missing one is placed below the rest
+ * of its tab. A definition without tabs gets one. Idempotent.
  */
 export function normalizeDefinition(input: unknown): unknown {
   if (!input || typeof input !== "object") return input;
-  const def = input as Record<string, unknown>;
-  if (!Array.isArray(def.blocks)) return input;
-  const blocks = def.blocks as unknown[];
-  if (!blocks.every((b) => b && typeof b === "object")) return input;
-  const raw = blocks as RawBlock[];
-  const missing = raw.filter((b) => b.layout === undefined);
-  if (missing.length === 0 && def.layout !== undefined) return input;
+  const raw = input as Record<string, unknown>;
+  if (!Array.isArray(raw.blocks)) return input;
+  if (!(raw.blocks as unknown[]).every((b) => b && typeof b === "object")) return input;
+  const def = normalizeTabs(raw);
+  const blocks = def.blocks as RawBlock[];
+  const missing = blocks.filter((b) => b.layout === undefined);
+  if (missing.length === 0 && def.layout !== undefined) return def;
   const layout = def.layout ?? { mode: "free", snap: true };
   if (missing.length === 0) return { ...def, layout };
   const mode: LayoutMode = (layout as { mode?: string }).mode === "grid" ? "grid" : "free";
   let next: RawBlock[];
-  if (missing.length === raw.length && mode === "free") {
-    const flowed = flowLayout(raw);
-    next = raw.map(({ width: _w, ...b }, i) => ({ ...b, layout: flowed[i] }));
+  if (raw.tabs === undefined && missing.length === blocks.length && mode === "free") {
+    const flowed = flowLayout(blocks);
+    next = blocks.map(({ width: _w, ...b }, i) => ({ ...b, layout: flowed[i] }));
   } else {
-    const placed: BlockLayout[] = raw
-      .filter((b) => b.layout !== undefined)
-      .map((b) => b.layout as BlockLayout);
-    next = raw.map(({ width: _w, ...b }) => {
+    const placed = new Map<unknown, BlockLayout[]>();
+    const onTab = (b: RawBlock) => {
+      const list = placed.get(b.tabId) ?? [];
+      placed.set(b.tabId, list);
+      return list;
+    };
+    for (const b of blocks) if (b.layout !== undefined) onTab(b).push(b.layout as BlockLayout);
+    next = blocks.map(({ width: _w, ...b }) => {
       if (b.layout !== undefined) return b;
       const type = (b.type as keyof (typeof NEW_BLOCK_SIZE)["free"]) ?? "table";
       const size = NEW_BLOCK_SIZE[mode][type] ?? NEW_BLOCK_SIZE[mode].table;
-      const rect = placeBelow(placed, size, mode);
-      placed.push(rect);
+      const list = onTab(b);
+      const rect = placeBelow(list, size, mode);
+      list.push(rect);
       return { ...b, layout: rect };
     });
   }

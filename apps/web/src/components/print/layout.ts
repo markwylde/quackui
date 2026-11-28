@@ -39,12 +39,23 @@ export function tableHeight(rows: number, headerRows = 1, notes = 0): number {
   );
 }
 
-const isGrid = (b: Block) => b.type === "table" || b.type === "crosstab";
+/** Blocks whose content may run past their box: they grow on paper instead of being cut. */
+const isFlowable = (b: Block) => isGridBlock(b) || b.type === "text";
+
+/** A generous height for a text block's Markdown in a box of a width (13px Inter). */
+export function textHeight(markdown: string, width: number, titled = false): number {
+  let height = titled ? PRINT_TITLE_HEIGHT : 0;
+  for (const line of markdown.split("\n"))
+    height += Math.max(1, Math.ceil((line.length * 7.5) / Math.max(40, width - 48))) * 24;
+  return height + 24;
+}
+
+const isGridBlock = (b: Block) => b.type === "table" || b.type === "crosstab";
 
 /**
  * Lays blocks out for paper in reading order (top to bottom, then left to right). Blocks whose
  * boxes overlap vertically form a band and stay side by side while the band fits on a page. A
- * table or crosstab taller than its box (`overflows`), or in a band taller than a page, is taken
+ * table, crosstab or text taller than its box (`overflows`), or in a band taller than a page, is taken
  * out of its band and flows full width after it. A chart taller than a page is shrunk to one.
  */
 export function printSections(
@@ -87,7 +98,9 @@ export function printSections(
     const top = Math.min(...items.map((p) => p.rect.y));
     const height = Math.max(...items.map((p) => p.rect.y + p.rect.h)) - top;
     const tooTall = height > PRINT_PAGE_HEIGHT;
-    const flows = items.filter((p) => isGrid(p.block) && (tooTall || overflows(p.block, p.rect)));
+    const flows = items.filter(
+      (p) => isFlowable(p.block) && (tooTall || overflows(p.block, p.rect)),
+    );
     const stay = items.filter((p) => !flows.includes(p));
     if (stay.length) {
       const stayTop = Math.min(...stay.map((p) => p.rect.y));

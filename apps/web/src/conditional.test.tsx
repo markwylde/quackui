@@ -56,6 +56,7 @@ function result(ids: string[], rows: ResultValue[][]): QueryResult {
 
 const table = (conditional: object, extra: object = {}) =>
   TableBlockSchema.parse({
+    tabId: "tab1",
     id: "t",
     layout: L,
     type: "table",
@@ -158,6 +159,7 @@ describe("rendering", () => {
     const grand = result(["m:qty"], [[4]]);
     const view = (includeTotals: boolean) => {
       const b = CrosstabBlockSchema.parse({
+        tabId: "tab1",
         id: "x",
         layout: L,
         type: "crosstab",

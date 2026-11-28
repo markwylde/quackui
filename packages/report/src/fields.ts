@@ -2,9 +2,9 @@ import { Analyzer, type Checked, type Kind, modelEnv } from "@quackui/formula";
 import {
   type Aggregation,
   aggregationsFor,
-  type Block,
   type Calculation,
   CHART_TEMPLATES,
+  type DataBlock,
   type Dimension,
   dimensionAggregations,
   isLegacyChartType,
@@ -223,7 +223,7 @@ export function tableFields(block: TableBlock): string[] {
 export type Zone = "columns" | "category" | "series" | "measures" | "rows" | "crossColumns";
 
 /** The fields a block shows, by zone, in display order. */
-export function blockZones(block: Block): { zone: Zone; ids: string[] }[] {
+export function blockZones(block: DataBlock): { zone: Zone; ids: string[] }[] {
   switch (block.type) {
     case "table":
       return [{ zone: "columns", ids: tableFields(block) }];
@@ -242,7 +242,7 @@ export function blockZones(block: Block): { zone: Zone; ids: string[] }[] {
   }
 }
 
-export function blockFields(block: Block): string[] {
+export function blockFields(block: DataBlock): string[] {
   if (block.type === "chart" && !isLegacyChartType(block.chart))
     return CHART_TEMPLATES[block.chart].roles.flatMap((role) => chartRoleFields(block, role.id));
   return blockZones(block).flatMap((z) => z.ids);
@@ -268,7 +268,7 @@ export const ZONE_LABEL: Record<Zone, string> = {
 };
 
 /** What a block still needs before it can run; empty when ready. */
-export function readiness(block: Block): string[] {
+export function readiness(block: DataBlock): string[] {
   switch (block.type) {
     case "table":
       return block.columns.length ? [] : ["a column"];

@@ -3,6 +3,7 @@ import {
   type QueryResult,
   ReportDefinitionReadSchema,
   type ResolvedPeriodInfo,
+  type ResultValue,
   RUN_LIST_MAX,
   RUN_STATUSES,
   type RunAnswers,
@@ -140,12 +141,13 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
     duration_ms: number | null;
     row_count: number | null;
     truncated: boolean | null;
+    limited_partitions: unknown;
     result_omitted: boolean;
     error_code: string | null;
     error: string | null;
   }[] = await sql`
     SELECT seq, block_id, part, status, sql, params, started_at, duration_ms, row_count,
-      truncated, result_omitted, error_code, error
+      truncated, limited_partitions, result_omitted, error_code, error
     FROM run_queries WHERE run_id = ${id} ORDER BY seq`;
   const logs: {
     seq: string | number;
@@ -186,6 +188,7 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
         durationMs: q.duration_ms,
         rowCount: q.row_count,
         truncated: q.truncated,
+        limitedPartitions: parseJson<ResultValue[]>(q.limited_partitions) ?? null,
         resultOmitted: q.result_omitted,
         errorCode: q.error_code,
         error: q.error,

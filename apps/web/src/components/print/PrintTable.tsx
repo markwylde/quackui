@@ -1,4 +1,4 @@
-import { cutByServer, tableFormatter } from "@quackui/report";
+import { cutByMaxRows, cutByServer, tableFormatter } from "@quackui/report";
 import type { QueryResult, TableBlock } from "@quackui/shared";
 import { CellContent, cellColors, cellProps } from "@/components/report/ConditionalCell";
 import { formatValue } from "@/components/report/results";
@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 const ALIGN = { left: "text-left", center: "text-center", right: "text-right" } as const;
 
 /** The columns a table shows, in its order, with their header text, alignment and format. */
-export function printColumns(block: TableBlock, result: QueryResult) {
+export function printColumns(block: TableBlock, result: QueryResult, scale = result) {
   const pos = new Map(result.columns.map((c, i) => [c.id, i]));
   return block.columns.flatMap((s) => {
     const i = pos.get(s.field);
@@ -20,7 +20,7 @@ export function printColumns(block: TableBlock, result: QueryResult) {
         i,
         col,
         s,
-        styleOf: tableFormatter(result, s),
+        styleOf: tableFormatter(scale, s),
         label: s.label || col.label,
         align: s.align ?? (numeric ? "right" : "left"),
       },
@@ -60,13 +60,16 @@ export function PrintNotes({ notes }: { notes: string[] }) {
 export function PrintTable({
   block,
   result,
+  scale,
   maxRows,
 }: {
   block: TableBlock;
   result: QueryResult;
+  /** In a section: the block's rows across all sections, which set its colour scales' ends. */
+  scale?: QueryResult;
   maxRows: number;
 }) {
-  const cols = printColumns(block, result);
+  const cols = printColumns(block, result, scale);
   const total = Math.max(result.rows.length, result.rowCount);
   const { shown, leftOut } = printedRows(total, maxRows);
   const rows = result.rows.slice(0, shown);
@@ -75,6 +78,9 @@ export function PrintTable({
       ? [
           `Data incomplete: the result hit the row limit at ${result.rows.length.toLocaleString()} rows.`,
         ]
+      : []),
+    ...(result.limitedPartitions && cutByMaxRows(block, result)
+      ? [`Showing the first ${result.rows.length.toLocaleString()} rows.`]
       : []),
     ...(leftOut > 0 ? [leftOutText(leftOut, maxRows)] : []),
   ];

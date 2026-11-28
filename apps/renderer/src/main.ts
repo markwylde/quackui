@@ -22,14 +22,14 @@ const server = Bun.serve({
   // Rendering sends nothing until the PDF is ready; Bun would otherwise drop the request at 10 s.
   idleTimeout: 0,
   // Bodies are limited (and answered with JSON) in the handler; this is only a hard ceiling.
-  maxRequestBodySize: (positive("QUACKUI_RENDERER_MAX_MB", 64) + 1) * 1024 * 1024,
+  maxRequestBodySize: (positive("QUACKUI_RENDERER_MAX_MB", 96) + 1) * 1024 * 1024,
   fetch: createHandler({
     renderer,
     token: {
       env: process.env.QUACKUI_RENDERER_TOKEN,
       file: process.env.QUACKUI_RENDERER_TOKEN_FILE || DEFAULT_TOKEN_FILE,
     },
-    maxBodyBytes: positive("QUACKUI_RENDERER_MAX_MB", 64) * 1024 * 1024,
+    maxBodyBytes: positive("QUACKUI_RENDERER_MAX_MB", 96) * 1024 * 1024,
     maxTimeoutMs: positive("QUACKUI_EXPORT_TIMEOUT_S", 120) * 1000,
   }),
 });

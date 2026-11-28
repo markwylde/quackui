@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { setColumn } from "@quackui/report";
-import { type Block, ReportDefinitionSchema, type TableColumn } from "@quackui/shared";
+import { ReportDefinitionSchema, type TableBlock, type TableColumn } from "@quackui/shared";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { HISTORY_LIMIT, useHistory } from "./components/report/canvas/history";
 
@@ -75,12 +75,12 @@ test("a structurally identical edit after undo keeps both stacks", () => {
 
 test("a column setting is one undo step; setting it to what it is adds none", () => {
   const { result } = renderHook(() => useHistory(start));
-  const table = () => result.current.doc.def.blocks[0] as Block;
+  const table = () => result.current.doc.def.blocks[0] as TableBlock;
   act(() =>
     result.current.dispatch({
       type: "block",
       id: "a",
-      block: { ...(table() as Block & { type: "table" }), columns: [{ field: "d:x" }] },
+      block: { ...table(), columns: [{ field: "d:x" }] },
     }),
   );
   act(() =>

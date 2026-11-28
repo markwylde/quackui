@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test";
 import {
   type Alert,
   AlertSchema,
-  type Block,
   type BlockLayoutInput,
   CHART_TEMPLATE_IDS,
   CHART_TEMPLATES,
   type ChartRole,
+  type DataBlock,
   isLegacyChartType,
   type QueryResult,
   type ReportDefinition,
@@ -158,7 +158,7 @@ describe("what can be watched", () => {
             ),
           };
       const d = def(b);
-      const shown = alertMeasures(d.blocks[0] as Block, fieldIndex(model));
+      const shown = alertMeasures(d.blocks[0] as DataBlock, fieldIndex(model));
       expect(shown).toContain("m:qty");
       expect(alertProblem(alert(), d, model)).toBeNull();
       expect(run(b, main([["d:category"], qty], [["a", 101]])).outcome).toBe("true");
@@ -167,7 +167,11 @@ describe("what can be watched", () => {
 
   test("a chart this version can't draw can't be watched", () => {
     const d = def(table());
-    const b = { ...d.blocks[0], type: "chart", unavailableChart: { reason: "template" } } as Block;
+    const b = {
+      ...d.blocks[0],
+      type: "chart",
+      unavailableChart: { reason: "template" },
+    } as DataBlock;
     expect(alertMeasures(b, fieldIndex(model))).toEqual([]);
   });
 });

@@ -41,6 +41,7 @@ import {
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 import { checkWriteFeatures } from "../write-features.ts";
+import { copyImages, imageProblems } from "./images.ts";
 
 type ReportRow = {
   id: string;
@@ -221,6 +222,8 @@ async function checkAgainstModel(
   tx: SQL,
   modelId: string,
   def: ReportDefinition,
+  /** The report being saved, whose images its blocks may use; null when creating one. */
+  reportId: string | null,
   /** The stored definition on update: in-use calculations keep their role and type. */
   previous?: Pick<ReportDefinition, "calculations">,
 ) {
@@ -235,6 +238,7 @@ async function checkAgainstModel(
   const problems = [
     ...reportProblems(def, model, kinds),
     ...calculationChangeProblems(previous, def, model, kinds),
+    ...(await imageProblems(tx, reportId, def)),
   ];
   if (problems.length)
     throw new HttpError(400, "invalid_report", "The report doesn't fit its model", { problems });
@@ -307,7 +311,7 @@ export function reportRoutes(handler: Handler) {
         try {
           const id = await sql.begin(async (tx) => {
             await holdFolder(tx, folderId);
-            await checkAgainstModel(tx, modelId, def);
+            await checkAgainstModel(tx, modelId, def, null);
             const [r]: { id: string }[] = await tx`
               INSERT INTO reports (name, description, model_id, folder_id, definition, created_by, updated_by)
               VALUES (${body.name}, ${body.description ?? null}, ${modelId}, ${folderId}, ${JSON.stringify(def)}::jsonb, ${user}, ${user})
@@ -357,6 +361,7 @@ export function reportRoutes(handler: Handler) {
               tx,
               r.model_id,
               definition,
+              id,
               (previous ?? undefined) as Pick<ReportDefinition, "calculations"> | undefined,
             );
             await tx`
@@ -429,6 +434,12 @@ export function reportRoutes(handler: Handler) {
                   INSERT INTO reports (name, description, model_id, folder_id, definition, created_by, updated_by)
                   VALUES (${name}, ${row.description}, ${src.model_id}, ${folderId}, ${JSON.stringify(parseJson(row.definition))}::jsonb, ${a.id}, ${a.id})
                   RETURNING id`;
+                await copyImages(
+                  tx,
+                  id,
+                  (r as { id: string }).id,
+                  ReportDefinitionReadSchema.parse(parseJson(row.definition)),
+                );
                 return (r as { id: string }).id;
               });
               return json(await detail(sql, a, newId), { status: 201 });

@@ -303,6 +303,40 @@ describe("Report periods in Reading", () => {
     expect(batch.specs.some((s) => s.filters.some((f) => f.field === "d:year"))).toBe(true);
   });
 
+  test("a tab first opened after midnight moves the whole view to the new date", async () => {
+    serverNow = new Date("2026-11-28T23:59:00Z");
+    const when = { field: "d:day", op: "in_period" as const, values: ["today"] };
+    const def: ReportDefinitionInput = {
+      timeZone: "UTC",
+      tabs: [
+        { id: "tab1", name: "Sales" },
+        { id: "tab2", name: "Returns" },
+      ],
+      filters: [{ id: "f", ...when }],
+      blocks: [
+        { id: "a", tabId: "tab1", type: "table", title: "Sold", columns: ["d:cat", "m:qty"] },
+        { id: "b", tabId: "tab2", type: "table", title: "Returned", columns: ["d:year", "m:qty"] },
+      ],
+    };
+    const calls = api(def);
+    const user = userEvent.setup();
+    renderApp(`/reports/${REPORT}`);
+    const dates = () => screen.getByRole("list", { name: "Period dates" }).textContent;
+    await screen.findByRole("list", { name: "Period dates" });
+    expect(dates()).toContain("2026-11-28");
+    expect(calls.filter((c) => c.path.endsWith("/query"))).toHaveLength(1);
+
+    serverNow = new Date("2026-11-29T00:01:00Z");
+    await user.click(screen.getByRole("tab", { name: "Returns" }));
+    await waitFor(() => expect(dates()).toContain("2026-11-29"));
+    await waitFor(() => expect(dates()).not.toContain("2026-11-28"));
+    await user.click(screen.getByRole("tab", { name: "Sales" }));
+    await screen.findByRole("heading", { name: "Sold" });
+    await waitFor(() => expect(dates()).toContain("2026-11-29"));
+    expect(dates()).not.toContain("2026-11-28");
+    expect(calls.filter((c) => c.path.endsWith("/batch"))).toHaveLength(1);
+  });
+
   test("Refresh Data after midnight takes the new dates with one batch", async () => {
     serverNow = new Date("2026-11-28T23:55:00Z");
     const calls = api({ ...periodReport, timeZone: "UTC" });

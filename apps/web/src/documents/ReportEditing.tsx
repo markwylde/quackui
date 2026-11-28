@@ -1,9 +1,11 @@
 import {
-  BLOCK_LIMIT_MESSAGE,
   blockFields,
+  blockLimitProblem,
   calculationEdit,
   calculationScope,
   dropUnsuitedFormatting,
+  duplicateTabProblem,
+  freeTabName,
   newBlock,
   nextId,
   type Part,
@@ -13,7 +15,12 @@ import {
   type Action as ReportAction,
   reduce,
   reportFieldIndex,
+  TAB_BLOCK_LIMIT_MESSAGE,
+  TAB_LIMIT_MESSAGE,
+  tabBlocks,
   tableFields,
+  tabNameProblem,
+  tabOrFirst,
   validateReport,
 } from "@quackui/report";
 import {
@@ -21,11 +28,17 @@ import {
   type BlockType,
   type Calculation,
   type ChartTemplateId,
+  type DataBlock,
   defaultChartConfig,
-  MAX_REPORT_BLOCKS,
+  type ImageBlock,
+  isDataBlock,
+  MAX_REPORT_TABS,
+  MAX_TAB_BLOCKS,
   type ModelDefinition,
   PAGE_WIDTH,
   type ReportDetail,
+  type ReportTab,
+  type TextBlock,
   type VersionSource,
 } from "@quackui/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -35,29 +48,34 @@ import {
   BarChart3,
   Copy,
   Grid3x3,
+  Image as ImageIcon,
   LayoutGrid,
   Magnet,
   Move,
   PanelBottom,
   PanelLeft,
   PanelRight,
+  PanelTop,
   Redo2,
   Save,
   Table2,
   Trash2,
+  Type,
   Undo2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { CommandError } from "@/browser/commands";
-import { useDecisions } from "@/browser/decisions";
+import { askToDelete, useDecisions } from "@/browser/decisions";
 import { useReportEditorCommands, useReportViewCommands } from "@/browser/report";
 import { CalculationEditor } from "@/components/model/CalculationEditor";
 import { FieldTree } from "@/components/model/FieldTree";
 import { aggregationChoices, applyAggregation } from "@/components/report/aggregation";
 import { BLOCK_TYPE_LABEL, blockTitle } from "@/components/report/BlockView";
+import { ImageReport } from "@/components/report/ContentView";
 import { ReportCalculations } from "@/components/report/calculations-context";
 import { Canvas, type CanvasApi } from "@/components/report/canvas/Canvas";
+import { ContentProperties, TabProperties } from "@/components/report/canvas/ContentProperties";
 import { ContextMenu, type MenuState } from "@/components/report/canvas/ContextMenu";
 import { type Doc, useHistory } from "@/components/report/canvas/history";
 import { Outline } from "@/components/report/canvas/Outline";
@@ -71,6 +89,7 @@ import {
   ReportProperties,
   turnKey,
 } from "@/components/report/canvas/Properties";
+import { SectionedCanvas } from "@/components/report/canvas/SectionedCanvas";
 import { ChartPicker } from "@/components/report/charts/ChartPicker";
 import { moveInZone, removeField } from "@/components/report/edit";
 import { FilterZone } from "@/components/report/filters";
@@ -86,6 +105,7 @@ import {
   useReportRefresh,
 } from "@/components/report/refresh";
 import { useDebounced } from "@/components/report/results";
+import { TabBar, type TabEditing } from "@/components/report/TabBar";
 import { plural } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Field, Input } from "@/components/ui/input";
@@ -106,6 +126,14 @@ import { DocSlot, useDoc } from "@/shell/slots";
 import { QatButton } from "@/shell/TitleBar";
 import { useWorkspace, useWorkspaceState } from "@/shell/workspace";
 import { useReportExport } from "./reportExport";
+
+/** A block with nothing to show yet. */
+const isUnset = (b: Block) =>
+  b.type === "text"
+    ? !b.markdown.trim()
+    : b.type === "image"
+      ? !b.imageId
+      : blockFields(b).length === 0;
 
 /** Keys typed into a field belong to the field, not the editor. */
 const isTyping = (t: EventTarget | null) =>
@@ -128,6 +156,8 @@ export function ReportEditing({
   setPublication,
   sources,
   mode,
+  tabId,
+  setTabId,
 }: {
   initial: ReportDetail;
   model: ModelDefinition;
@@ -136,6 +166,9 @@ export function ReportEditing({
   setPublication: (publication: RefreshPublication) => void;
   sources?: VersionSource[];
   mode: ModeControl;
+  /** The tab in the address; an unknown one shows the first. */
+  tabId: string | null;
+  setTabId: (id: string) => void;
 }) {
   const doc = useDoc();
   const ws = useWorkspace();
@@ -161,7 +194,24 @@ export function ReportEditing({
     (id: string | null, part?: Part) => setSelection(id ? { blockId: id, part } : null),
     [],
   );
-  const [chartPicker, setChartPicker] = useState<"insert" | Block | null>(null);
+  const tab = tabOrFirst(def, tabId);
+  const pageBlocks = useMemo(() => tabBlocks(def, tab.id), [def, tab.id]);
+  const limit = blockLimitProblem(def, tab.id);
+  const panelId = `${useId()}-page`;
+  const switchTab = useCallback(
+    (id: string) => {
+      setSelection(null);
+      setTabId(id);
+    },
+    [setTabId],
+  );
+  // Selecting a block on another tab (a problem, a command) shows its tab.
+  const selectedTab = def.blocks.find((b) => b.id === selected)?.tabId;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the selection moves
+  useEffect(() => {
+    if (selectedTab && selectedTab !== tab.id) setTabId(selectedTab);
+  }, [selected, selectedTab]);
+  const [chartPicker, setChartPicker] = useState<"insert" | DataBlock | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [zoom, setZoom] = useState<"fit" | 1>("fit");
   const [fit, setFit] = useState(1);
@@ -204,9 +254,17 @@ export function ReportEditing({
     () => reportFieldIndex(model, { calculations: calcs }, kinds),
     [model, calcs, kinds],
   );
+  const dimensions = useMemo(
+    () =>
+      [...fields.values()].flatMap((f) =>
+        f.role === "dimension" ? [{ id: f.id, label: f.label }] : [],
+      ),
+    [fields],
+  );
   const prune = (blocks: Block[], index: typeof fields) => {
     const lost = new Set<string>();
     const kept = blocks.map((b) => {
+      if (!isDataBlock(b)) return b;
       const r = dropUnsuitedFormatting(b, index);
       for (const id of r.lost) lost.add(id);
       return r.block;
@@ -225,7 +283,7 @@ export function ReportEditing({
   }, [fields]);
   // Formatting an edit's new value type can't take goes with that edit, in one undo step.
   const dispatch = (a: ReportAction) => {
-    if (a.type !== "block") return h.dispatch(a);
+    if (a.type !== "block" || !isDataBlock(a.block)) return h.dispatch(a);
     const { block, lost } = dropUnsuitedFormatting(a.block, fields);
     h.dispatch({ ...a, block });
     if (lost.length)
@@ -256,7 +314,6 @@ export function ReportEditing({
     name !== saved.name ||
     description !== saved.description;
   const sel = def.blocks.find((b) => b.id === selected) ?? null;
-  const full = def.blocks.length >= MAX_REPORT_BLOCKS;
 
   const notify = useCallback((text: string, tone: "info" | "error" = "info") => {
     setNotice((n) => ({ text, tone, n: (n?.n ?? 0) + 1 }));
@@ -384,7 +441,7 @@ export function ReportEditing({
         e.preventDefault();
         // A value still being typed is part of what's saved.
         const typing = document.activeElement;
-        if (typing instanceof HTMLInputElement) {
+        if (typing instanceof HTMLInputElement || typing instanceof HTMLTextAreaElement) {
           flushSync(() => typing.blur());
           typing.focus();
         }
@@ -411,6 +468,7 @@ export function ReportEditing({
     if (!b) setSelection(null);
     else if (
       selection.part &&
+      isDataBlock(b) &&
       (selection.part.kind !== "chartRole" || selection.part.slot) &&
       partField(b, selection.part) === null
     )
@@ -422,40 +480,62 @@ export function ReportEditing({
     setSelected(null);
     notify(`Removed ${blockTitle(b, label)}`);
   };
-  const duplicate = (b: Block, keepSelection = false) => {
-    if (full) {
-      notify(BLOCK_LIMIT_MESSAGE, "error");
-      return;
-    }
-    const newId = nextId(
+  const freshId = () =>
+    nextId(
       "b",
       def.blocks.map((x) => x.id),
     );
-    dispatch({ type: "duplicate", id: b.id, newId, layout: duplicateLayout(b, def.layout.mode) });
+  /** Why a block can't be added to a tab; says so. */
+  const refused = (to: string) => {
+    const why = blockLimitProblem(def, to);
+    if (why) notify(why, "error");
+    return !!why;
+  };
+  const duplicate = (b: Block, keepSelection = false, to = b.tabId) => {
+    if (refused(to)) return;
+    const newId = freshId();
+    dispatch({
+      type: "duplicate",
+      id: b.id,
+      newId,
+      layout: to === b.tabId ? duplicateLayout(b, def.layout.mode) : b.layout,
+      ...(to === b.tabId ? {} : { tabId: to }),
+    });
     if (!keepSelection) setSelected(newId);
     return newId;
+  };
+  const moveBlock = (b: Block, to: ReportTab) => {
+    // A move keeps the report's count, so only the target tab can be full.
+    if (tabBlocks(def, to.id).length >= MAX_TAB_BLOCKS) {
+      notify(TAB_BLOCK_LIMIT_MESSAGE, "error");
+      return;
+    }
+    dispatch({ type: "moveBlock", id: b.id, tabId: to.id, layout: b.layout });
+    setTabId(to.id);
+    setSelected(b.id);
+    notify(`Moved ${blockTitle(b, label)} to ${to.name}`);
   };
   const insert = (
     type: BlockType,
     columns?: string[],
     keepSelection = false,
     chart: ChartTemplateId = "column",
+    to = tab.id,
+    /** A new text or image block's content. */
+    content?: Partial<
+      { title: string } & Pick<TextBlock, "markdown"> &
+        Pick<ImageBlock, "imageId" | "alt" | "decorative" | "fit">
+    >,
   ) => {
-    if (full) {
-      notify(BLOCK_LIMIT_MESSAGE, "error");
-      return;
-    }
-    const id = nextId(
-      "b",
-      def.blocks.map((b) => b.id),
-    );
+    if (refused(to)) return;
+    const id = freshId();
     const layout = placeNew(
-      def.blocks.map((b) => b.layout),
+      tabBlocks(def, to).map((b) => b.layout),
       type,
       def.layout.mode,
       def.layout.snap,
     );
-    const block = newBlock(type, id, layout);
+    const block = newBlock(type, id, layout, to) as Block;
     dispatch({
       type: "place",
       block:
@@ -463,16 +543,138 @@ export function ReportEditing({
           ? { ...block, columns: columns.map((field) => ({ field })) }
           : block.type === "chart"
             ? { ...block, chart, chartConfig: defaultChartConfig() }
-            : block,
+            : isDataBlock(block)
+              ? block
+              : ({ ...block, ...content } as Block),
     });
     if (!keepSelection) setSelected(id);
     notify(
       columns
         ? `New table with ${columns.map(label).join(", ")}`
-        : `New ${BLOCK_TYPE_LABEL[type].toLowerCase()}: drag fields onto it`,
+        : type === "text" || type === "image"
+          ? `New ${type} block: set it up in Properties`
+          : `New ${BLOCK_TYPE_LABEL[type].toLowerCase()}: drag fields onto it`,
     );
     return id;
   };
+
+  // ---- Tabs ----
+  const addTab = () => {
+    if (def.tabs.length >= MAX_REPORT_TABS) {
+      notify(TAB_LIMIT_MESSAGE, "error");
+      return;
+    }
+    const added = {
+      id: nextId(
+        "tab",
+        def.tabs.map((t) => t.id),
+      ),
+      name: freeTabName(def),
+    };
+    dispatch({ type: "addTab", tab: added, index: def.tabs.indexOf(tab) + 1 });
+    switchTab(added.id);
+  };
+  const renameTab = (t: ReportTab, to: string) => {
+    const why = tabNameProblem(def, to, t.id);
+    if (!why) dispatch({ type: "renameTab", tabId: t.id, name: to });
+    return why;
+  };
+  const moveTab = (t: ReportTab, by: -1 | 1) =>
+    dispatch({ type: "moveTab", tabId: t.id, index: def.tabs.indexOf(t) + by });
+  const duplicateTab = (t: ReportTab) => {
+    const why = duplicateTabProblem(def, t.id);
+    if (why) {
+      notify(why, "error");
+      return;
+    }
+    const newId = nextId(
+      "tab",
+      def.tabs.map((x) => x.id),
+    );
+    dispatch({ type: "duplicateTab", tabId: t.id, newId });
+    switchTab(newId);
+  };
+  const dropTab = (t: ReportTab) => {
+    const at = def.tabs.indexOf(t);
+    const next = def.tabs[at + 1] ?? def.tabs[at - 1];
+    dispatch({ type: "removeTab", tabId: t.id });
+    if (t.id === tab.id && next) switchTab(next.id);
+    notify(`Removed ${t.name}`);
+  };
+  const latestDropTab = useRef(dropTab);
+  latestDropTab.current = dropTab;
+  const askToRemoveTab = (prompt: typeof decisions.ask, t: ReportTab) =>
+    askToDelete(
+      prompt,
+      doc.id,
+      `Delete “${t.name}”?`,
+      `Its ${plural(tabBlocks(def, t.id).length, "block")} go with it. Undo brings it back.`,
+      "Delete tab",
+    );
+  const removeTab = (t: ReportTab) => {
+    if (def.tabs.length === 1) return notify("A report keeps at least one tab", "error");
+    if (!tabBlocks(def, t.id).length) return dropTab(t);
+    void askToRemoveTab(decisions.ask, t)
+      .then((choice) => choice === "delete" && latestDropTab.current(t))
+      .catch(() => {});
+  };
+  /** The same for commands, whose caller can answer the question. */
+  const removeTabCommand = (tabId: string) => {
+    const t = tabOrFirst(def, tabId);
+    if (!tabBlocks(def, tabId).length) {
+      flushSync(() => dropTab(t));
+      return { tabId, deleted: true };
+    }
+    return decisions.run(async (prompt) => {
+      const choice = await askToRemoveTab(prompt, t);
+      if (choice === "cancel") return { tabId, deleted: false };
+      flushSync(() => latestDropTab.current(t));
+      return { tabId, deleted: true };
+    });
+  };
+  const tabEditing: TabEditing = {
+    add: addTab,
+    addProblem: def.tabs.length >= MAX_REPORT_TABS ? TAB_LIMIT_MESSAGE : null,
+    rename: renameTab,
+    move: moveTab,
+    remove: removeTab,
+    menu: (t, at, rename) =>
+      setMenu({
+        ...at,
+        label: `${t.name} tab actions`,
+        sections: [
+          {
+            items: [
+              { label: "Rename", onSelect: rename },
+              { label: "Duplicate", onSelect: () => duplicateTab(t) },
+              {
+                label: "Move left",
+                disabled: def.tabs[0]?.id === t.id,
+                onSelect: () => moveTab(t, -1),
+              },
+              {
+                label: "Move right",
+                disabled: def.tabs.at(-1)?.id === t.id,
+                onSelect: () => moveTab(t, 1),
+              },
+              {
+                label: "Delete",
+                danger: true,
+                disabled: def.tabs.length === 1,
+                onSelect: () => removeTab(t),
+              },
+            ],
+          },
+        ],
+      }),
+  };
+  const problemTabs = new Set([
+    ...refresh.errorTabs,
+    ...problems.flatMap((p) => {
+      const at = p.tabId ?? def.blocks.find((b) => b.id === p.blockId)?.tabId;
+      return at ? [at] : [];
+    }),
+  ]);
 
   useReportEditorCommands(
     doc.active
@@ -487,8 +689,12 @@ export function ReportEditing({
           model,
           kinds,
           dispatch,
+          tabId: tab.id,
+          selectTab: switchTab,
+          removeTab: removeTabCommand,
           insert,
           duplicate,
+          reportId,
           metadata: h.patchMeta,
           commit: h.commit,
           select: setSelected,
@@ -505,6 +711,8 @@ export function ReportEditing({
       ? {
           docId: doc.id,
           definition: def,
+          tabId: tab.id,
+          selectTab: switchTab,
           modelId: initial.model.id,
           model,
           qc,
@@ -523,6 +731,7 @@ export function ReportEditing({
     title: name || initial.name,
     def,
     savedDef: saved.def,
+    tabId: tab.id,
     model,
     modelId: initial.model.id,
     refreshView: refresh.view,
@@ -590,10 +799,42 @@ export function ReportEditing({
           },
         ],
       });
+    if (isDataBlock(block)) addDataSections(sections, block, column, isMeasure);
+    const others = def.tabs.filter((t) => t.id !== block.tabId);
+    if (others.length)
+      sections.push(
+        {
+          heading: "Move to tab",
+          items: others.map((t) => ({ label: t.name, onSelect: () => moveBlock(block, t) })),
+        },
+        {
+          heading: "Copy to tab",
+          items: others.map((t) => ({
+            label: t.name,
+            onSelect: () => duplicate(block, false, t.id),
+          })),
+        },
+      );
+    sections.push({
+      items: [
+        { label: "Duplicate", onSelect: () => duplicate(block), disabled: !!limit },
+        { label: "Bring to front", onSelect: () => dispatch({ type: "front", id: block.id }) },
+        { label: "Send to back", onSelect: () => dispatch({ type: "back", id: block.id }) },
+        { label: "Remove", danger: true, onSelect: () => remove(block) },
+      ],
+    });
+    if (isDataBlock(block)) sections.push(exporting.blockMenu(block));
+    setMenu({ ...at, label: `${blockTitle(block, label)} actions`, sections });
+  };
+  /** Aggregation and Turn into, which only data blocks have. */
+  const addDataSections = (
+    sections: MenuState["sections"],
+    block: DataBlock,
+    column: string | undefined,
+    isMeasure: (id: string) => boolean,
+  ) => {
     // Aggregations of the right-clicked measure, or of each measure in the block.
-    for (const id of column
-      ? [column]
-      : blockFields(block).filter((x) => fields.get(x)?.role === "measure")) {
+    for (const id of column ? [column] : blockFields(block).filter(isMeasure)) {
       const choices = aggregationChoices(block, id, fields, model);
       if (choices.length < 2) continue;
       sections.push({
@@ -620,20 +861,13 @@ export function ReportEditing({
         { label: "More charts…", onSelect: () => setChartPicker(block) },
       ],
     });
-    sections.push({
-      items: [
-        { label: "Duplicate", onSelect: () => duplicate(block), disabled: full },
-        { label: "Bring to front", onSelect: () => dispatch({ type: "front", id: block.id }) },
-        { label: "Send to back", onSelect: () => dispatch({ type: "back", id: block.id }) },
-        { label: "Remove", danger: true, onSelect: () => remove(block) },
-      ],
-    });
-    sections.push(exporting.blockMenu(block));
-    setMenu({ ...at, label: `${blockTitle(block, label)} actions`, sections });
   };
 
   const canvasApi: CanvasApi = {
     def,
+    tabId: tab.id,
+    blocks: pageBlocks,
+    limit,
     shown: shownDef,
     model,
     modelId: initial.model.id,
@@ -656,7 +890,7 @@ export function ReportEditing({
       : [];
   const needBlock = !sel ? "Select a block on the page" : null;
   // Blocks with no fields yet: the status bar counts them and a click selects the next one.
-  const unset = def.blocks.filter((b) => blockFields(b).length === 0);
+  const unset = def.blocks.filter(isUnset);
   const nextUnset = () => {
     const next = unset[(unset.findIndex((b) => b.id === selected) + 1) % unset.length];
     if (next) setSelected(next.id);
@@ -726,7 +960,7 @@ export function ReportEditing({
               id: "block.duplicate",
               label: "Duplicate",
               icon: Copy,
-              disabled: needBlock ?? (full ? BLOCK_LIMIT_MESSAGE : null),
+              disabled: needBlock ?? limit,
               run: () => sel && duplicate(sel),
             },
             {
@@ -760,13 +994,13 @@ export function ReportEditing({
       groups: [
         {
           label: "Blocks",
-          detail: `${def.blocks.length} of ${MAX_REPORT_BLOCKS} blocks`,
+          detail: `${pageBlocks.length} of ${MAX_TAB_BLOCKS} blocks on this tab`,
           commands: [
             {
               id: "insert.table",
               label: "Table",
               icon: Table2,
-              disabled: full ? BLOCK_LIMIT_MESSAGE : null,
+              disabled: limit,
               run: () => insert("table"),
               keywords: "new block",
             },
@@ -774,7 +1008,7 @@ export function ReportEditing({
               id: "insert.chart",
               label: "Chart",
               icon: BarChart3,
-              disabled: full ? BLOCK_LIMIT_MESSAGE : null,
+              disabled: limit,
               run: () => setChartPicker("insert"),
               keywords: "new block graph",
             },
@@ -782,9 +1016,58 @@ export function ReportEditing({
               id: "insert.crosstab",
               label: "Crosstab",
               icon: Grid3x3,
-              disabled: full ? BLOCK_LIMIT_MESSAGE : null,
+              disabled: limit,
               run: () => insert("crosstab"),
               keywords: "new block pivot",
+            },
+          ],
+        },
+        {
+          label: "Content",
+          commands: [
+            {
+              id: "insert.text",
+              label: "Text",
+              icon: Type,
+              disabled: limit,
+              run: () => insert("text"),
+              keywords: "new block note markdown heading",
+            },
+            {
+              id: "insert.image",
+              label: "Image",
+              icon: ImageIcon,
+              disabled: limit,
+              run: () => insert("image"),
+              keywords: "new block logo picture upload",
+            },
+          ],
+        },
+        {
+          label: "Tabs",
+          detail: `${def.tabs.length} of ${MAX_REPORT_TABS} tabs`,
+          commands: [
+            {
+              id: "insert.tab",
+              label: "Tab",
+              icon: PanelTop,
+              disabled: def.tabs.length >= MAX_REPORT_TABS ? TAB_LIMIT_MESSAGE : null,
+              run: addTab,
+              keywords: "new page",
+            },
+            {
+              id: "tab.duplicate",
+              label: "Duplicate tab",
+              icon: Copy,
+              disabled: duplicateTabProblem(def, tab.id),
+              run: () => duplicateTab(tab),
+            },
+            {
+              id: "tab.remove",
+              label: "Delete tab",
+              icon: Trash2,
+              disabled: def.tabs.length === 1 ? "A report keeps at least one tab" : null,
+              run: () => removeTab(tab),
             },
           ],
         },
@@ -865,6 +1148,24 @@ export function ReportEditing({
     },
   ];
 
+  const turnGroup = (b: DataBlock) => ({
+    label: "Turn into",
+    commands: [
+      ...QUICK_TURN_TARGETS.map((t) => ({
+        id: `turn.${t.key}`,
+        label: t.label,
+        icon: t.key === "table" ? Table2 : t.key === "crosstab" ? Grid3x3 : BarChart3,
+        pressed: turnKey(b) === t.key,
+        run: () => applyTurn(b, t.to, fields, dispatch, notify, label),
+      })),
+      {
+        id: "turn.chartPicker",
+        label: "More charts…",
+        icon: BarChart3,
+        run: () => setChartPicker(b),
+      },
+    ],
+  });
   const contextual: Contextual | null = sel
     ? {
         label: "Selected block",
@@ -873,24 +1174,7 @@ export function ReportEditing({
             id: `ctx.${sel.type}`,
             label: `${BLOCK_TYPE_LABEL[sel.type]} tools`,
             groups: [
-              {
-                label: "Turn into",
-                commands: [
-                  ...QUICK_TURN_TARGETS.map((t) => ({
-                    id: `turn.${t.key}`,
-                    label: t.label,
-                    icon: t.key === "table" ? Table2 : t.key === "crosstab" ? Grid3x3 : BarChart3,
-                    pressed: turnKey(sel) === t.key,
-                    run: () => applyTurn(sel, t.to, fields, dispatch, notify, label),
-                  })),
-                  {
-                    id: "turn.chartPicker",
-                    label: "More charts…",
-                    icon: BarChart3,
-                    run: () => setChartPicker(sel),
-                  },
-                ],
-              },
+              ...(isDataBlock(sel) ? [turnGroup(sel)] : []),
               {
                 label: "Arrange",
                 commands: [
@@ -898,7 +1182,7 @@ export function ReportEditing({
                     id: "ctx.duplicate",
                     label: "Duplicate",
                     icon: Copy,
-                    disabled: full ? BLOCK_LIMIT_MESSAGE : null,
+                    disabled: limit,
                     run: () => duplicate(sel),
                   },
                   {
@@ -982,10 +1266,10 @@ export function ReportEditing({
           {
             id: "outline",
             label: "Outline",
-            count: def.blocks.length,
-            content: def.blocks.length ? (
+            count: pageBlocks.length,
+            content: pageBlocks.length ? (
               <Outline
-                blocks={def.blocks}
+                blocks={pageBlocks}
                 selected={selected}
                 part={selection?.part}
                 label={label}
@@ -1009,7 +1293,7 @@ export function ReportEditing({
             content: (
               <>
                 <Breadcrumb block={sel} part={selection?.part} label={label} select={setSelected} />
-                {sel && selection?.part ? (
+                {sel && isDataBlock(sel) && selection?.part ? (
                   <PartProperties
                     key={`${sel.id}/${partKey(selection.part)}`}
                     block={sel}
@@ -1020,6 +1304,17 @@ export function ReportEditing({
                     dispatch={dispatch}
                     select={setSelected}
                     notify={notify}
+                  />
+                ) : sel && !isDataBlock(sel) ? (
+                  <ContentProperties
+                    key={sel.id}
+                    block={sel}
+                    def={def}
+                    reportId={reportId}
+                    problems={problems.filter((p) => p.blockId === sel.id)}
+                    dispatch={dispatch}
+                    onDuplicate={() => duplicate(sel)}
+                    onRemove={() => remove(sel)}
                   />
                 ) : sel ? (
                   <BlockProperties
@@ -1033,6 +1328,7 @@ export function ReportEditing({
                     problems={problems.filter((p) => p.blockId === sel.id)}
                     dispatch={dispatch}
                     notify={notify}
+                    onDuplicate={() => duplicate(sel)}
                     onRemove={() => remove(sel)}
                   />
                 ) : (
@@ -1057,6 +1353,14 @@ export function ReportEditing({
                         </Field>
                       </div>
                     </PaneSection>
+                    <TabProperties
+                      key={tab.id}
+                      tab={tab}
+                      dimensions={dimensions}
+                      rename={(to) => renameTab(tab, to)}
+                      dispatch={dispatch}
+                      problems={problems.filter((p) => p.tabId === tab.id)}
+                    />
                     <ReportProperties def={def} dispatch={dispatch} />
                   </div>
                 )}
@@ -1131,18 +1435,48 @@ export function ReportEditing({
           />
         </div>
       </div>
-      <div ref={page} className="min-h-0 min-w-0 flex-1 overflow-auto bg-canvas px-6 py-5">
+      <TabBar
+        tabs={def.tabs}
+        active={tab.id}
+        onSelect={switchTab}
+        errors={problemTabs}
+        panelId={panelId}
+        edit={tabEditing}
+        className="shrink-0 bg-surface px-6"
+      />
+      <div
+        ref={page}
+        onPointerDownCapture={(e) => {
+          // A value being typed in a pane is kept before a click here changes the selection.
+          const typing = document.activeElement;
+          if (
+            (typing instanceof HTMLInputElement || typing instanceof HTMLTextAreaElement) &&
+            !e.currentTarget.contains(typing)
+          )
+            flushSync(() => typing.blur());
+        }}
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={`${panelId}-${tab.id}`}
+        className="min-h-0 min-w-0 flex-1 overflow-auto bg-canvas px-6 py-5"
+      >
         <div className="mx-auto w-fit">
-          <ReportRefreshView.Provider value={refresh.view}>
-            <ViewPeriodsProvider
-              generation={publication?.generation ?? null}
-              published={publishedPeriods}
-              active={activePeriods}
-              recalculate={refresh.run}
-            >
-              <Canvas api={canvasApi} />
-            </ViewPeriodsProvider>
-          </ReportRefreshView.Provider>
+          <ImageReport.Provider value={reportId}>
+            <ReportRefreshView.Provider value={refresh.view}>
+              <ViewPeriodsProvider
+                generation={publication?.generation ?? null}
+                published={publishedPeriods}
+                active={activePeriods}
+                recalculate={refresh.run}
+              >
+                {tab.section ? (
+                  <SectionedCanvas key={tab.id} api={canvasApi} section={tab.section} />
+                ) : (
+                  <Canvas api={canvasApi} />
+                )}
+              </ViewPeriodsProvider>
+            </ReportRefreshView.Provider>
+          </ImageReport.Provider>
         </div>
       </div>
 

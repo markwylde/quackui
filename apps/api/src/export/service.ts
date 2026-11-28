@@ -14,18 +14,29 @@ import {
   writeCsv,
   writeXlsx,
 } from "@quackui/export";
-import { type BlockQueries, blockQueries, type DrillState } from "@quackui/report";
 import {
-  type Block,
+  type BlockQueries,
+  blockQueries,
+  type DrillState,
+  orderedBlocks,
+  pivot,
+  type TabSections,
+  tabSections,
+} from "@quackui/report";
+import {
+  type DataBlock,
   type ExportFormat,
   type ExportNotice,
   isActiveRun,
+  isDataBlock,
   type QueryResult,
   type QuerySpec,
+  RENDER_PAYLOAD_MB,
   type RenderPayload,
   type ReportDefinition,
   ReportDefinitionReadSchema,
   type ReportExportRequestSchema,
+  type ReportProblem,
   type ResolvedPeriodInfo,
   type RowScope,
   RUN_PARTS,
@@ -43,9 +54,10 @@ import type { ExportConfig } from "../config.ts";
 import { errors, HttpError, hasRole } from "../http.ts";
 import { log } from "../log.ts";
 import { Limiter, type Loaded, type QueryService } from "../query/service.ts";
+import { imageProblems, loadImages } from "../reports/images.ts";
 import { measureKindsOf, reportProblems } from "../reports/routes.ts";
 import { stillReadable } from "../runs/routes.ts";
-import { answerProblem, readingOrder, runLabels } from "../runs/service.ts";
+import { answerProblem, runLabels } from "../runs/service.ts";
 import { parseJson } from "../sources/repo.ts";
 import { httpRenderer, type PdfRenderer, tooLarge } from "./renderer.ts";
 
@@ -57,7 +69,16 @@ export type ExportFile = {
 };
 
 /** Payloads larger than this are refused before they reach the renderer. */
-const MAX_RENDER_PAYLOAD_BYTES = 64 * 1024 * 1024;
+const MAX_RENDER_PAYLOAD_BYTES = RENDER_PAYLOAD_MB * 1024 * 1024;
+
+/** The section of a block's tab, and the tab's name when the report has more than one. */
+function tabOf(def: ReportDefinition, block: DataBlock) {
+  const tab = def.tabs.find((t) => t.id === block.tabId);
+  return {
+    ...(tab?.section ? { section: tab.section } : {}),
+    ...(tab && def.tabs.length > 1 ? { tab: tab.name } : {}),
+  };
+}
 
 type ParsedReportExport = z.output<typeof ReportExportRequestSchema>;
 type ParsedRunExport = z.output<typeof RunExportRequestSchema>;
@@ -84,9 +105,9 @@ async function cancellable<T>(query: PromiseLike<T> & { cancel(): unknown }, sig
 }
 
 type Planned = {
-  block: Block;
+  block: DataBlock;
   /** The block as drawn (after drill). */
-  effective: Block;
+  effective: DataBlock;
   index: number;
   input: BlockInput;
 };
@@ -231,6 +252,12 @@ export class ExportService {
     }
     const target = request.blockId ? def.blocks.find((b) => b.id === request.blockId) : null;
     if (request.blockId && !target) throw errors.notFound("Block not found");
+    if (target && !isDataBlock(target))
+      throw new HttpError(
+        422,
+        "block_not_exportable",
+        "Text and image blocks have no data to export",
+      );
     const answers = request.answers as RunAnswers;
     const drill = request.drill as Record<string, DrillState | null>;
 
@@ -239,13 +266,15 @@ export class ExportService {
       /** Each ready block's parts and their positions in the batch. */
       const positions = new Map<string, [RunPart, number][]>();
       let labels: RunLabels = { fields: {}, prompts: {} };
+      const badImages = draft ? await imageProblems(this.sql, reportId, def) : [];
       const plan = (loaded: Loaded): QuerySpec[] => {
         if (draft) {
-          const problems = reportProblems(
+          const problems: ReportProblem[] = reportProblems(
             def,
             loaded.definition,
             measureKindsOf(loaded.definition, (alias) => loaded.catalogs[alias]?.catalog),
           );
+          problems.push(...badImages);
           if (problems.length)
             throw new HttpError(400, "invalid_report", "The report doesn't fit its model", {
               problems,
@@ -256,7 +285,8 @@ export class ExportService {
           throw new HttpError(400, problem.code, problem.message);
         labels = runLabels(def, loaded.definition);
         const specs: QuerySpec[] = [];
-        for (const block of readingOrder(def.blocks)) {
+        for (const block of orderedBlocks(def)) {
+          if (!isDataBlock(block)) continue;
           if (target && block.id !== target.id) continue;
           const index = def.blocks.indexOf(block);
           const q = blockQueries(block, def, loaded.definition, {
@@ -303,7 +333,9 @@ export class ExportService {
         }
         p.input = failure ? { status: "error", message: failure } : { status: "ok", results };
       }
-      const blocks = planned.map((p) => buildBlock(p.effective, p.index, p.input));
+      const blocks = planned.map((p) =>
+        buildBlock(p.effective, p.index, p.input, tabOf(def, p.block)),
+      );
       const all = planned.flatMap((p) =>
         p.input.status === "ok" ? Object.values(p.input.results) : [],
       );
@@ -335,6 +367,7 @@ export class ExportService {
       return this.produce(doc, request.format, request.blockId, extra, {
         signal,
         remainingMs,
+        reportId,
         definition: {
           ...def,
           blocks: def.blocks.map((b) => planned.find((p) => p.block.id === b.id)?.effective ?? b),
@@ -380,6 +413,12 @@ export class ExportService {
     const def = ReportDefinitionReadSchema.parse(parseJson(run.definition));
     const target = request.blockId ? def.blocks.find((b) => b.id === request.blockId) : null;
     if (request.blockId && !target) throw errors.notFound("Block not found");
+    if (target && !isDataBlock(target))
+      throw new HttpError(
+        422,
+        "block_not_exportable",
+        "Text and image blocks have no data to export",
+      );
 
     return this.slot(client, async (signal, remainingMs) => {
       // Access may have changed while this export waited for a slot.
@@ -405,7 +444,8 @@ export class ExportService {
       const labels = (parseJson<RunLabels>(run.labels) ?? { fields: {}, prompts: {} }) as RunLabels;
       const answers = (parseJson<RunAnswers>(run.answers) ?? {}) as RunAnswers;
       const planned: Planned[] = [];
-      for (const block of readingOrder(def.blocks)) {
+      for (const block of orderedBlocks(def)) {
+        if (!isDataBlock(block)) continue;
         if (target && block.id !== target.id) continue;
         const index = def.blocks.indexOf(block);
         const mine = rows.filter((r) => r.block_id === block.id);
@@ -432,7 +472,7 @@ export class ExportService {
           };
         planned.push({ block, effective: block, index, input });
       }
-      const blocks = planned.map((p) => buildBlock(p.block, p.index, p.input));
+      const blocks = planned.map((p) => buildBlock(p.block, p.index, p.input, tabOf(def, p.block)));
       const first = planned.find((p) => p.input.status === "ok")?.input;
       const scope =
         first?.status === "ok"
@@ -452,6 +492,7 @@ export class ExportService {
       return this.produce(doc, request.format, request.blockId, scopeNotice(scope), {
         signal,
         remainingMs,
+        reportId: run.report_id,
         definition: def,
         inputs: new Map(planned.map((p) => [p.block.id, p.input])),
         labels,
@@ -468,6 +509,7 @@ export class ExportService {
     ctx: {
       signal: AbortSignal;
       remainingMs: () => number;
+      reportId: string;
       definition: ReportDefinition;
       inputs: Map<string, BlockInput>;
       labels: RunLabels;
@@ -485,7 +527,10 @@ export class ExportService {
         },
       );
     const withData = doc.blocks.filter((b) => b.status === "ok");
-    if (!withData.length)
+    // A PDF of a report that is only text and images is worth having.
+    const contentOnly =
+      format === "pdf" && !blockId && !doc.blocks.length && ctx.definition.blocks.length > 0;
+    if (!withData.length && !contentOnly)
       throw new HttpError(422, "nothing_to_export", "No block of this report has data to export", {
         blocks: blockNotices(doc),
       });
@@ -515,7 +560,44 @@ export class ExportService {
         notices: [...notices, ...out.notices],
       };
     }
+    // A sectioned block's row limit applies to each section, like the block's own Max rows.
+    const sectioned = new Map<string, TabSections>();
+    for (const tab of ctx.definition.tabs) {
+      if (!tab.section) continue;
+      const data = ctx.definition.blocks.flatMap((block) => {
+        const input = ctx.inputs.get(block.id);
+        return isDataBlock(block) && block.tabId === tab.id && input?.status === "ok"
+          ? [{ block, results: input.results }]
+          : [];
+      });
+      const sections = tabSections(tab.section, data);
+      for (const { block } of data) sectioned.set(block.id, sections);
+    }
+    const max = this.config.pdfMaxRows;
     const pdfNotices: ExportNotice[] = withData.flatMap((b) => {
+      const sections = sectioned.get(b.id);
+      const block = ctx.definition.blocks.find((x) => x.id === b.id);
+      if (sections && block && isDataBlock(block)) {
+        if (block.type === "chart") return [];
+        const cut = sections.values.filter((value) => {
+          const part = sections.results(b.id, value);
+          if (!part?.main) return false;
+          const rows =
+            block.type === "crosstab"
+              ? pivot(block, { ...part, main: part.main }).rowKeys.length
+              : part.main.rows.length;
+          return rows > max;
+        }).length;
+        return cut
+          ? [
+              {
+                code: "pdf_row_limit" as const,
+                blockId: b.id,
+                message: `"${b.title}" shows the first ${max.toLocaleString("en-US")} rows of ${cut} of its sections in the PDF`,
+              },
+            ]
+          : [];
+      }
       const rows = (b.table?.rows.length ?? 0) - (b.table?.footerRows ?? 0);
       if (b.type === "chart" || rows <= this.config.pdfMaxRows) return [];
       return [
@@ -526,6 +608,18 @@ export class ExportService {
         },
       ];
     });
+    const pdfSections = ctx.definition.tabs.flatMap((tab) => {
+      const on = ctx.definition.blocks.find((b) => b.tabId === tab.id && sectioned.has(b.id));
+      const sections = on && sectioned.get(on.id);
+      if (!sections) return [];
+      const { values, total } = sections;
+      return total > values.length ? [{ tab, shown: values.length, total }] : [];
+    });
+    for (const { tab, shown, total } of pdfSections)
+      pdfNotices.push({
+        code: "sections_limited",
+        message: `"${tab.name}" shows the first ${shown} of ${total.toLocaleString("en-US")} sections in the PDF`,
+      });
     const payload: RenderPayload = {
       title: doc.title,
       source: doc.source,
@@ -540,12 +634,17 @@ export class ExportService {
           id,
           input.status === "ok"
             ? { status: "ok" as const, results: forRenderer(input.results) }
-            : { status: "unavailable" as const, message: input.message },
+            : {
+                status: "unavailable" as const,
+                message: input.message,
+                ...(input.status === "omitted" ? { omitted: true } : {}),
+              },
         ]),
       ),
       labels: ctx.labels.fields,
       maxRows: this.config.pdfMaxRows,
-      assets: {},
+      // Only the images this report or run uses, loaded after its access was checked.
+      assets: await loadImages(this.sql, ctx.reportId, ctx.definition),
     };
     if (Buffer.byteLength(JSON.stringify(payload)) > MAX_RENDER_PAYLOAD_BYTES)
       throw new HttpError(413, "export_too_large", "The report is too large to draw as a PDF");

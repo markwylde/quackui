@@ -60,6 +60,18 @@ export function rectFits(r: BlockLayout, mode: LayoutMode): boolean {
 export const overlaps = (a: BlockLayout, b: BlockLayout) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
+/** A tab's blocks, in stacking order. */
+export const tabBlocks = (def: Pick<ReportDefinition, "blocks">, tabId: string): Block[] =>
+  def.blocks.filter((b) => b.tabId === tabId);
+
+/** The whole report's blocks: tabs in order, then reading order within each. */
+export function orderedBlocks(def: Pick<ReportDefinition, "blocks" | "tabs">): Block[] {
+  return def.tabs.flatMap((tab) => {
+    const blocks = tabBlocks(def, tab.id);
+    return readingOrder(blocks.map((b) => b.layout)).map((i) => blocks[i] as Block);
+  });
+}
+
 /** Indices in reading order: top to bottom, then left to right. */
 export function readingOrder(rects: BlockLayout[]): number[] {
   return rects
@@ -207,12 +219,18 @@ export function guides(
 /** Converts every block of a definition to another layout mode. */
 export function convertLayout(def: ReportDefinition, mode: LayoutMode): ReportDefinition {
   if (def.layout.mode === mode) return def;
-  const rects = def.blocks.map((b) => b.layout);
-  const next = mode === "grid" ? toGrid(rects) : toFree(rects);
+  // Each tab is its own page.
+  const next = new Map<string, BlockLayout>();
+  for (const tab of def.tabs) {
+    const blocks = tabBlocks(def, tab.id);
+    const rects = blocks.map((b) => b.layout);
+    const out = mode === "grid" ? toGrid(rects) : toFree(rects);
+    for (const [i, b] of blocks.entries()) next.set(b.id, out[i] as BlockLayout);
+  }
   return {
     ...def,
     layout: { ...def.layout, mode },
-    blocks: def.blocks.map((b, i) => ({ ...b, layout: next[i] as BlockLayout })),
+    blocks: def.blocks.map((b) => ({ ...b, layout: next.get(b.id) ?? b.layout })),
   };
 }
 
@@ -221,7 +239,9 @@ export function layoutProblems(def: ReportDefinition): ReportProblem[] {
   const overlapping: ReportProblem[] =
     def.layout.mode === "grid"
       ? def.blocks
-          .filter((b, i) => def.blocks.some((o, j) => j < i && overlaps(o.layout, b.layout)))
+          .filter((b, i) =>
+            def.blocks.some((o, j) => j < i && o.tabId === b.tabId && overlaps(o.layout, b.layout)),
+          )
           .map((b) => ({
             code: "layout_overlap",
             message: "On the grid, this block must not overlap another",

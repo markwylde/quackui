@@ -1,8 +1,9 @@
-import type {
-  DeliveryContent,
-  ReportDefinition,
-  ScheduleDeliveryRequestSchema,
-  SendRunRequestSchema,
+import {
+  type DeliveryContent,
+  isDataBlock,
+  type ReportDefinition,
+  type ScheduleDeliveryRequestSchema,
+  type SendRunRequestSchema,
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import type { z } from "zod";
@@ -66,7 +67,7 @@ export async function checkDelivery(
   const data = [...new Set(content.data)];
   const had = new Set([...(kept?.content.csv ?? []), ...(kept?.content.data ?? [])]);
   for (const id of [...csv, ...data])
-    if (!had.has(id) && !def.blocks.some((b) => b.id === id))
+    if (!had.has(id) && !def.blocks.some((b) => b.id === id && isDataBlock(b)))
       throw invalid("A chosen block isn't in the report");
   return {
     destination: d,

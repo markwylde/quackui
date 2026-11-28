@@ -2,12 +2,13 @@
  * The `reports.deliver` worker and the routes' operations on a run's deliveries (design D3–D7).
  */
 import { blockTitle } from "@quackui/export";
-import { returnedRows } from "@quackui/report";
+import { returnedRows, sectionOf } from "@quackui/report";
 import {
   type AlertResult,
   type Block,
   type Delivery,
   type DeliveryContent,
+  isDataBlock,
   type QueryResult,
   type ReportDefinition,
   ReportDefinitionReadSchema,
@@ -379,7 +380,7 @@ export class DeliveryService {
     for (const id of ids) {
       const leave = (why: string) => omitted.push(`"${title(id)}" was left out: ${why}`);
       const block = def.blocks.find((b) => b.id === id);
-      if (!block) {
+      if (!block || !isDataBlock(block)) {
         leave("it's no longer in the report");
         continue;
       }
@@ -391,7 +392,11 @@ export class DeliveryService {
       else if (rows.some((r) => r.status !== "ok")) leave("it failed");
       else if (rows[0]?.result_omitted || !result) leave("its rows weren't kept");
       else {
-        const { rows: shown, incomplete } = returnedRows(block, result);
+        const { rows: shown, incomplete } = returnedRows(
+          block,
+          result,
+          sectionOf(def, block)?.field,
+        );
         if (result.rowScope === "limited" || result.rowScope === "none")
           notices.push("Rows are limited by row security");
         out.push({

@@ -1,17 +1,22 @@
 import {
   type BlockContext,
-  blockQueries,
   chartData,
   crosstabFormatters,
+  cutByMaxRows,
   type DrillState,
   drillable,
   drillInto,
   pivot,
+  type TabSections,
   tableFields,
 } from "@quackui/report";
 import {
   type Block,
+  type BlockType,
+  type ContentBlock,
   type CrosstabBlock,
+  type DataBlock,
+  isDataBlock,
   isLegacyChartType,
   type ModelDefinition,
   type QueryResult,
@@ -20,23 +25,44 @@ import {
   type TableColumn,
 } from "@quackui/shared";
 import { AlertTriangle, Loader2, RotateCw } from "lucide-react";
-import { memo, type ReactNode, useContext, useEffect, useMemo, useRef } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { timeAgo } from "@/lib/format";
+import { type BlockLoad, useBlockLoads } from "./blockViews";
 import { CrosstabView } from "./CrosstabView";
 import { Chart } from "./charts/Chart";
 import type { ChartSlotMemory } from "./charts/chartPalette";
 import { TemplateChart } from "./charts/TemplateChart";
-import { resultPeriods, selfConsistent, useViewPeriods } from "./periods";
-import { ReportRefreshView } from "./refresh";
-import { describeError, type SpecName, useBlockResults } from "./results";
+import { describeError, type SpecName } from "./results";
 import { type DrillHandler, TableView } from "./TableView";
 
-export const BLOCK_TYPE_LABEL = { table: "Table", chart: "Chart", crosstab: "Crosstab" } as const;
+/** A block type's name, as menus and headings show it. */
+export const BLOCK_TYPE_LABEL: Record<BlockType, string> = {
+  table: "Table",
+  chart: "Chart",
+  crosstab: "Crosstab",
+  text: "Text",
+  image: "Image",
+};
+
+/** What a text or image block without a title is called: its first words or its description. */
+function contentTitle(block: ContentBlock): string {
+  const words =
+    block.type === "text"
+      ? block.markdown
+          .trim()
+          .split("\n")[0]
+          ?.replace(/^#+\s*/, "")
+      : block.alt;
+  const text = words?.trim();
+  if (!text) return BLOCK_TYPE_LABEL[block.type];
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text;
+}
 
 export function blockTitle(block: Block, label: (id: string) => string): string {
   if (block.title) return block.title;
+  if (!isDataBlock(block)) return contentTitle(block);
   const fields =
     block.type === "table"
       ? tableFields(block)
@@ -48,29 +74,18 @@ export function blockTitle(block: Block, label: (id: string) => string): string 
     : `New ${BLOCK_TYPE_LABEL[block.type].toLowerCase()}`;
 }
 
+/** The heading shown over a block: none over text and images without a title of their own. */
+export const blockHeading = (block: Block, label: (id: string) => string): string | null =>
+  isDataBlock(block) ? blockTitle(block, label) : (block.title ?? null);
+
 function Note({ children }: { children: React.ReactNode }) {
   return <p className="px-3 py-6 text-center text-sm text-stone-500">{children}</p>;
 }
 
-/** A block's data: runs its queries and shows the table, chart or crosstab, or why it can't. */
-export const BlockBody = memo(function BlockBody({
-  modelId,
-  model,
-  report,
-  block,
-  answers,
-  drill,
-  onDrill,
-  mode,
-  label,
-  promptLabel,
-  edit,
-}: {
+type BlockProps = {
   modelId: string;
   model: ModelDefinition;
-  report: ReportDefinition;
-  block: Block;
-  answers?: BlockContext["answers"];
+  block: DataBlock;
   drill?: DrillState | null;
   onDrill?: (next: DrillState | null) => void;
   mode: "builder" | "viewer";
@@ -78,36 +93,48 @@ export const BlockBody = memo(function BlockBody({
   promptLabel: (id: string) => string;
   /** The editor's extras: live column settings, header controls, and tagged parts. */
   edit?: BlockEdit;
-}) {
-  const q = useMemo(
-    () => blockQueries(block, report, model, { answers, drill: drill ?? null }),
-    [block, report, model, answers, drill],
-  );
-  const refresh = useContext(ReportRefreshView);
-  const override = q.kind === "ready" ? refresh?.blockState(q.specs) : undefined;
-  const preview = useBlockResults(
-    modelId,
-    q.kind === "ready" && !override ? q.specs : null,
-    refresh?.scope,
-  );
-  const loaded = override ?? preview;
-  // A result that resolved a period to other dates than the view shows is held back while the
-  // whole view is recalculated, so blocks never show different dates side by side.
-  const periods = useViewPeriods();
-  const found = useMemo(() => resultPeriods(loaded.results), [loaded.results]);
-  const agrees =
-    !periods || loaded.status !== "success" || (selfConsistent(found) && periods.agrees(found));
-  useEffect(() => {
-    if (!periods || loaded.status !== "success") return;
-    if (agrees) periods.adopt(found);
-    else periods.disagree();
-  }, [periods, loaded.status, agrees, found]);
-  // The last result that agreed stays on screen if recalculation fails (spec: old results stay).
-  const lastAgreeing = useRef<typeof loaded | null>(null);
-  if (agrees && loaded.status === "success") lastAgreeing.current = loaded;
-  const kept = !agrees && periods?.failed ? lastAgreeing.current : null;
-  const r = agrees ? loaded : (kept ?? { status: "pending" as const, error: null, results: {} });
+};
+
+/** A block's data: runs its queries and shows the table, chart or crosstab, or why it can't. */
+export const BlockBody = memo(function BlockBody({
+  report,
+  answers,
+  ...props
+}: BlockProps & { report: ReportDefinition; answers?: BlockContext["answers"] }) {
+  const { block, drill } = props;
+  const blocks = useMemo(() => [block], [block]);
+  const drills = useMemo(() => (drill ? { [block.id]: drill } : undefined), [block.id, drill]);
+  const load = useBlockLoads({
+    modelId: props.modelId,
+    model: props.model,
+    report,
+    blocks,
+    answers,
+    drills,
+  }).get(block.id) as BlockLoad;
+  return <BlockLoadView {...props} load={load} />;
+});
+
+/** One section of a sectioned tab, for the blocks in it. */
+export type InSection = { sections: TabSections; value: ResultValue | undefined };
+
+/** A block from its loaded state; in a section, that section's share of it. */
+export function BlockLoadView({
+  modelId,
+  model,
+  block,
+  load,
+  drill,
+  onDrill,
+  mode,
+  label,
+  promptLabel,
+  edit,
+  section,
+}: BlockProps & { load: BlockLoad; section?: InSection }) {
+  const { q, state: r } = load;
   const effective = q.block;
+  const sectionField = section?.sections.section.field;
   // Preview fetches may temporarily unmount the plot, but the block's colour identities survive.
   const slotMemory = useRef<ChartSlotMemory["current"]>(undefined);
   const template = block.type === "chart" ? block.chart : null;
@@ -115,22 +142,26 @@ export const BlockBody = memo(function BlockBody({
     if (slotMemory.current?.template !== template) slotMemory.current = undefined;
   }, [template]);
 
-  const main = r.results.main;
-  const { rowTotals, colTotals, grand } = r.results;
-  const blockResults = useMemo(
-    () => (main ? { main, rowTotals, colTotals, grand } : null),
-    [main, rowTotals, colTotals, grand],
-  );
+  const { main, rowTotals, colTotals, grand } = r.results;
+  const value = section?.value ?? null;
+  const sections = section?.sections;
+  const blockResults = useMemo(() => {
+    if (!main) return null;
+    if (!sections) return { main, rowTotals, colTotals, grand };
+    const part = sections.results(block.id, value);
+    return part?.main ? { ...part, main: part.main } : null;
+  }, [main, rowTotals, colTotals, grand, sections, block.id, value]);
+  const scale = useMemo(() => sections?.scale(block.id), [sections, block.id]);
   const drillHandler: DrillHandler | undefined = useMemo(
     () =>
       onDrill
         ? {
-            can: (field) => !!drillable(effective, field, model, drill ?? null),
+            can: (field) => !!drillable(effective, field, model, drill ?? null, sectionField),
             drill: (field, value, row) =>
               onDrill(drillInto(drill ?? null, effective, field, value, row, model)),
           }
         : undefined,
-    [onDrill, effective, model, drill],
+    [onDrill, effective, model, drill, sectionField],
   );
 
   if (q.kind === "incomplete")
@@ -148,7 +179,7 @@ export const BlockBody = memo(function BlockBody({
       </Note>
     );
   if (q.kind === "invalid") return <Note>{q.message}</Note>;
-  if (!agrees && periods?.failed && !kept)
+  if (load.otherDay)
     return (
       <Note>
         This block’s data is for a different day than the rest of the report. Use Refresh Data to
@@ -176,8 +207,8 @@ export const BlockBody = memo(function BlockBody({
             Open the model
           </Link>
         )}
-        {e.retry && !override && (
-          <Button size="sm" variant="outline" onClick={preview.refetch}>
+        {e.retry && load.retry && (
+          <Button size="sm" variant="outline" onClick={load.retry}>
             <RotateCw /> Try again
           </Button>
         )}
@@ -200,10 +231,15 @@ export const BlockBody = memo(function BlockBody({
       drill={drillHandler}
       edit={edit}
       slotMemory={slotMemory}
+      scale={scale}
       live
     />
   );
-});
+}
+
+/** Whether a block has data to show in sections, rather than a reason it can't. */
+export const isSectionable = (load: BlockLoad | undefined) =>
+  load?.q.kind === "ready" && load.state.status !== "error" && !load.otherDay;
 
 export type BlockEdit = {
   /** Table column settings newer than the shown data (applied as they change). */
@@ -227,9 +263,10 @@ export const BlockResultView = memo(function BlockResultView({
   drill: drillHandler,
   edit,
   slotMemory,
+  scale,
   live = false,
 }: {
-  block: Block;
+  block: DataBlock;
   title: string;
   results: Partial<Record<SpecName, QueryResult>> & { main: QueryResult };
   label: (id: string) => string;
@@ -237,6 +274,8 @@ export const BlockResultView = memo(function BlockResultView({
   /** In the editor: parts are tagged for selection and drops. */
   edit?: BlockEdit;
   slotMemory?: ChartSlotMemory;
+  /** In a section: the block's rows across all sections, which set its colour scales' ends. */
+  scale?: QueryResult;
   live?: boolean;
 }) {
   const main = results.main;
@@ -255,9 +294,9 @@ export const BlockResultView = memo(function BlockResultView({
   const formatters = useMemo(
     () =>
       grid && effective.type === "crosstab" && formats
-        ? crosstabFormatters(effective, main, grid, formats)
+        ? crosstabFormatters(effective, scale ?? main, scale ? null : grid, formats)
         : undefined,
-    [grid, effective, main, formatKey],
+    [grid, effective, main, scale, formatKey],
   );
   const chart = useMemo(
     () =>
@@ -268,19 +307,24 @@ export const BlockResultView = memo(function BlockResultView({
   );
   let body: React.ReactNode;
   let incomplete = main.truncated;
-  let truncatedRows = false;
+  // In a section, the block's own Max rows and the server's cap are told apart.
+  const sectioned = main.limitedPartitions !== undefined;
+  let truncatedRows = sectioned && effective.type !== "crosstab" && cutByMaxRows(effective, main);
   if (effective.type === "table") {
     body = (
       <TableView
         block={effective}
         result={main}
+        scale={scale}
         drill={drillHandler}
         columns={edit?.columns}
         headerExtra={edit?.headerExtra}
       />
     );
-    truncatedRows = main.truncated;
-    incomplete = false;
+    if (!sectioned) {
+      truncatedRows = main.truncated;
+      incomplete = false;
+    }
   } else if (effective.type === "chart" && isLegacyChartType(effective.chart) && chart) {
     const category = effective.category as string;
     body = (

@@ -1102,6 +1102,8 @@ describe.skipIf(!hasDb)("access control", () => {
       "POST /api/reports/:id/duplicate": { kind: "item", role: "editor", body: {} },
       "POST /api/reports/:id/move": { kind: "item", role: "editor", body: { folderId: "FOLDER" } },
       "POST /api/reports/:id/runs": { kind: "item", role: "viewer", body: {} },
+      "POST /api/reports/:id/images": { kind: "item", role: "editor" },
+      "GET /api/reports/:id/images/:imageId": { kind: "item", role: "viewer" },
       "GET /api/reports/:id/schedules": { kind: "item", role: "viewer" },
       "POST /api/reports/:id/schedules": { kind: "item", role: "editor", body: sched },
       "GET /api/runs": { kind: "open" },
@@ -1189,6 +1191,7 @@ describe.skipIf(!hasDb)("access control", () => {
         const prefix = Object.keys(hidden).find((p) => path.startsWith(p)) ?? "";
         return path
           .replace(":id", id === "HIDDEN" ? (hidden[prefix] as string) : id)
+          .replace(":imageId", crypto.randomUUID())
           .replace(":n", "1")
           .replace(":userId", viewer.id);
       };

@@ -1,9 +1,15 @@
 import {
   blockFields,
   type CellStyle,
+  compareTuples,
   crosstabFormatters,
   cutByServer,
+  type Grid,
   pivot,
+  scaleRows,
+  sectionKey,
+  sectionSplitter,
+  sectionValues,
   tableFormatter,
   valueLabel,
 } from "@quackui/report";
@@ -11,6 +17,7 @@ import type {
   Block,
   ColumnFormat,
   CrosstabBlock,
+  DataBlock,
   ExportFact,
   ExportNotice,
   QueryResult,
@@ -20,7 +27,9 @@ import type {
   RowScope,
   RunPart,
   TableBlock,
+  TabSection,
 } from "@quackui/shared";
+import { blockTypeName } from "@quackui/shared";
 import { ExportError } from "./errors.ts";
 
 /** One output column of an exported block. */
@@ -38,7 +47,7 @@ export type ExportTable = {
   rows: ResultValue[][];
   /** Leading columns that are row headers (crosstab rows); repeated when a PDF splits columns. */
   rowHeaderColumns: number;
-  /** Rows at the end that are totals, not data (a crosstab's Total row). */
+  /** Rows that are totals, not data (a crosstab's Total row, one per section). */
   footerRows?: number;
   /** A data cell's conditional formatting. Only XLSX shows it. */
   styleAt?: (row: number, column: number) => CellStyle | null;
@@ -56,8 +65,10 @@ export type ExportBlockStatus =
 
 export type ExportBlock = {
   id: string;
-  type: Block["type"];
+  type: DataBlock["type"];
   title: string;
+  /** The name of its tab, when the report has more than one. */
+  tab?: string;
   status: ExportBlockStatus;
   /** Why there is no data, for every status but ok. */
   message?: string;
@@ -86,15 +97,14 @@ export type BlockInput =
   | { status: Exclude<ExportBlockStatus, "ok">; message: string };
 
 export const blockTitle = (block: Block, index: number): string =>
-  block.title?.trim() ||
-  `${block.type === "table" ? "Table" : block.type === "chart" ? "Chart" : "Crosstab"} ${index + 1}`;
+  block.title?.trim() || `${blockTypeName(block.type)} ${index + 1}`;
 
 function columnIndex(result: QueryResult) {
   const pos = new Map(result.columns.map((c, i) => [c.id, i]));
   return (id: string) => pos.get(id);
 }
 
-const queryCapNotice = (block: Block, title: string, rows: number): ExportNotice => ({
+const queryCapNotice = (block: DataBlock, title: string, rows: number): ExportNotice => ({
   code: "query_row_limit",
   blockId: block.id,
   message: `"${title}" reached the query row limit; only the first ${rows.toLocaleString("en-US")} rows are included`,
@@ -124,9 +134,9 @@ function tableData(block: TableBlock, main: QueryResult): ExportTable {
 }
 
 /** A chart's fields as a flat table, from the result itself rather than the drawn data. */
-function chartData(block: Block, main: QueryResult): ExportTable {
+function chartData(block: DataBlock, main: QueryResult, lead: string[] = []): ExportTable {
   const at = columnIndex(main);
-  const ids = [...new Set(blockFields(block))].filter((id) => at(id) !== undefined);
+  const ids = [...new Set([...lead, ...blockFields(block)])].filter((id) => at(id) !== undefined);
   const idx = ids.map((id) => at(id) as number);
   return {
     columns: idx.map((i) => {
@@ -142,11 +152,47 @@ function chartData(block: Block, main: QueryResult): ExportTable {
 /** The most cells a crosstab grid may expand to before any writer limit applies. */
 export const MAX_CROSSTAB_CELLS = 5_000_000;
 
-/** The crosstab grid with every column combination and the totals it shows. */
-function crosstabData(block: CrosstabBlock, results: BlockResults): ExportTable {
+/** The rows of a block in section order, and the values in that order. */
+function bySection(section: TabSection, main: QueryResult) {
+  const at = main.columns.findIndex((c) => c.id === section.field);
+  const values = sectionValues(section, [main]);
+  const rank = new Map(values.map((v, i) => [sectionKey(v), i]));
+  const rows = [...main.rows].sort(
+    (a, b) =>
+      (rank.get(sectionKey(a[at] ?? null)) ?? 0) - (rank.get(sectionKey(b[at] ?? null)) ?? 0),
+  );
+  return { values, main: { ...main, rows } };
+}
+
+/**
+ * The crosstab grid with every column combination and the totals it shows. A sectioned crosstab
+ * is one grid: each section's rows and totals in turn, under the columns of all sections.
+ */
+function crosstabData(
+  block: CrosstabBlock,
+  results: BlockResults,
+  section?: TabSection,
+): ExportTable {
   const main = results.main as QueryResult;
-  const grid = pivot(block, { main, ...results }, { maxColumns: Number.POSITIVE_INFINITY });
-  const cells = (grid.rowKeys.length + 1) * (grid.colKeys.length + 1) * block.measures.length;
+  const all = { maxColumns: Number.POSITIVE_INFINITY };
+  const values = section ? sectionValues(section, [main]) : [];
+  const split = section ? sectionSplitter(block, section.field, results) : null;
+  const grids: { value: ResultValue; grid: Grid }[] =
+    split && values.length
+      ? values.map((value) => {
+          const part = split(value);
+          return { value, grid: pivot(block, { ...part, main: part.main as QueryResult }, all) };
+        })
+      : [{ value: null, grid: pivot(block, { ...results, main }, all) }];
+  const first = grids[0]?.grid as Grid;
+  /** The section's own column, unless the crosstab already shows it. */
+  const lead =
+    section && ![...block.rows, ...block.columns].includes(section.field) ? [section.field] : [];
+  const colKeys = [
+    ...new Map(grids.flatMap((g) => g.grid.colKeys.map((k) => [JSON.stringify(k), k]))).values(),
+  ].sort(compareTuples);
+  const rowCount = grids.reduce((n, g) => n + g.grid.rowKeys.length + 1, 0);
+  const cells = rowCount * (colKeys.length + 1) * block.measures.length;
   if (cells > MAX_CROSSTAB_CELLS)
     throw new ExportError(
       "export_too_large",
@@ -157,82 +203,132 @@ function crosstabData(block: CrosstabBlock, results: BlockResults): ExportTable 
   const kindOf = (id: string) => main.columns.find((c) => c.id === id)?.kind ?? "text";
   const nm = block.measures.length;
   const noColumns = block.columns.length === 0;
-  const showRowTotal = !!grid.rowTotal || (!!grid.grand && !noColumns);
-  const hasBottom = !!grid.colTotal || !!grid.grand;
+  const showRowTotal = !!first.rowTotal || (!!first.grand && !noColumns);
+  const hasBottom = !!first.colTotal || !!first.grand;
   const levels = block.columns.length;
+  const heads = [...lead, ...block.rows];
 
-  const rowCols: ExportColumn[] = block.rows.map((id) => ({ kind: kindOf(id), role: "dimension" }));
+  const rowCols: ExportColumn[] = heads.map((id) => ({ kind: kindOf(id), role: "dimension" }));
   const measureCol = (m: string): ExportColumn => ({ kind: kindOf(m), role: "measure" });
   const columns: ExportColumn[] = [
     ...rowCols,
-    ...grid.colKeys.flatMap(() => block.measures.map(measureCol)),
+    ...colKeys.flatMap(() => block.measures.map(measureCol)),
     ...(showRowTotal ? block.measures.map(measureCol) : []),
   ];
 
   const header: string[][] = [];
   for (let level = 0; level < levels; level++) {
     header.push([
-      ...block.rows.map(() => ""),
-      ...grid.colKeys.flatMap((k) => block.measures.map(() => valueLabel(k[level] ?? null))),
+      ...heads.map(() => ""),
+      ...colKeys.flatMap((k) => block.measures.map(() => valueLabel(k[level] ?? null))),
       ...(showRowTotal ? block.measures.map(() => (level === 0 ? "Total" : "")) : []),
     ]);
   }
   header.push([
-    ...block.rows.map(label),
-    ...grid.colKeys.flatMap(() => block.measures.map(label)),
+    ...heads.map(label),
+    ...colKeys.flatMap(() => block.measures.map(label)),
     ...(showRowTotal
       ? block.measures.map((m) => (levels ? `Total ${nm > 1 ? label(m) : ""}`.trim() : label(m)))
       : []),
   ]);
 
   const cell = (v: ResultValue | undefined): ResultValue => (v === undefined ? null : v);
-  const rows: ResultValue[][] = grid.rowKeys.map((rk, ri) => [
-    ...rk,
-    ...grid.colKeys.flatMap((_, ci) => block.measures.map((_m, mi) => cell(grid.cell(ri, ci, mi)))),
-    ...(showRowTotal ? block.measures.map((_m, mi) => cell(grid.rowTotal?.(ri, mi))) : []),
-  ]);
-  if (hasBottom && grid.rowKeys.length > 0) {
-    rows.push([
-      ...block.rows.map((_, i) => (i === 0 ? "Total" : null)),
-      ...grid.colKeys.flatMap((_, ci) =>
-        block.measures.map((_m, mi) =>
-          cell(grid.colTotal ? grid.colTotal(ci, mi) : noColumns ? grid.grand?.(mi) : undefined),
-        ),
-      ),
-      ...(showRowTotal ? block.measures.map((_m, mi) => cell(grid.grand?.(mi))) : []),
-    ]);
+  type ValueAt = (column: number, measure: number) => ResultValue | undefined;
+  /** Per output row: its values by column (the last is the total column), and if it is a total. */
+  const lines: { value: ValueAt; footer: boolean }[] = [];
+  const rows: ResultValue[][] = [];
+  let footerRows = 0;
+  const push = (head: ResultValue[], value: ValueAt, footer: boolean) => {
+    lines.push({ value, footer });
+    if (footer) footerRows++;
+    const shown = showRowTotal ? colKeys.length + 1 : colKeys.length;
+    const out = [...head];
+    for (let c = 0; c < shown; c++) for (let m = 0; m < nm; m++) out.push(cell(value(c, m)));
+    rows.push(out);
+  };
+  for (const { value, grid } of grids) {
+    const own = new Map(grid.colKeys.map((k, i) => [JSON.stringify(k), i]));
+    const ci = colKeys.map((k) => own.get(JSON.stringify(k)));
+    const prefix = lead.length ? [value] : [];
+    const at = (c: number, get: (own: number) => ResultValue | undefined) => {
+      const i = ci[c];
+      return i === undefined ? undefined : get(i);
+    };
+    grid.rowKeys.forEach((rk, r) => {
+      push(
+        [...prefix, ...rk],
+        (c, m) => (c === colKeys.length ? grid.rowTotal?.(r, m) : at(c, (i) => grid.cell(r, i, m))),
+        false,
+      );
+    });
+    if (!hasBottom || !grid.rowKeys.length) continue;
+    push(
+      [...prefix, ...block.rows.map((_, i) => (i === 0 ? "Total" : null))],
+      (c, m) =>
+        c === colKeys.length
+          ? grid.grand?.(m)
+          : grid.colTotal
+            ? at(c, (i) => grid.colTotal?.(i, m))
+            : noColumns
+              ? grid.grand?.(m)
+              : undefined,
+      true,
+    );
   }
-  const formatters = crosstabFormatters(block, main, grid);
+  const formatters = crosstabFormatters(
+    block,
+    section ? scaleRows(block, main, section.field) : main,
+    section ? null : first,
+  );
   const styleAt = (r: number, c: number) => {
-    const at = c - block.rows.length;
-    if (at < 0) return null;
+    const at = c - heads.length;
+    const line = lines[r];
+    if (at < 0 || !line) return null;
     const mi = at % nm;
     const ci = Math.floor(at / nm);
-    const totalColumn = ci === grid.colKeys.length;
-    const footer = r === grid.rowKeys.length;
-    const value = footer
-      ? totalColumn || (!grid.colTotal && noColumns)
-        ? grid.grand?.(mi)
-        : grid.colTotal?.(ci, mi)
-      : totalColumn
-        ? grid.rowTotal?.(r, mi)
-        : grid.cell(r, ci, mi);
-    return formatters[mi]?.(value, footer || totalColumn) ?? null;
+    return formatters[mi]?.(line.value(ci, mi), line.footer || ci === colKeys.length) ?? null;
   };
   return {
     columns,
     header,
     rows,
     ...(formatters.some(Boolean) ? { styleAt } : {}),
-    rowHeaderColumns: block.rows.length,
-    footerRows: hasBottom && grid.rowKeys.length > 0 ? 1 : 0,
+    rowHeaderColumns: heads.length,
+    footerRows,
   };
 }
 
-/** Shapes one block for export (design D1). */
-export function buildBlock(block: Block, index: number, input: BlockInput): ExportBlock {
+/**
+ * A block's data. In a sectioned tab it is one table with every section's rows in section order,
+ * the section dimension first unless the block already shows it.
+ */
+function blockData(block: DataBlock, results: BlockResults, section?: TabSection): ExportTable {
+  const main = results.main as QueryResult;
+  if (block.type === "crosstab") return crosstabData(block, results, section);
+  if (!section) return block.type === "table" ? tableData(block, main) : chartData(block, main);
+  const ordered = bySection(section, main).main;
+  if (block.type === "chart") return chartData(block, ordered, [section.field]);
+  const shown = block.columns.some((c) => c.field === section.field);
+  return tableData(
+    shown ? block : { ...block, columns: [{ field: section.field }, ...block.columns] },
+    ordered,
+  );
+}
+
+/** Shapes one block for export (design D1), with the section of its tab. */
+export function buildBlock(
+  block: DataBlock,
+  index: number,
+  input: BlockInput,
+  opts: { section?: TabSection; tab?: string } = {},
+): ExportBlock {
   const title = blockTitle(block, index);
-  const base = { id: block.id, type: block.type, title };
+  const base = {
+    id: block.id,
+    type: block.type,
+    title,
+    ...(opts.tab !== undefined ? { tab: opts.tab } : {}),
+  };
   if (block.type === "chart" && block.unavailableChart)
     return {
       ...base,
@@ -245,12 +341,7 @@ export function buildBlock(block: Block, index: number, input: BlockInput): Expo
   const main = input.results.main;
   if (!main)
     return { ...base, status: "unavailable", message: "This block has no data", notices: [] };
-  const table =
-    block.type === "table"
-      ? tableData(block, main)
-      : block.type === "crosstab"
-        ? crosstabData(block, input.results)
-        : chartData(block, main);
+  const table = blockData(block, input.results, opts.section);
   const notices: ExportNotice[] = [];
   const cut = Object.entries(input.results).some(
     ([part, r]) => r && (part === "main" ? cutByServer(block, r) : r.truncated),

@@ -63,22 +63,33 @@ export function readBlockPreview(
   });
 }
 
-/** Runs a block's queries; null specs run nothing. */
-export function useBlockResults(
+/** Runs several blocks' queries; null specs run nothing. Blocks asking the same share a query. */
+export function useBlocksResults(
   modelId: string,
-  specs: BlockSpecs | null,
+  blocks: (BlockSpecs | null)[],
   scope?: PreviewScope,
-): BlockResults {
-  const entries = specs ? queryParts(specs) : [];
-  const qs = useQueries({
-    queries: entries.map(([, spec]) => previewOptions(modelId, spec, scope)),
+): BlockResults[] {
+  const lists = blocks.map((specs) => (specs ? queryParts(specs) : []));
+  const at = new Map<string, number>();
+  const specs: QuerySpec[] = [];
+  const indexes = lists.map((entries) =>
+    entries.map(([, spec]) => {
+      const key = JSON.stringify(spec);
+      const seen = at.get(key) ?? specs.push(spec) - 1;
+      at.set(key, seen);
+      return seen;
+    }),
+  );
+  const qs = useQueries({ queries: specs.map((spec) => previewOptions(modelId, spec, scope)) });
+  return lists.map((entries, b) => {
+    const own = (i: number) => qs[indexes[b]?.[i] ?? -1];
+    return {
+      ...collectResults(entries, own),
+      refetch: () => {
+        for (const i of entries.keys()) if (own(i)?.error) void own(i)?.refetch();
+      },
+    };
   });
-  return {
-    ...collectResults(entries, (i) => qs[i]),
-    refetch: () => {
-      for (const q of qs) if (q.error) void q.refetch();
-    },
-  };
 }
 
 /** A value that follows `value` after it has been stable for `ms`. */

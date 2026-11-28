@@ -72,6 +72,16 @@ compile(definition, catalogs, spec, { maxRows, asOf, rowFilter });
    - The outer query projects `c0..` in the requested order, applies measure filters, sorts
      (`NULLS LAST`, remaining dimensions as tie-breakers) and limits to the effective limit + 1.
 
+8. **Partition** (`spec.ts`, `sql.ts`): `spec.partition` names one dimension to break the result
+   by (a sectioned report tab). It is added to the normalised `dimensions` (first, unless already
+   requested), so resolution, planning, the semi-additive rules and row security treat it as any
+   requested dimension. Rows are ordered by it first. `limit` becomes a per-partition limit
+   (`row_number()` after the measure filters) and the read limit is the server row cap, so
+   `truncated` always means the cap. A trailing `cut` column marks the rows of partitions the limit
+   shortened; `QueryService` strips it and returns their values as `limitedPartitions`. When the
+   partition is the only dimension, counts of a fact without rows for a value are 0, as in the
+   ungrouped query each value stands for.
+
 Identifiers are always quoted; labels never appear in SQL; values are `$n` parameters.
 
 Bump `ENGINE_VERSION` in `src/index.ts` whenever generated SQL or result semantics change, so

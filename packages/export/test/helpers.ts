@@ -1,13 +1,13 @@
 import {
-  type Block,
   type BlockLayoutInput,
   BlockSchema,
+  type DataBlock,
   type QueryResult,
   type ResultColumn,
 } from "@quackui/shared";
 
-export const block = (b: BlockLayoutInput): Block =>
-  BlockSchema.parse({ layout: { x: 0, y: 0, w: 480, h: 240 }, ...b });
+export const block = (b: BlockLayoutInput): DataBlock =>
+  BlockSchema.parse({ tabId: "tab1", layout: { x: 0, y: 0, w: 480, h: 240 }, ...b }) as DataBlock;
 
 type Col = [id: string, role: ResultColumn["role"], kind?: ResultColumn["kind"], label?: string];
 

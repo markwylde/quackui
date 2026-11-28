@@ -128,6 +128,7 @@ const detail = (over: Partial<RunDetail> = {}): RunDetail => ({
       durationMs: 42,
       rowCount: 2,
       truncated: false,
+      limitedPartitions: null,
       resultOmitted: false,
       errorCode: null,
       error: null,
@@ -167,6 +168,7 @@ const result: QueryResult = {
 // Frozen versionless chart and result from the SVG chart contract.
 const preEChartsChart = {
   id: "old-chart",
+  tabId: "tab1",
   type: "chart",
   chart: "column",
   title: "Quantity by category",
@@ -182,6 +184,7 @@ const preEChartsDefinition: RunDetail["definition"] = {
     { id: "p1", field: "d:year", op: "eq", values: [], prompt: { label: "Year", required: true } },
   ],
   layout: { mode: "free", snap: true },
+  tabs: [{ id: "tab1", name: "Page 1" }],
   blocks: [preEChartsChart],
 };
 const preEChartsRun = () =>
@@ -672,5 +675,49 @@ describe("Schedules", () => {
     expect(screen.getByRole("button", { name: "Last run of Morning" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Add schedule/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Edit Morning/ })).toBeNull();
+  });
+});
+
+describe("sectioned runs", () => {
+  const sectioned = ReportDefinitionSchema.parse({
+    tabs: [{ id: "tab1", name: "By category", section: { field: "d:cat", dir: "asc" } }],
+    blocks: [
+      { id: "t", tabId: "tab1", type: "table", title: "Top", columns: ["m:qty"], limit: 1 },
+      {
+        id: "n",
+        tabId: "tab1",
+        type: "text",
+        markdown: "Text as run",
+        layout: { x: 0, y: 400, w: 300, h: 100 },
+      },
+    ],
+  });
+  const query = { ...(detail().queries[0] as RunDetail["queries"][number]) };
+  const open = (over: object, results: unknown[]) => {
+    api(viewer, {
+      [`GET /api/runs/${RUN}`]: {
+        body: { run: detail({ definition: sectioned, queries: [{ ...query, ...over }] }) },
+      },
+      [`GET /api/runs/${RUN}/results`]: { body: { results } },
+    });
+    renderApp(`/runs/${RUN}`);
+  };
+
+  test("only the section Max rows cut says so, with the text as run", async () => {
+    open({ limitedPartitions: ["Toys"] }, [
+      { seq: 1, blockId: "t", part: "main", result: { ...result, limitedPartitions: ["Toys"] } },
+    ]);
+    const toys = await screen.findByRole("region", { name: "Category: Toys" });
+    const home = screen.getByRole("region", { name: "Category: Home" });
+    expect(toys.textContent).toContain("Text as run");
+    expect(toys.textContent).toMatch(/first 1 row/i);
+    expect(home.textContent).not.toMatch(/first 1 row/i);
+    expect(screen.queryByText(/sections may be missing/)).toBeNull();
+  });
+
+  test("rows a run didn't keep warn that sections may be missing", async () => {
+    open({ resultOmitted: true }, []);
+    expect(await screen.findByText(/sections may be missing/)).toBeTruthy();
+    expect(screen.getByText(/not kept/)).toBeTruthy();
   });
 });

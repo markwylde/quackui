@@ -3,7 +3,6 @@
  * styles are tones and scale steps, never colours (see conditional-palette.ts).
  */
 import {
-  type Block,
   type ColorScale,
   type ColumnFormat,
   type Conditional,
@@ -11,6 +10,7 @@ import {
   type ConditionValue,
   type CrosstabBlock,
   conditionArity,
+  type DataBlock,
   DECIMAL_RE,
   type HighlightRule,
   isDiverging,
@@ -373,11 +373,14 @@ export function tableFormatter(
   return cellFormatter(settings.conditional, kind, () => column(result, i), settings.format);
 }
 
-/** A crosstab's cell formatters, in measure order. */
+/**
+ * A crosstab's cell formatters, in measure order. Without a grid, every row of `main` sets a
+ * scale's ends (a sectioned block's rows across all sections, already within Max rows).
+ */
 export function crosstabFormatters(
   block: CrosstabBlock,
   main: QueryResult,
-  grid: Grid,
+  grid: Grid | null,
   formats: CrosstabBlock["measureFormats"] = block.measureFormats,
 ): (CellFormatter | null)[] {
   if (!formats) return block.measures.map(() => null);
@@ -385,8 +388,8 @@ export function crosstabFormatters(
   const key = (ids: string[], row: ResultValue[]) =>
     JSON.stringify(ids.map((id) => row[at.get(id) ?? -1] ?? null));
   // Rows and columns left out of the block don't set its scale's ends.
-  const rows = grid.rowsCut ? new Set(grid.rowKeys.map((k) => JSON.stringify(k))) : null;
-  const cols = grid.columnsTruncated ? new Set(grid.colKeys.map((k) => JSON.stringify(k))) : null;
+  const rows = grid?.rowsCut ? new Set(grid.rowKeys.map((k) => JSON.stringify(k))) : null;
+  const cols = grid?.columnsTruncated ? new Set(grid.colKeys.map((k) => JSON.stringify(k))) : null;
   function* shown(i: number): Generator<ResultValue> {
     for (const row of main.rows) {
       if (rows && !rows.has(key(block.rows, row))) continue;
@@ -406,7 +409,7 @@ export function crosstabFormatters(
 // Editing and validation
 
 /** A table column's or crosstab measure's formatting. */
-export function conditionalOf(block: Block, field: string): Conditional | undefined {
+export function conditionalOf(block: DataBlock, field: string): Conditional | undefined {
   if (block.type === "table") return block.columns.find((c) => c.field === field)?.conditional;
   if (
     block.type === "crosstab" &&
@@ -417,7 +420,7 @@ export function conditionalOf(block: Block, field: string): Conditional | undefi
 }
 
 /** The fields of a block that have formatting, with it. */
-export function formattedFields(block: Block): { field: string; conditional: Conditional }[] {
+export function formattedFields(block: DataBlock): { field: string; conditional: Conditional }[] {
   if (block.type === "table")
     return block.columns.flatMap((c) =>
       c.conditional ? [{ field: c.field, conditional: c.conditional }] : [],
@@ -433,7 +436,11 @@ export function formattedFields(block: Block): { field: string; conditional: Con
 const isBlank = (c: Conditional | undefined) => !c || (c.rules.length === 0 && !c.scale);
 
 /** The block with a field's formatting replaced; blank formatting is removed. */
-export function setConditional(block: Block, field: string, next: Conditional | undefined): Block {
+export function setConditional(
+  block: DataBlock,
+  field: string,
+  next: Conditional | undefined,
+): DataBlock {
   if (JSON.stringify(conditionalOf(block, field)) === JSON.stringify(next)) return block;
   if (block.type === "table") {
     if (!block.columns.some((c) => c.field === field)) return block;
@@ -485,7 +492,7 @@ const WANTS: Record<ValueKind, string> = {
 
 /** Problems with a block's formatting. With an unknown kind, only its shape is checked (schema). */
 export function conditionalProblems(
-  block: Block,
+  block: DataBlock,
   fields: Map<string, FieldInfo>,
 ): Omit<ReportProblem, "blockId">[] {
   const out: Omit<ReportProblem, "blockId">[] = [];
@@ -521,9 +528,9 @@ export function conditionalProblems(
 
 /** The block without formatting its fields' kinds can't take, and the fields that lost some. */
 export function dropUnsuitedFormatting(
-  block: Block,
+  block: DataBlock,
   fields: Map<string, FieldInfo>,
-): { block: Block; lost: string[] } {
+): { block: DataBlock; lost: string[] } {
   let out = block;
   const lost: string[] = [];
   for (const { field, conditional } of formattedFields(block)) {

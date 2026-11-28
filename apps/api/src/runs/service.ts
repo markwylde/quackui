@@ -3,14 +3,15 @@ import {
   blockQueries,
   evaluateAlert,
   type MeasureKinds,
+  orderedBlocks,
   reportFieldIndex,
   reportFilters,
   validateAnswer,
 } from "@quackui/report";
 import {
   type AlertResult,
-  type Block,
   type FilterValue,
+  isDataBlock,
   type ModelDefinition,
   type QueryResult,
   type QuerySpec,
@@ -156,10 +157,6 @@ export function runLabels(def: ReportDefinition, model: ModelDefinition): RunLab
     if (f.prompt) prompts[f.id] = f.prompt.label ?? index.get(f.field)?.label ?? f.field;
   return { fields, prompts };
 }
-
-/** Blocks in reading order: top to bottom, then left to right. */
-export const readingOrder = (blocks: Block[]) =>
-  [...blocks].sort((a, b) => a.layout.y - b.layout.y || a.layout.x - b.layout.x);
 
 /** pg-boss on a Bun transaction, so a job is sent in the same transaction as its run. */
 export const bossDb = (tx: SQL) => fromBunSql(tx as unknown as BunSqlLike);
@@ -398,7 +395,8 @@ export class RunService {
     let ok = 0;
     let failed = 0;
     let stored = 0;
-    for (const block of readingOrder(def.blocks)) {
+    for (const block of orderedBlocks(def)) {
+      if (!isDataBlock(block)) continue;
       if (signal.aborted) break;
       const q = blockQueries(block, def, loaded.definition, {
         answers,
@@ -531,7 +529,9 @@ export class RunService {
       const keep = stored + bytes <= this.config.maxBytes;
       await this.sql`
         UPDATE run_queries SET status = 'ok', duration_ms = ${ms}, row_count = ${result.rowCount},
-          truncated = ${result.truncated}, result = ${keep ? text : null}::jsonb,
+          truncated = ${result.truncated},
+          limited_partitions = ${result.limitedPartitions ? JSON.stringify(result.limitedPartitions) : null}::jsonb,
+          result = ${keep ? text : null}::jsonb,
           result_omitted = ${!keep}
         WHERE run_id = ${runId} AND seq = ${seq}`;
       if (keep)

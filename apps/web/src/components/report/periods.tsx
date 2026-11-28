@@ -1,8 +1,8 @@
 import { type BlockContext, reportFilters } from "@quackui/report";
-import type { ReportDefinition } from "@quackui/shared";
 import {
   datesLabel,
   formatPeriod,
+  isDataBlock,
   LAST_UNITS,
   type LastUnit,
   PERIOD_UNITS,
@@ -11,6 +11,7 @@ import {
   parsePeriod,
   periodLabel,
   type QueryResult,
+  type ReportDefinition,
   type ResolvedPeriod,
   resolvePeriod,
 } from "@quackui/shared";
@@ -25,6 +26,7 @@ import {
 } from "react";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import type { BlockState } from "./results";
 
 /** The browser's IANA zone: the default for new reports. */
 export function browserTimeZone(): string {
@@ -237,6 +239,9 @@ type ViewPeriods = {
   disagree: () => void;
   /** Recalculation failed: show held results, not the disagreeing ones. */
   failed: boolean;
+  /** Remembers a result that agreed, so it can stay on screen (also on a tab shown again). */
+  keep: (key: string, state: BlockState) => void;
+  kept: (key: string) => BlockState | undefined;
 };
 
 const ViewPeriodsContext = createContext<ViewPeriods | null>(null);
@@ -288,6 +293,12 @@ export function ViewPeriodsProvider({
     };
   }
   const { dates, epoch } = store.current;
+  const held = useRef({ epoch, states: new Map<string, BlockState>() });
+  if (held.current.epoch !== epoch) held.current = { epoch, states: new Map() };
+  const keep = useCallback((key: string, state: BlockState) => {
+    held.current.states.set(key, state);
+  }, []);
+  const kept = useCallback((key: string) => held.current.states.get(key), []);
   const [, setAdopted] = useState(0);
   const [failedAt, setFailedAt] = useState<number | null>(null);
   const failed = failedAt === epoch;
@@ -327,8 +338,8 @@ export function ViewPeriodsProvider({
       });
   }, [failed]);
   const value = useMemo(
-    () => ({ dates: [...dates.values()], agrees, adopt, disagree, failed }),
-    [dates, agrees, adopt, disagree, failed],
+    () => ({ dates: [...dates.values()], agrees, adopt, disagree, failed, keep, kept }),
+    [dates, agrees, adopt, disagree, failed, keep, kept],
   );
   return <ViewPeriodsContext.Provider value={value}>{children}</ViewPeriodsContext.Provider>;
 }
@@ -344,7 +355,7 @@ export function activePeriodKeys(
       keys.add(periodKey({ field: f.field, period: String(f.values?.[0]) }));
   };
   for (const f of reportFilters(def, answers).filters) add(f);
-  for (const b of def.blocks) for (const f of b.filters) add(f);
+  for (const b of def.blocks) if (isDataBlock(b)) for (const f of b.filters) add(f);
   return keys;
 }
 

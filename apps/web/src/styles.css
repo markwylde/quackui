@@ -402,8 +402,13 @@ a {
   break-inside: avoid;
 }
 
-.quackui-print-root .print-table caption {
+.quackui-print-root .print-table caption,
+.quackui-print-root .print-keep {
   break-after: avoid;
+}
+
+.quackui-print-root .print-new-page {
+  break-before: page;
 }
 
 /* In-tab Print draws the layout off screen at full width until the print dialog shows it. */

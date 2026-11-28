@@ -10,6 +10,7 @@ import type {
   QueryResult,
   QuerySpec,
   ResolvedPeriod,
+  ResultValue,
   SourceChange,
   SqlPreview,
 } from "@quackui/shared";
@@ -584,12 +585,27 @@ export class QueryService {
     if (!reply.ok) throw this.mapFailure(reply, loaded);
 
     const truncated = reply.rows.length > compiled.limit;
-    const rows = truncated ? reply.rows.slice(0, compiled.limit) : reply.rows;
+    let rows = truncated ? reply.rows.slice(0, compiled.limit) : reply.rows;
+    let limitedPartitions: ResultValue[] | undefined;
+    if (compiled.partition) {
+      const { column, cutColumn } = compiled.partition;
+      const cut = new Map<string, ResultValue>();
+      if (cutColumn) {
+        for (const row of rows)
+          if (row.at(-1) === true) {
+            const value = row[column] ?? null;
+            cut.set(JSON.stringify(value), value);
+          }
+        rows = rows.map((row) => row.slice(0, -1));
+      }
+      limitedPartitions = [...cut.values()];
+    }
     const result: QueryResult = {
       columns: compiled.columns.map((c, i) => ({ ...c, type: reply.types[i] ?? "VARCHAR" })),
       rows,
       rowCount: rows.length,
       truncated,
+      ...(limitedPartitions ? { limitedPartitions } : {}),
       sql: compiled.sql,
       params: compiled.params,
       durationMs: Math.round(performance.now() - started),

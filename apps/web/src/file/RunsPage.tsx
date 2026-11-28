@@ -1,5 +1,6 @@
 import {
   isActiveRun,
+  isDataBlock,
   RUN_STATUSES,
   type RunDetail,
   type RunStatus,
@@ -218,7 +219,7 @@ export function RunsPage() {
 
 /** Each block's outcome in a run, from its queries. */
 export function blockOutcomes(run: RunDetail) {
-  return run.definition.blocks.map((b) => {
+  return run.definition.blocks.filter(isDataBlock).map((b) => {
     const qs = run.queries.filter((q) => q.blockId === b.id);
     const failed = qs.find((q) => q.status === "error");
     const status: RunStatus = failed

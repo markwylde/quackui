@@ -77,6 +77,11 @@ export const QuerySpecSchema = z
     filters: z.array(FilterSchema).max(MAX_QUERY_FILTERS).default([]),
     sort: z.array(SortSchema).max(MAX_QUERY_FIELDS).default([]),
     limit: z.number().int().min(1).optional(),
+    /**
+     * A dimension to break the result by: rows are grouped and ordered by it first, and `limit`
+     * applies within each of its values.
+     */
+    partition: FieldId.optional(),
     /** IANA zone deciding which date is "today" for `in_period` filters; UTC when absent. */
     timeZone: TimeZoneSchema.optional(),
     /** Report calculations the query's fields use, with their dependencies. */
@@ -115,6 +120,8 @@ export const QueryResultSchema = z.object({
   rows: z.array(z.array(ResultValueSchema)),
   rowCount: z.number().int(),
   truncated: z.boolean(),
+  /** Partition values whose rows the query limit cut; set only for partitioned queries. */
+  limitedPartitions: z.array(ResultValueSchema).optional(),
   sql: z.string(),
   params: z.array(FilterValueSchema),
   durationMs: z.number(),

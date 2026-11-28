@@ -39,7 +39,16 @@ export type NormalisedSpec = {
   measures: string[];
   filters: { field: string; op: Filter["op"]; values: FilterValue[] }[];
   sort: { field: string; dir: "asc" | "desc" }[];
-  /** Effective limit: min(spec.limit ?? maxRows, maxRows). */
+  /**
+   * The dimension the result is broken by, always one of `dimensions` (added first when it wasn't
+   * requested), so grouping, planning and row security treat it as requested.
+   */
+  partition?: string;
+  /** The partition was added to `dimensions`, not requested there. */
+  partitionAdded?: true;
+  /** Partitioned queries: the most rows per partition value; absent means no limit. */
+  partitionLimit?: number;
+  /** Effective limit: min(spec.limit ?? maxRows, maxRows); for partitioned queries, maxRows. */
   limit: number;
   /** Report calculations carried by the query, sorted by id (part of the cache key). */
   calculations: Calculation[];
@@ -72,12 +81,23 @@ export function normalise(spec: QuerySpec, maxRows: number): NormalisedSpec {
     return { field: f.field, op: f.op, values };
   });
   sortFilters(filters);
+  const { partition } = spec;
   return {
-    dimensions: [...spec.dimensions],
+    dimensions:
+      partition === undefined || spec.dimensions.includes(partition)
+        ? [...spec.dimensions]
+        : [partition, ...spec.dimensions],
     measures: [...spec.measures],
     filters,
     sort: spec.sort.map((s) => ({ field: s.field, dir: s.dir })),
-    limit: Math.min(spec.limit ?? maxRows, maxRows),
+    ...(partition === undefined
+      ? {}
+      : {
+          partition,
+          ...(spec.dimensions.includes(partition) ? {} : { partitionAdded: true as const }),
+          ...(spec.limit !== undefined ? { partitionLimit: spec.limit } : {}),
+        }),
+    limit: partition === undefined ? Math.min(spec.limit ?? maxRows, maxRows) : maxRows,
     calculations: [...(spec.calculations ?? [])]
       .map((c) => ({ ...c }))
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
@@ -291,7 +311,7 @@ export function resolve(
     return m;
   };
 
-  if (spec.dimensions.length + spec.measures.length === 0)
+  if (spec.dimensions.length - (spec.partitionAdded ? 1 : 0) + spec.measures.length === 0)
     add("empty_query", "Pick at least one dimension or measure");
 
   const seen = new Set<string>();

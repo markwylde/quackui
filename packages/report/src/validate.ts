@@ -1,8 +1,9 @@
 import { identityProblems, referencedIds } from "@quackui/formula";
 import {
-  type Block,
+  type DataBlock,
   type Filter,
   type FilterValue,
+  isDataBlock,
   isLegacyChartType,
   MAX_BLOCK_FIELDS,
   type ModelDefinition,
@@ -169,6 +170,7 @@ export function fieldUses(def: ReportDefinition, id: string, label: (id: string)
   const base = (ref: string) =>
     ref.lastIndexOf("~") > 0 ? ref.slice(0, ref.lastIndexOf("~")) : ref;
   for (const block of def.blocks) {
+    if (!isDataBlock(block)) continue;
     const ids = [
       ...blockFields(block),
       ...block.filters.map((f) => f.field),
@@ -177,6 +179,7 @@ export function fieldUses(def: ReportDefinition, id: string, label: (id: string)
     if (ids.some((x) => base(x) === id))
       uses.push(block.title?.trim() || `${block.type} ${block.id}`);
   }
+  for (const t of def.tabs) if (t.section?.field === id) uses.push(`the sections of "${t.name}"`);
   for (const f of def.filters)
     if (f.field === id) uses.push(f.prompt ? `prompt "${f.prompt.label}"` : "a report filter");
   for (const c of def.calculations ?? [])
@@ -234,6 +237,38 @@ export function validateReport(
     if (bad) add({ ...bad, itemId: f.field, filterId: f.id });
   }
 
+  const tabIds = new Set<string>();
+  const tabNames = new Set<string>();
+  for (const tab of def.tabs) {
+    if (tabIds.has(tab.id))
+      add({ code: "duplicate_id", message: `Two tabs share the id "${tab.id}"`, tabId: tab.id });
+    tabIds.add(tab.id);
+    const name = tab.name.trim().toLowerCase();
+    if (tabNames.has(name))
+      add({
+        code: "duplicate_tab_name",
+        message: `Two tabs are called "${tab.name}"`,
+        tabId: tab.id,
+      });
+    tabNames.add(name);
+    if (!tab.section) continue;
+    const field = fields.get(tab.section.field);
+    if (!field)
+      add({
+        code: "unknown_field",
+        message: `"${tab.name}" is sectioned by "${tab.section.field}", which isn't in the model`,
+        itemId: tab.section.field,
+        tabId: tab.id,
+      });
+    else if (field.role !== "dimension")
+      add({
+        code: "section_field",
+        message: `Sections take a dimension; ${field.label} is a measure`,
+        itemId: tab.section.field,
+        tabId: tab.id,
+      });
+  }
+
   const blockIds = new Set<string>();
   for (const block of def.blocks) {
     if (blockIds.has(block.id))
@@ -243,13 +278,25 @@ export function validateReport(
         blockId: block.id,
       });
     blockIds.add(block.id);
-    problems.push(...validateBlock(block, fields));
+    if (!tabIds.has(block.tabId))
+      add({
+        code: "unknown_tab",
+        message: `This block is on a tab the report doesn't have`,
+        blockId: block.id,
+      });
+    if (isDataBlock(block)) problems.push(...validateBlock(block, fields));
+    else if (block.type === "image" && block.imageId && !block.alt && !block.decorative)
+      add({
+        code: "image_alt",
+        message: `"${block.title || block.id}" needs alternative text, or to be marked decorative`,
+        blockId: block.id,
+      });
   }
   problems.push(...layoutProblems(def));
   return problems;
 }
 
-export function validateBlock(block: Block, fields: Map<string, FieldInfo>): ReportProblem[] {
+export function validateBlock(block: DataBlock, fields: Map<string, FieldInfo>): ReportProblem[] {
   const problems: ReportProblem[] = [];
   const add = (p: Omit<ReportProblem, "blockId">) => problems.push({ ...p, blockId: block.id });
   const seen = new Set<string>();

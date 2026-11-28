@@ -8,23 +8,28 @@ import {
   removePartField,
   samePart,
 } from "@quackui/report";
-import { type Block, CHART_TEMPLATES } from "@quackui/shared";
+import { type Block, CHART_TEMPLATES, type DataBlock, isDataBlock } from "@quackui/shared";
 import {
   BarChart3,
   ChevronDown,
   ChevronRight,
   Columns3,
   Grid3x3,
+  Image as ImageIcon,
   Rows3,
   Sigma,
   Table2,
   Tag,
+  Type,
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { BLOCK_TYPE_LABEL, blockTitle } from "../BlockView";
 
 type Item = { block: Block; part?: Part; key: string };
+
+/** A block's parts; text and images have none. */
+const partsOf = (b: Block) => (isDataBlock(b) ? blockParts(b) : []);
 
 const keyOf = (b: Block, p?: Part) => (p ? `${b.id}/${partKey(p)}` : b.id);
 
@@ -39,7 +44,7 @@ const PART_ICON = {
 } as const;
 
 /** How a part is named in the Outline: its field, with the role where that helps. */
-export function partName(block: Block, part: Part, label: (id: string) => string): string {
+export function partName(block: DataBlock, part: Part, label: (id: string) => string): string {
   const field = partField(block, part);
   const name = field ? label(field) : "";
   switch (part.kind) {
@@ -100,7 +105,7 @@ export function Outline({
   const items: Item[] = blocks.flatMap((block) => [
     { block, key: block.id },
     ...(open.has(block.id)
-      ? blockParts(block).map((p) => ({ block, part: p, key: keyOf(block, p) }))
+      ? partsOf(block).map((p) => ({ block, part: p, key: keyOf(block, p) }))
       : []),
   ]);
   const current = items.find((i) => i.key === focus) ?? items[0];
@@ -128,7 +133,7 @@ export function Outline({
       case "ArrowUp": {
         e.preventDefault();
         if (e.altKey) {
-          if (!p || !canReorder(p)) return;
+          if (!p || !canReorder(p) || !isDataBlock(block)) return;
           const field = partField(block, p);
           if (!field) return;
           const next = movePartField(block, p, e.key === "ArrowUp" ? -1 : 1);
@@ -162,7 +167,7 @@ export function Outline({
       case "Delete":
       case "Backspace": {
         e.preventDefault();
-        if (!p) {
+        if (!p || !isDataBlock(block)) {
           removeBlock(block);
           return;
         }
@@ -186,8 +191,12 @@ export function Outline({
             ? Table2
             : it.block.type === "crosstab"
               ? Grid3x3
-              : BarChart3;
-        const expandable = !it.part && blockParts(it.block).length > 0;
+              : it.block.type === "text"
+                ? Type
+                : it.block.type === "image"
+                  ? ImageIcon
+                  : BarChart3;
+        const expandable = !it.part && partsOf(it.block).length > 0;
         return (
           // biome-ignore lint/a11y/useKeyWithClickEvents: the tree handles keys for its items
           <div
@@ -231,7 +240,9 @@ export function Outline({
             )}
             <Icon className="size-3.5 shrink-0 text-fg-4" aria-hidden />
             <span className="min-w-0 flex-1 truncate">
-              {it.part ? partName(it.block, it.part, label) : blockTitle(it.block, label)}
+              {it.part && isDataBlock(it.block)
+                ? partName(it.block, it.part, label)
+                : blockTitle(it.block, label)}
             </span>
             {!it.part && (
               <span className="shrink-0 text-[11px] font-normal text-fg-4">

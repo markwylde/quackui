@@ -1,6 +1,7 @@
 import {
   type Block,
   type DestinationSummary,
+  isDataBlock,
   MAX_DELIVERY_BLOCKS,
   MAX_DELIVERY_NOTE,
 } from "@quackui/shared";
@@ -44,7 +45,7 @@ export function Check({
 
 export type BlockChoice = { id: string; title: string };
 export const blockChoices = (blocks: Block[], title: (b: Block) => string): BlockChoice[] =>
-  blocks.map((b) => ({ id: b.id, title: title(b) }));
+  blocks.filter(isDataBlock).map((b) => ({ id: b.id, title: title(b) }));
 
 function BlockList({
   legend,

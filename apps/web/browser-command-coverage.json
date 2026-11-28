@@ -127,6 +127,18 @@
     "blocks.setGeometry",
     "blocks.setOrder",
     "blocks.setSort",
+    "blocks.moveToTab",
+    "tabs.add",
+    "tabs.rename",
+    "tabs.move",
+    "tabs.duplicate",
+    "tabs.remove",
+    "tabs.setSection",
+    "texts.add",
+    "texts.set",
+    "images.upload",
+    "images.add",
+    "images.set",
     "reports.setLayout",
     "reports.setZoom",
     "columns.setProperties",
@@ -145,7 +157,8 @@
     "reports.drill",
     "reports.refresh",
     "reports.results",
-    "reports.inspectRendering"
+    "reports.inspectRendering",
+    "tabs.select"
   ],
   "Runs and run document": [
     "runs.list",

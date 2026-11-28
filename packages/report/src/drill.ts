@@ -1,5 +1,5 @@
 import {
-  type Block,
+  type DataBlock,
   type Filter,
   type FilterValue,
   type Hierarchy,
@@ -35,11 +35,14 @@ export function currentLevel(state: DrillState, model: ModelDefinition): string 
  * current level can; it needs a next level that the block doesn't already show.
  */
 export function drillable(
-  effective: Block,
+  effective: DataBlock,
   field: string,
   model: ModelDefinition,
   state: DrillState | null,
+  /** The dimension of the block's section, which can't be drilled. */
+  sectionField?: string,
 ): { hierarchy: Hierarchy; index: number } | null {
+  if (field === sectionField) return null;
   const shown = new Set(blockFields(effective));
   const chart =
     effective.type === "chart" && !isLegacyChartType(effective.chart) ? effective : null;
@@ -69,7 +72,7 @@ export function drillable(
  */
 export function drillInto(
   state: DrillState | null,
-  effective: Block,
+  effective: DataBlock,
   field: string,
   value: ResultValue,
   row: Record<string, ResultValue>,
@@ -108,7 +111,11 @@ export function drillFilters(state: DrillState | null): Filter[] {
 }
 
 /** The block as the viewer shows it: the drilled field replaced by its current level. */
-export function applyDrill(block: Block, state: DrillState | null, model: ModelDefinition): Block {
+export function applyDrill(
+  block: DataBlock,
+  state: DrillState | null,
+  model: ModelDefinition,
+): DataBlock {
   if (!state || state.steps.length === 0) return block;
   const to = currentLevel(state, model);
   const swap = (id: string) => (id === state.field ? to : id);

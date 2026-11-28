@@ -47,6 +47,8 @@ import {
   type RefreshModelRequest,
   RefreshModelResponseSchema,
   type ReportExportRequest,
+  type ReportImage,
+  ReportImageResponseSchema,
   ReportListResponseSchema,
   ReportResponseSchema,
   RowPreviewResponseSchema,
@@ -263,6 +265,18 @@ export const api = {
     ).reports,
   getReport: async (id: string) =>
     (await request(`/api/reports/${id}`, ReportResponseSchema)).report,
+  /** Stores an image in a report, for its image blocks. */
+  uploadReportImage: async (reportId: string, file: Blob): Promise<ReportImage> => {
+    const body = new FormData();
+    body.append("file", file);
+    const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}/images`, {
+      method: "POST",
+      credentials: "same-origin",
+      body,
+    });
+    if (!res.ok) throw await responseError(res);
+    return ReportImageResponseSchema.parse(await res.json()).image;
+  },
   createReport: async (body: CreateReportRequest) =>
     (
       await request("/api/reports", ReportResponseSchema, {

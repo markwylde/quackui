@@ -6,7 +6,7 @@ import { createContext, useContext } from "react";
  * (`data-chart-state` on the plot host) so the page knows when it is ready to print.
  */
 export type PrintMode = {
-  /** Asset id to a `data:` URL, for content that shows images or files. */
+  /** Asset id to its URL, for content that shows images or files. */
   assets: Record<string, string>;
 };
 
@@ -15,7 +15,7 @@ export const PrintContext = createContext<PrintMode | null>(null);
 /** True while drawing for paper. */
 export const usePrinting = () => useContext(PrintContext) !== null;
 
-/** The `data:` URL of an asset in the print payload, if it was sent. */
+/** The URL of an asset in the print payload, if it was sent. */
 export function usePrintAsset(id: string): string | undefined {
   return useContext(PrintContext)?.assets[id];
 }

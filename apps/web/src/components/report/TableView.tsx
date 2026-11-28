@@ -123,12 +123,15 @@ const ALIGN = { left: "text-left", center: "text-center", right: "text-right" } 
 export const TableView = memo(function TableView({
   block,
   result,
+  scale = result,
   drill,
   columns,
   headerExtra,
 }: {
   block: TableBlock;
   result: QueryResult;
+  /** The rows that set colour scales' ends, when they are more than those shown. */
+  scale?: QueryResult;
   drill?: DrillHandler;
   /** Column settings to show, when newer than the block the data came from (the editor's). */
   columns?: TableColumn[];
@@ -151,8 +154,8 @@ export const TableView = memo(function TableView({
   const formatKey = JSON.stringify(shownColumns.map((c) => [c.field, c.conditional, c.format]));
   // biome-ignore lint/correctness/useExhaustiveDependencies: the columns' formatting is in formatKey
   const formatters = useMemo(
-    () => new Map(shownColumns.map((c) => [c.field, tableFormatter(result, c)])),
-    [result, formatKey],
+    () => new Map(shownColumns.map((c) => [c.field, tableFormatter(scale, c)])),
+    [scale, formatKey],
   );
   const cols = block.columns
     .map((c) => ({ id: c.field, i: pos.get(c.field) ?? -1 }))

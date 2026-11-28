@@ -55,6 +55,7 @@ const L = { x: 0, y: 0, w: 480, h: 240 };
 describe("TableView", () => {
   test("measures are grouped, dimension numbers are not, nulls are blank", () => {
     const block = TableBlockSchema.parse({
+      tabId: "tab1",
       layout: L,
       id: "t",
       type: "table",
@@ -88,6 +89,7 @@ describe("TableView", () => {
 
   test("paginates large results so at most one page of rows is drawn at once", async () => {
     const block = TableBlockSchema.parse({
+      tabId: "tab1",
       layout: L,
       id: "t",
       type: "table",
@@ -138,6 +140,7 @@ describe("Column settings", () => {
 
   test("a table uses each column's header text, width, format and alignment", () => {
     const block = TableBlockSchema.parse({
+      tabId: "tab1",
       layout: L,
       id: "t",
       type: "table",
@@ -165,7 +168,13 @@ describe("Column settings", () => {
   });
 
   test("newer column settings from the editor win over the block's", () => {
-    const block = TableBlockSchema.parse({ layout: L, id: "t", type: "table", columns: ["m:qty"] });
+    const block = TableBlockSchema.parse({
+      tabId: "tab1",
+      layout: L,
+      id: "t",
+      type: "table",
+      columns: ["m:qty"],
+    });
     render(
       <TableView
         block={block}
@@ -196,6 +205,7 @@ describe("Charts", () => {
   );
   const draw = (chart: ChartType, withSeries: boolean) => {
     const block = ChartBlockSchema.parse({
+      tabId: "tab1",
       layout: L,
       id: "c",
       type: "chart",
@@ -244,6 +254,7 @@ describe("Charts", () => {
 
   test("shows supplemental inline rows separately from model values", async () => {
     const block = ChartBlockSchema.parse({
+      tabId: "tab1",
       layout: L,
       id: "c",
       type: "chart",
@@ -277,6 +288,7 @@ describe("Charts", () => {
 
   test("drillable categories are buttons", async () => {
     const block = ChartBlockSchema.parse({
+      tabId: "tab1",
       layout: L,
       id: "c",
       type: "chart",
@@ -304,6 +316,7 @@ describe("Charts", () => {
 
 test("with a series, each mark drills and carries its series value", async () => {
   const block = ChartBlockSchema.parse({
+    tabId: "tab1",
     layout: L,
     id: "c",
     type: "chart",
@@ -338,6 +351,7 @@ test("with a series, each mark drills and carries its series value", async () =>
 describe("CrosstabView", () => {
   test("a grand total shows without row or column totals", () => {
     const block = CrosstabBlockSchema.parse({
+      tabId: "tab1",
       layout: L,
       id: "x",
       type: "crosstab",
@@ -365,6 +379,7 @@ describe("CrosstabView", () => {
 
   test("totals come from the totals queries; the column cap is reported", () => {
     const block = CrosstabBlockSchema.parse({
+      tabId: "tab1",
       layout: L,
       id: "x",
       type: "crosstab",
@@ -420,6 +435,7 @@ describe("CrosstabView", () => {
 
   test("paginates tall crosstabs while keeping the total row", async () => {
     const block = CrosstabBlockSchema.parse({
+      tabId: "tab1",
       layout: L,
       id: "x",
       type: "crosstab",
@@ -498,6 +514,7 @@ test("a count of rows offers only Count; numbers offer every aggregation", async
     ],
   };
   const b = TableBlockSchema.parse({
+    tabId: "tab1",
     id: "t",
     type: "table",
     columns: ["m:rows", "m:qty"],
@@ -531,6 +548,7 @@ test("a dimension offers None and its aggregations; choosing one and None round-
   };
   const fields = fieldIndex(model);
   const t = TableBlockSchema.parse({
+    tabId: "tab1",
     id: "t",
     type: "table",
     columns: ["d:brand", "d:price"],
@@ -578,6 +596,7 @@ test("in the editor, a chart tags the split legend or individual measure legend 
     ],
   );
   const bySeries = ChartBlockSchema.parse({
+    tabId: "tab1",
     layout: L,
     id: "c",
     type: "chart",
@@ -597,6 +616,7 @@ test("in the editor, a chart tags the split legend or individual measure legend 
   view.unmount();
   // Without a series dimension, each legend item is a value of its own.
   const two = ChartBlockSchema.parse({
+    tabId: "tab1",
     layout: L,
     id: "c",
     type: "chart",
@@ -624,7 +644,7 @@ describe("fixed headers", () => {
   const sticky = () => document.querySelector("thead")?.className.includes("sticky");
 
   test("a table's header stays in view unless the block turns it off", () => {
-    const base = { layout: L, id: "t", type: "table", columns: ["d:cat", "m:qty"] };
+    const base = { tabId: "tab1", layout: L, id: "t", type: "table", columns: ["d:cat", "m:qty"] };
     const data = result(["d:cat", "m:qty"], [["Toys", 1]]);
     const view = render(<TableView block={TableBlockSchema.parse(base)} result={data} />);
     expect(sticky()).toBe(true);
@@ -637,6 +657,7 @@ describe("fixed headers", () => {
 
   test("a crosstab's header stays in view unless the block turns it off", () => {
     const base = {
+      tabId: "tab1",
       layout: L,
       id: "x",
       type: "crosstab",
@@ -660,7 +681,7 @@ describe("row options", () => {
   const pager = () => screen.queryByRole("navigation", { name: "Table pages" });
 
   test("a table pages at its chosen size, or not at all", async () => {
-    const base = { layout: L, id: "t", type: "table", columns: ["d:cat", "m:qty"] };
+    const base = { tabId: "tab1", layout: L, id: "t", type: "table", columns: ["d:cat", "m:qty"] };
     const data = result(["d:cat", "m:qty"], cats(120));
     const view = render(
       <TableView block={TableBlockSchema.parse({ ...base, pageSize: 50 })} result={data} />,
@@ -680,7 +701,14 @@ describe("row options", () => {
   });
 
   test("a crosstab pages the same way", () => {
-    const base = { layout: L, id: "x", type: "crosstab", rows: ["d:cat"], measures: ["m:qty"] };
+    const base = {
+      tabId: "tab1",
+      layout: L,
+      id: "x",
+      type: "crosstab",
+      rows: ["d:cat"],
+      measures: ["m:qty"],
+    };
     const data = { main: result(["d:cat", "m:qty"], cats(600)) };
     const sized = CrosstabBlockSchema.parse({ ...base, pageSize: 100 });
     const view = render(<CrosstabView block={sized} grid={pivot(sized, data)} label={label} />);
@@ -702,7 +730,14 @@ describe("row options", () => {
   });
 
   test("a cut crosstab says how many rows it shows and that totals cover all rows", () => {
-    const base = { layout: L, id: "x", type: "crosstab", rows: ["d:cat"], measures: ["m:qty"] };
+    const base = {
+      tabId: "tab1",
+      layout: L,
+      id: "x",
+      type: "crosstab",
+      rows: ["d:cat"],
+      measures: ["m:qty"],
+    };
     const main = result(["d:cat", "m:qty"], cats(40));
     const show = (block: object, grand?: QueryResult) => {
       const parsed = CrosstabBlockSchema.parse({ ...base, ...block });

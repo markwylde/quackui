@@ -6,20 +6,31 @@ import {
   type DrillState,
   describeContext,
 } from "@quackui/report";
-import type {
-  Block,
-  ModelDefinition,
-  PromptAnswer,
-  QueryResult,
-  RenderBlockData,
-  RenderPayload,
-  ReportDefinition,
-  ResolvedPeriodInfo,
-  RowScope,
-  RunDetail,
+import {
+  type Block,
+  isDataBlock,
+  type ModelDefinition,
+  type PromptAnswer,
+  type QueryResult,
+  type RenderBlockData,
+  type RenderPayload,
+  type ReportDefinition,
+  type ResolvedPeriodInfo,
+  type RowScope,
+  type RunDetail,
 } from "@quackui/shared";
 import { type BlockState, describeError } from "@/components/report/results";
 import { PRINT_MAX_ROWS } from "./layout";
+
+/** What the app prints: images come from this report's own route, not from the payload. */
+export type PrintPayload = RenderPayload & { imageReport?: string };
+
+/** A definition with only the tab on screen, which is what Print prints. */
+export const onlyTab = (def: ReportDefinition, tabId: string): ReportDefinition => ({
+  ...def,
+  tabs: def.tabs.filter((t) => t.id === tabId),
+  blocks: def.blocks.filter((b) => b.tabId === tabId),
+});
 
 /** Why a block that isn't ready has no data, in the viewer's words. */
 export function notReadyMessage(
@@ -67,9 +78,11 @@ const latest = (results: Partial<Record<string, QueryResult>>[]) =>
 /** Labels for every field the report's blocks and filters use. */
 function fieldLabels(def: ReportDefinition, blocks: Block[], label: (id: string) => string) {
   const ids = new Set<string>();
-  for (const b of blocks) for (const id of blockFields(b)) ids.add(id);
+  const data = blocks.filter(isDataBlock);
+  for (const b of data) for (const id of blockFields(b)) ids.add(id);
   for (const f of def.filters) ids.add(f.field);
-  for (const b of blocks) for (const f of b.filters) ids.add(f.field);
+  for (const b of data) for (const f of b.filters) ids.add(f.field);
+  for (const t of def.tabs) if (t.section) ids.add(t.section.field);
   return Object.fromEntries([...ids].map((id) => [id, label(id)]));
 }
 
@@ -103,6 +116,10 @@ export function livePrintPayload({
   const effective: Block[] = [];
   const held: Partial<Record<string, QueryResult>>[] = [];
   for (const block of def.blocks) {
+    if (!isDataBlock(block)) {
+      effective.push(block);
+      continue;
+    }
     const q = blockQueries(block, def, model, { answers, drill: drills?.[block.id] ?? null });
     effective.push(q.block);
     if (q.kind !== "ready") {

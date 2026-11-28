@@ -1,18 +1,19 @@
 import { type BlockSpecs, blockQueries, type DrillState } from "@quackui/report";
-import type {
-  Block,
-  ExportFormat,
-  ModelDefinition,
-  PromptAnswer,
-  ReportDefinition,
-  RunAnswers,
+import {
+  type Block,
+  type ExportFormat,
+  isDataBlock,
+  type ModelDefinition,
+  type PromptAnswer,
+  type ReportDefinition,
+  type RunAnswers,
 } from "@quackui/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import { Download, FileSpreadsheet, FileText, Printer } from "lucide-react";
 import { useCallback } from "react";
 import { useExportCommands } from "@/browser/export";
 import { useExports } from "@/components/export/exports";
-import { livePrintPayload, resultPeriodList } from "@/components/print/payloads";
+import { livePrintPayload, onlyTab, resultPeriodList } from "@/components/print/payloads";
 import { usePrint } from "@/components/print/print";
 import type { MenuSection } from "@/components/report/canvas/ContextMenu";
 import type { RefreshView } from "@/components/report/refresh";
@@ -28,6 +29,7 @@ export function liveBlockReason(
   drill: DrillState | null | undefined,
   promptLabel: (id: string) => string,
 ): string | null {
+  if (!isDataBlock(block)) return "Text and images have no data to export";
   const q = blockQueries(block, def, model, { answers, drill: drill ?? null });
   if (q.kind === "incomplete") return "Not set up yet";
   if (q.kind === "waiting")
@@ -35,6 +37,8 @@ export function liveBlockReason(
   if (q.kind === "invalid") return q.message;
   return null;
 }
+
+const NO_DATA = "No block has data to export";
 
 /** The commands and block menu items for exporting and printing a live report. */
 export function useReportExport({
@@ -44,6 +48,7 @@ export function useReportExport({
   title,
   def,
   savedDef,
+  tabId,
   model,
   modelId,
   answers,
@@ -64,6 +69,8 @@ export function useReportExport({
   def: ReportDefinition;
   /** The saved definition: an on-screen one that differs is sent with the export. */
   savedDef: ReportDefinition;
+  /** The tab on screen, which Print prints. */
+  tabId: string;
   model: ModelDefinition;
   modelId: string;
   answers?: Record<string, PromptAnswer | undefined>;
@@ -87,7 +94,7 @@ export function useReportExport({
     const given: RunAnswers = {};
     for (const [k, v] of Object.entries(answers ?? {})) if (v !== undefined) given[k] = v;
     // The dates the screen shows, so the file can say when its own dates differ.
-    const held = def.blocks.flatMap((b) => {
+    const held = def.blocks.filter(isDataBlock).flatMap((b) => {
       const q = blockQueries(b, def, model, { answers, drill: drills?.[b.id] ?? null });
       if (q.kind !== "ready") return [];
       const s = read(q.specs);
@@ -112,12 +119,16 @@ export function useReportExport({
     (def.blocks.length === 0
       ? "This report has no blocks"
       : def.blocks.every((b) => blockReason(b))
-        ? "No block has data to export"
+        ? NO_DATA
         : null);
   const reason = (format: ExportFormat, blockId?: string): string | null => {
     if (exports.blocked) return exports.blocked;
     if (blocked) return blocked;
-    if (!blockId) return reportReason;
+    // A PDF can hold only text and images; data files can't.
+    if (!blockId)
+      return format === "pdf" && reportReason === NO_DATA && !def.blocks.some(isDataBlock)
+        ? null
+        : reportReason;
     const block = def.blocks.find((b) => b.id === blockId);
     if (!block) return "That block isn’t in this report";
     if (format === "pdf") return "PDF export is whole-report only";
@@ -130,11 +141,12 @@ export function useReportExport({
   const run = (format: ExportFormat, blockId?: string) => () =>
     void exportFile(format, blockId).catch(() => {});
 
+  const shownTab = onlyTab(def, tabId);
   const print = () =>
-    printer.print(() =>
-      livePrintPayload({
+    printer.print(() => ({
+      ...livePrintPayload({
         title,
-        def,
+        def: shownTab,
         model,
         answers,
         drills,
@@ -143,12 +155,15 @@ export function useReportExport({
         promptLabel,
         blockName,
       }),
-    );
+      imageReport: reportId,
+    }));
   const printReason = () =>
     printer.preparing
       ? "Preparing the printout…"
-      : def.blocks.length === 0
-        ? "This report has no blocks"
+      : shownTab.blocks.length === 0
+        ? def.blocks.length
+          ? "This tab has no blocks"
+          : "This report has no blocks"
         : null;
 
   useExportCommands(
