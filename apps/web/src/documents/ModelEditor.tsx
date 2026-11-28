@@ -707,11 +707,14 @@ export function ModelEditor({
     if (!attention.length) setFilter("all");
   }, []);
 
-  // Row security: confirmations a save may need (rebound rule dimensions, overlaps).
+  // Row security: confirmations a save may need (rebound rule dimensions, overlaps), kept only
+  // to combine with the next confirmation for the same draft.
   const [rowExtra, setRowExtra] = useState<{
     confirmRowRules?: string[];
     acknowledgeOverlap?: Overlap[];
   }>({});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset whenever the draft changes
+  useEffect(() => setRowExtra({}), [draft]);
   const save = useMutation({
     mutationFn: async (extra: typeof rowExtra = {}) => {
       const body = {
@@ -753,7 +756,8 @@ export function ModelEditor({
               : fixes.length
                 ? `Fix ${fixes.length} problem${fixes.length === 1 ? "" : "s"} first`
                 : null;
-  const saveModel = async (extra = rowExtra) => {
+  // Confirmations go only with the retry they were given for, never with a later plain save.
+  const saveModel = async (extra: typeof rowExtra = {}) => {
     if (blockedReason) throw new CommandError("save_blocked", blockedReason, { problems });
     if (save.isPending)
       throw new CommandError("save_in_progress", "Saving is already in progress.");

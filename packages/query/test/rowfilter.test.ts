@@ -150,6 +150,11 @@ describe("no applicable rule", () => {
 
   test("an invalid spec is still invalid_query", async () => {
     expect(await refusal({ measures: ["m:nope"] }, NONE)).toBe("problems");
+    // Fields no join connects are a spec problem even when the caller's rules no longer apply.
+    const invalid = anyOf([[{ ...cond("d:pname", ["A"]), column: "code" }]]);
+    expect(await refusal({ measures: ["m:evcount"], dimensions: ["d:pname"] }, invalid)).toBe(
+      "problems",
+    );
   });
 });
 

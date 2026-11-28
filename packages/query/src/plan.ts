@@ -183,14 +183,16 @@ export function plan(
   if (problems.length) return { problems };
   const { spec, resolvedPeriods } = resolvePeriods(input, resolved, clock);
   // Validation comes first: an invalid spec is `invalid_query` whatever the caller's rules.
-  const row = resolveRowFilter(def, rowFilter);
-  if ("invalid" in row)
-    return {
-      refusal: {
-        code: "row_security_invalid",
-        message: "Your data access rules no longer match this model, so this query is refused",
-      },
-    };
+  // An invalid filter is refused, but only after the spec's own checks below.
+  const resolvedRow = resolveRowFilter(def, rowFilter);
+  const invalidRow = "invalid" in resolvedRow;
+  const row = "invalid" in resolvedRow ? ({ kind: "none" } as const) : resolvedRow;
+  const invalidRefusal = {
+    refusal: {
+      code: "row_security_invalid",
+      message: "Your data access rules no longer match this model, so this query is refused",
+    } as Refusal,
+  };
   // `none` needs no reachability: every pass and the outer query select nothing (D3).
   const ruleTables = row.kind === "anyOf" ? row.tables : [];
   const add = (code: string, message: string, itemId?: string) =>
@@ -212,21 +214,9 @@ export function plan(
   };
 
   if (resolved.measures.length === 0) {
-    // Values on rows the caller may see: the root must also connect every rule table (D5).
-    let best = detailRoot(def, [...groupingTables, ...ruleTables], treeFor);
-    let planRow = row;
-    if (!best && row.kind === "anyOf") {
-      const plain = detailRoot(def, groupingTables, treeFor);
-      if (!plain) return unreachable();
-      // Unfiltered only when every table the executed plan reads is open reference data.
-      const roles = new Map(def.tables.map((t) => [refKey(t.ref), t.role]));
-      const read = tableKeysOf(plain.root, plain.joins);
-      const allOpen = read.every((k) => row.openTables.has(k) && roles.get(k) === "dimension");
-      if (!allOpen) return unreachable();
-      best = plain;
-      planRow = { kind: "unrestricted" };
-    }
-    if (!best) {
+    // Fields no join connects are `invalid_query`, whatever the caller's rules.
+    const plain = detailRoot(def, groupingTables, treeFor);
+    if (!plain) {
       const [first, ...rest] = baseDims;
       const other = rest.find((d) => refKey(d.table) !== refKey(first?.table as TableRef));
       add(
@@ -236,6 +226,20 @@ export function plan(
       );
       return { problems };
     }
+    if (invalidRow) return invalidRefusal;
+    // Values on rows the caller may see: the root must also connect every rule table (D5).
+    let best = detailRoot(def, [...groupingTables, ...ruleTables], treeFor);
+    let planRow: typeof row = row;
+    if (!best && row.kind === "anyOf") {
+      // Unfiltered only when every table the executed plan reads is open reference data.
+      const roles = new Map(def.tables.map((t) => [refKey(t.ref), t.role]));
+      const read = tableKeysOf(plain.root, plain.joins);
+      const allOpen = read.every((k) => row.openTables.has(k) && roles.get(k) === "dimension");
+      if (!allOpen) return unreachable();
+      best = plain;
+      planRow = { kind: "unrestricted" };
+    }
+    if (!best) best = plain;
     passes.push({
       root: best.root,
       joins: best.joins,
@@ -314,6 +318,7 @@ export function plan(
     }
   }
   if (problems.length) return { problems };
+  if (invalidRow) return invalidRefusal;
   // Every pass must reach every rule table; dropping a rule would silently narrow (D4).
   for (const pass of passes) {
     const tree = treeFor(pass.root);
