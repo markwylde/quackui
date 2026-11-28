@@ -60,6 +60,10 @@ scripts/test.sh bun test --cwd apps/api   # one package
 - Format and lint with Biome (`scripts/bun.sh run lint`).
 - Always write commit subjects and PR titles (the squash-merge subject) in semantic-release format, `<type>(optional-scope): <description>`, with type `feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `style` or `revert`. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer. The husky `commit-msg` hook enforces this (`scripts/bun.sh install` enables it); never bypass it with `--no-verify`.
 
+## Releases
+
+Run the **Trigger Release** workflow on `main` (`gh workflow run release.yml`). It runs CI, picks the next version from commit subjects with semantic-release (`.releaserc.json`: breaking → major, `feat` → minor, everything else → patch), creates the tag and GitHub release, then pushes `quackui-api` and `quackui-web` to Docker Hub. Versions live in git tags only; do not bump `package.json`.
+
 ## OpenSpec workflow
 
 Changes live in `openspec/changes/<name>/` (proposal, design, specs, tasks). Implement against the specs; tick tasks in `tasks.md` as they are completed; do not change specified behaviour without updating the change first.
