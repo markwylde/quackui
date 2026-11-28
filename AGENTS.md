@@ -60,6 +60,7 @@ scripts/test.sh bun test --cwd apps/api   # one package
 - Database changes are new files in `apps/api/migrations/NNNN_name.sql`. Never edit an applied migration.
 - Every behaviour change lands with tests in the same change. Integration tests use a real Postgres (`compose.test.yml`).
 - Format and lint with Biome (`scripts/bun.sh run lint`).
+- Always write commit subjects and PR titles (the squash-merge subject) in semantic-release format, `<type>(optional-scope): <description>`, with type `feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `style` or `revert`. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer. The husky `commit-msg` hook enforces this (`scripts/bun.sh install` enables it); never bypass it with `--no-verify`.
 
 ## OpenSpec workflow
 
