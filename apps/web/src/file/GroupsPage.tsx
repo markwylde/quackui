@@ -53,7 +53,13 @@ export function GroupsPage() {
       key: "name",
       label: "Group",
       width: "minmax(0,2fr)",
-      render: (g) => <Cell strong main={g.name} sub={g.builtin ? "Every user" : undefined} />,
+      render: (g) => (
+        <Cell
+          strong
+          main={g.name}
+          sub={g.builtin ? "Every user" : g.ssoMapped ? "Managed by single sign-on" : undefined}
+        />
+      ),
     },
     {
       key: "members",
@@ -191,6 +197,7 @@ function GroupPreview({ group }: { group: Group }) {
         </Alert>
       ) : (
         <PreviewActions>
+          {group.ssoMapped && <Badge tone="blue">Managed by SSO</Badge>}
           <Button size="sm" variant="outline" onClick={() => setRenaming(true)}>
             Rename
           </Button>
@@ -198,6 +205,12 @@ function GroupPreview({ group }: { group: Group }) {
             Delete
           </Button>
         </PreviewActions>
+      )}
+      {group.ssoMapped && (
+        <Alert tone="warning" title="Managed by single sign-on">
+          The identity provider’s group claim sets who is in this group. Members you add or remove
+          here are overwritten when each person next signs in with SSO.
+        </Alert>
       )}
       {error && <Alert>{message(error)}</Alert>}
       {!group.builtin && (
@@ -213,6 +226,11 @@ function GroupPreview({ group }: { group: Group }) {
                     <span className="truncate text-xs text-fg-3">{m.email}</span>
                   </span>
                   <span className="flex shrink-0 items-center gap-1.5">
+                    {m.ssoManaged && (
+                      <Badge tone="blue">
+                        <span className="sr-only">Set by single sign-on: </span>SSO
+                      </Badge>
+                    )}
                     <Badge tone={ROLE_TONE[m.role]}>{ROLE_LABEL[m.role]}</Badge>
                     <Button
                       size="sm"

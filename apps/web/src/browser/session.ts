@@ -2,6 +2,7 @@ import {
   ChangePasswordRequestSchema,
   CreateUserRequestSchema,
   LoginRequestSchema,
+  OidcLinkRequestSchema,
   ResetPasswordRequestSchema,
   UpdateUserRequestSchema,
   type User,
@@ -10,7 +11,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 import { ME_KEY, useMe } from "@/auth";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, api, ssoStartUrl } from "@/lib/api";
 import { USERS_KEY } from "@/lib/keys";
 import { commandBinding, commandsFor } from "./binding";
 import { available, CommandError, noInput, unavailable } from "./commands";
@@ -25,6 +26,18 @@ export async function signIn(qc: QueryClient, input: z.output<typeof LoginReques
   const user = await api.login(input);
   qc.setQueryData(ME_KEY, user);
   return user;
+}
+
+/** Leave the app for the provider; the callback brings the browser back to `next`. */
+export function startSso(next: string) {
+  window.location.assign(ssoStartUrl(next));
+}
+
+/** Re-check the password, then go to the provider to link this account. */
+export async function linkSso(currentPassword: string) {
+  const url = await api.linkSso({ currentPassword });
+  window.location.assign(url);
+  return url;
 }
 
 export async function changePassword(
@@ -84,6 +97,42 @@ defineSignIn(
     await navigate(next, { replace: true });
     return signedIn;
   },
+);
+define(
+  "auth.options",
+  noInput,
+  "Inspect sign-in methods",
+  "Offered methods: password (all or admins) and single sign-on label or null",
+  "Reads sign-in options",
+  {},
+  () => api.authOptions(),
+);
+defineSignIn(
+  "auth.signInWithSso",
+  noInput,
+  "Sign in with single sign-on",
+  "The provider URL the browser is leaving for",
+  "Leaves QuackUI for the identity provider, which returns to the requested page",
+  {},
+  async ({ user, next }) => {
+    if (user)
+      throw new CommandError("already_authenticated", "Sign out before switching accounts.");
+    const options = await credentials(() => api.authOptions());
+    if (!options.sso)
+      throw new CommandError("sso_not_configured", "Single sign-on is not configured.");
+    startSso(next);
+    return { url: ssoStartUrl(next) };
+  },
+);
+define(
+  "auth.linkSso",
+  OidcLinkRequestSchema,
+  "Link single sign-on to your account",
+  "The provider URL the browser is leaving for",
+  "Checks your password, then leaves QuackUI to link your identity provider account",
+  { currentPassword: "example-password" },
+  async (_ctx, input) => ({ url: await credentials(() => linkSso(input.currentPassword)) }),
+  viewer,
 );
 define(
   "auth.changePassword",

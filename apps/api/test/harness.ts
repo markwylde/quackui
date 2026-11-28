@@ -1,6 +1,7 @@
 import { SQL } from "bun";
 import { createRoutes, notFound } from "../src/app.ts";
 import { ensureBootstrapAdmin } from "../src/auth/bootstrap.ts";
+import { type OidcFetch, OidcService } from "../src/auth/oidc.ts";
 import { type Config, loadConfig } from "../src/config.ts";
 import type { SampleState } from "../src/http.ts";
 import { startJobs } from "../src/jobs.ts";
@@ -65,10 +66,27 @@ export type TestApp = {
 
 export async function startApp(
   env: Record<string, string> = {},
-  opts: { jobs?: boolean } = {},
-): Promise<TestApp> {
-  const db = await freshDatabase();
-  const config = loadConfig({ DATABASE_URL: db.url, ...env });
+  opts: {
+    jobs?: boolean;
+    /** Route the OIDC provider's requests to a fake (test/fake-oidc.ts). */
+    oidcFetch?: OidcFetch;
+    /** Run against an existing database (e.g. to restart with other settings). */
+    db?: Awaited<ReturnType<typeof freshDatabase>>;
+  } = {},
+): Promise<TestApp & { db: Awaited<ReturnType<typeof freshDatabase>>; oidc: OidcService | null }> {
+  const db = opts.db ?? (await freshDatabase());
+  // SSO needs QUACKUI_PUBLIC_URL; start listening first so it can be this server's own origin.
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    maxRequestBodySize: (Number(env.QUACKUI_MAX_UPLOAD_MB ?? 2048) + 1) * 1024 * 1024,
+    fetch: () => notFound(),
+  });
+  const base = `http://127.0.0.1:${server.port}`;
+  const ssoEnv =
+    env.QUACKUI_OIDC_ISSUER && !env.QUACKUI_PUBLIC_URL ? { QUACKUI_PUBLIC_URL: base } : {};
+  const config = loadConfig({ DATABASE_URL: db.url, ...ssoEnv, ...env });
+  const oidc = config.oidc ? new OidcService(config.oidc, opts.oidcFetch) : null;
   await migrate(db.sql);
   await ensureBootstrapAdmin(db.sql, config);
   const samples = { state: { status: "ready" } as SampleState };
@@ -77,10 +95,7 @@ export async function startApp(
   const runs = new RunService(db.sql, config.runs, queries);
   const schedules = new ScheduleService(db.sql, runs);
   const boss = opts.jobs ? await startJobs(db.sql, sources, queries, runs, schedules) : null;
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    maxRequestBodySize: config.maxUploadBytes + 1024 * 1024,
+  server.reload({
     routes: createRoutes({
       sql: db.sql,
       config,
@@ -89,10 +104,10 @@ export async function startApp(
       queries,
       runs,
       schedules,
+      oidc,
     }),
     fetch: () => notFound(),
   });
-  const base = `http://127.0.0.1:${server.port}`;
 
   const req: TestApp["req"] = (path, init = {}) => {
     const headers = new Headers(init.headers);
@@ -117,6 +132,8 @@ export async function startApp(
   };
 
   return {
+    db,
+    oidc,
     sql: db.sql,
     base,
     config,
@@ -132,7 +149,8 @@ export async function startApp(
       server.stop(true);
       await boss?.stop({ graceful: false, timeout: 1000 }).catch(() => {});
       await sources.run().catch(() => {});
-      await db.drop();
+      // A borrowed database belongs to the caller.
+      if (!opts.db) await db.drop();
     },
   };
 }

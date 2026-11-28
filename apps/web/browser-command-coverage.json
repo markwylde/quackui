@@ -1,9 +1,12 @@
 {
   "Sign-in and File / Account": [
     "auth.inspect",
+    "auth.options",
     "auth.signIn",
+    "auth.signInWithSso",
     "auth.signOut",
-    "auth.changePassword"
+    "auth.changePassword",
+    "auth.linkSso"
   ],
   "File / Users": ["users.list", "users.create", "users.update", "users.resetPassword"],
   "Home and workspace chrome": [

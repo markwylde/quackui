@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { createRoutes, notFound } from "./app.ts";
 import { ensureBootstrapAdmin } from "./auth/bootstrap.ts";
+import { reconcileManagedMemberships, warnIfNoPasswordAdmin } from "./auth/sso.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { createSql, holdAdvisoryLock, LOCKS, waitForDatabase } from "./db.ts";
 import { startJobs } from "./jobs.ts";
@@ -31,6 +32,11 @@ async function main() {
   const applied = await migrate(sql);
   if (applied.length) log.info("applied migrations", { applied });
   await ensureBootstrapAdmin(sql, config);
+  if (config.oidc) {
+    log.info("single sign-on enabled", { issuer: config.oidc.issuer });
+    await reconcileManagedMemberships(sql, config.oidc);
+  }
+  await warnIfNoPasswordAdmin(sql, config.passwordLogin);
   mkdirSync(config.uploadsDir, { recursive: true });
   const swept = sweepIncoming(config.uploadsDir);
   if (swept) log.info("removed abandoned uploads", { swept });

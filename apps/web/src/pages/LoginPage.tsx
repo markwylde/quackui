@@ -1,4 +1,5 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { isSsoErrorCode, SSO_ERROR_MESSAGES } from "@quackui/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { useMe } from "@/auth";
@@ -6,7 +7,7 @@ import { safeNext, signIn } from "@/browser/session";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
-import { ApiError } from "@/lib/api";
+import { ApiError, api, ssoStartUrl } from "@/lib/api";
 import logo from "@/logo.svg";
 
 export function LoginPage() {
@@ -15,6 +16,14 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const from = safeNext(params.get("next"));
+  const options = useQuery({
+    queryKey: ["auth-options"],
+    queryFn: api.authOptions,
+    staleTime: 60_000,
+  });
+  const sso = options.data?.sso ?? null;
+  const adminsOnly = options.data?.password === "admins";
+  const ssoError = params.get("error");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -44,10 +53,33 @@ export function LoginPage() {
           <h1 className="text-2xl font-semibold">Sign in to QuackUI</h1>
           <p className="mt-1 text-[13px] text-fg-3">Self-service reporting on DuckDB</p>
         </div>
+        {isSsoErrorCode(ssoError) && (
+          <Alert className="mb-3.5">{SSO_ERROR_MESSAGES[ssoError]}</Alert>
+        )}
+        {sso && (
+          <div className="mb-3.5 border border-line bg-surface px-6 py-[22px]">
+            <Button asChild variant="accent" className="w-full">
+              <a href={ssoStartUrl(from)}>{sso.label}</a>
+            </Button>
+          </div>
+        )}
         <form
           onSubmit={onSubmit}
+          aria-label={adminsOnly ? "Admin sign-in" : "Sign in with a password"}
           className="space-y-3.5 border border-line bg-surface px-6 py-[22px]"
         >
+          {(sso || adminsOnly) && (
+            <div>
+              <h2 className="text-[13px] font-semibold">
+                {adminsOnly ? "Admin sign-in" : "Or sign in with a password"}
+              </h2>
+              {adminsOnly && (
+                <p className="mt-0.5 text-xs text-fg-3">
+                  Password sign-in is for admins. Everyone else uses single sign-on.
+                </p>
+              )}
+            </div>
+          )}
           {error && <Alert>{error}</Alert>}
           <Field label="Email" id="email">
             <Input

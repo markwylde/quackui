@@ -4,7 +4,8 @@ import { useShell } from "./context";
 
 export function MessageBar() {
   const { user } = useShell();
-  if (!user.mustChangePassword) return null;
+  // An account without a password (single sign-on) has nothing to change.
+  if (!user.mustChangePassword || !user.hasPassword) return null;
   return (
     <div
       role="status"

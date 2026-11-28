@@ -4,9 +4,16 @@ import {
   UpdateUserRequestSchema,
 } from "@quackui/shared";
 import { hashPassword } from "../auth/password.ts";
-import { toUser, type UserRow } from "../auth/users-repo.ts";
+import { toUser, type UserRow, withSsoLinks } from "../auth/users-repo.ts";
 import { LOCKS } from "../db.ts";
-import { errors, type Handler, json } from "../http.ts";
+import { type Ctx, errors, type Handler, json } from "../http.ts";
+
+/** Users with their link to the configured SSO issuer. */
+async function dto(ctx: Ctx, rows: UserRow[]) {
+  const issuer = ctx.deps.config.oidc?.issuer ?? null;
+  return (await withSsoLinks(ctx.deps.sql, rows, issuer)).map(toUser);
+}
+const one = async (ctx: Ctx, row: UserRow) => (await dto(ctx, [row]))[0];
 
 function isUniqueViolation(err: unknown): boolean {
   const e = err as { errno?: string; code?: string };
@@ -25,7 +32,7 @@ export function userRoutes(handler: Handler) {
     "/api/users": {
       GET: handler({ access: "admin" }, async (ctx) => {
         const rows: UserRow[] = await ctx.deps.sql`SELECT * FROM users ORDER BY created_at, email`;
-        return { users: rows.map(toUser) };
+        return { users: await dto(ctx, rows) };
       }),
       POST: handler({ access: "admin", body: CreateUserRequestSchema }, async (ctx, body) => {
         const hash = await hashPassword(body.password);
@@ -33,7 +40,7 @@ export function userRoutes(handler: Handler) {
           const [row]: UserRow[] = await ctx.deps.sql`
             INSERT INTO users (email, display_name, role, password_hash)
             VALUES (${body.email}, ${body.displayName}, ${body.role}, ${hash}) RETURNING *`;
-          return json({ user: toUser(row as UserRow) }, { status: 201 });
+          return json({ user: await one(ctx, row as UserRow) }, { status: 201 });
         } catch (err) {
           if (isUniqueViolation(err))
             throw errors.conflict("A user with that email already exists");
@@ -72,7 +79,7 @@ export function userRoutes(handler: Handler) {
           if (disabling) await tx`DELETE FROM sessions WHERE user_id = ${id}`;
           return u as UserRow;
         });
-        return { user: toUser(row) };
+        return { user: await one(ctx, row) };
       }),
     },
 
@@ -89,7 +96,7 @@ export function userRoutes(handler: Handler) {
           await tx`DELETE FROM sessions WHERE user_id = ${id}`;
           return u;
         });
-        return { user: toUser(row) };
+        return { user: await one(ctx, row) };
       }),
     },
   };

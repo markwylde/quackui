@@ -1,7 +1,9 @@
 import { accessRoutes } from "./access/routes.ts";
 import { rowSecurityRoutes } from "./access/rowroutes.ts";
+import { OidcService } from "./auth/oidc.ts";
 import { authRoutes } from "./auth/routes.ts";
 import { sessionResolver } from "./auth/session.ts";
+import { ssoRoutes } from "./auth/sso-routes.ts";
 import { healthRoutes } from "./health.ts";
 import { type AppDeps, errorResponse, errors, makeHandler } from "./http.ts";
 import { modelRoutes } from "./models/routes.ts";
@@ -11,11 +13,17 @@ import { runRoutes } from "./runs/routes.ts";
 import { sourceRoutes } from "./sources/routes.ts";
 import { userRoutes } from "./users/routes.ts";
 
-export function createRoutes(deps: AppDeps) {
+export function createRoutes(input: AppDeps) {
+  const oidcSettings = input.config?.oidc;
+  const deps: AppDeps = {
+    ...input,
+    oidc: input.oidc ?? (oidcSettings ? new OidcService(oidcSettings) : null),
+  };
   const handler = makeHandler(deps, sessionResolver);
   return {
     ...healthRoutes(handler),
     ...authRoutes(handler),
+    ...ssoRoutes(handler),
     ...userRoutes(handler),
     ...sourceRoutes(handler),
     ...modelRoutes(handler),
