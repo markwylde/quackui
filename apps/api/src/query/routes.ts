@@ -3,6 +3,7 @@ import {
   QueryBatchRequestSchema,
   RunQueryRequestSchema,
 } from "@quackui/shared";
+import type { Actor } from "../access/index.ts";
 import { type Ctx, type Handler, HttpError, jsonText } from "../http.ts";
 import { UUID_RE } from "../sources/repo.ts";
 
@@ -27,7 +28,7 @@ export function queryRoutes(handler: Handler) {
     "/api/models/:id/query": {
       POST: handler({ access: "viewer", body: RunQueryRequestSchema }, (ctx, body) =>
         withRetryAfter(ctx, () =>
-          ctx.deps.queries.run(modelId(ctx), body.spec, {
+          ctx.deps.queries.run(ctx.user as Actor, modelId(ctx), body.spec, {
             cache: body.cache,
             signal: ctx.req.signal,
           }),
@@ -36,7 +37,7 @@ export function queryRoutes(handler: Handler) {
     },
     "/api/models/:id/query/sql": {
       POST: handler({ access: "viewer", body: RunQueryRequestSchema }, (ctx, body) =>
-        ctx.deps.queries.preview(modelId(ctx), body.spec),
+        ctx.deps.queries.preview(ctx.user as Actor, modelId(ctx), body.spec),
       ),
     },
     "/api/models/:id/query/batch": {
@@ -49,7 +50,14 @@ export function queryRoutes(handler: Handler) {
         },
         (ctx, body) =>
           withRetryAfter(ctx, async () =>
-            jsonText(await ctx.deps.queries.runBatch(modelId(ctx), body, ctx.req.signal)),
+            jsonText(
+              await ctx.deps.queries.runBatch(
+                ctx.user as Actor,
+                modelId(ctx),
+                body,
+                ctx.req.signal,
+              ),
+            ),
           ),
       ),
     },

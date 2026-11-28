@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { legacyOption } from "./components/report/charts/legacyOptions";
 import { describeCron, fromCron, toCron } from "./components/runs/cron";
 import { formatDuration } from "./components/runs/RunBits";
+import { runKey } from "./documents/RunDocument";
 import { admin, healthReady, mockApi, renderApp, viewer } from "./test/utils";
 
 afterEach(() => cleanup());
@@ -72,6 +73,8 @@ const report = {
   name: "Sales overview",
   description: null,
   model: { id: MODEL, name: "Retail" },
+  folder: { id: "77777777-7777-4777-8777-777777777777", name: "Shared" },
+  permission: "edit" as const,
   blockCount: 1,
   revision: 3,
   createdBy: null,
@@ -100,6 +103,7 @@ const summary = (over: Partial<RunDetail> = {}) => ({
 });
 const detail = (over: Partial<RunDetail> = {}): RunDetail => ({
   ...summary(over),
+  canCancel: over.canCancel ?? true,
   answers: { p1: [2024] },
   definition,
   labels: {
@@ -270,6 +274,20 @@ describe("Runs", () => {
     expect((screen.getByRole("combobox", { name: "Status" }) as HTMLSelectElement).value).toBe(
       "failed",
     );
+  });
+
+  test("when an open run's report is hidden, the run says so and drops what it showed", async () => {
+    let lost = false;
+    api(viewer, {
+      [`GET /api/runs/${RUN}`]: () => (lost ? undefined : { body: { run: detail() } }),
+    });
+    const { qc } = renderApp(`/runs/${RUN}`);
+    await screen.findByRole("region", { name: "By category" });
+    lost = true;
+    await act(() => qc.invalidateQueries({ queryKey: runKey(RUN), exact: true }));
+    expect(await screen.findByText("This run isn’t available")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "By category" })).toBeNull();
+    expect(qc.getQueryData(runKey(RUN))).toBeUndefined();
   });
 
   test("a run's page shows the snapshot, the answers, its SQL and its log", async () => {
@@ -586,6 +604,8 @@ describe("Schedules", () => {
               next: ["2026-11-27T07:00:00.000Z"],
               lastRun: { id: RUN, status: "succeeded", queuedAt: "2026-11-26T07:00:00.000Z" },
               createdBy: null,
+              owner: { id: "00000000-0000-4000-8000-000000000003", displayName: "Ed" },
+              ownerCanRun: true,
               createdAt: "2026-01-01T00:00:00.000Z",
               updatedAt: "2026-01-01T00:00:00.000Z",
             },

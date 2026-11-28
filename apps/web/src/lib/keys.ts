@@ -6,6 +6,12 @@ export const MODELS_KEY = ["models"] as const;
 export const SOURCES_KEY = ["sources"] as const;
 export const RUNS_KEY = ["runs"] as const;
 export const USERS_KEY = ["users"] as const;
+export const FOLDERS_KEY = ["folders"] as const;
+export const PRIVATE_FOLDERS_KEY = ["folders", "private"] as const;
+export const folderGrantsKey = (id: string) => ["folders", id, "grants"] as const;
+export const GROUPS_KEY = ["groups"] as const;
+export const groupKey = (id: string) => ["groups", id] as const;
+export const modelGrantsKey = (id: string) => ["model", id, "grants"] as const;
 export const schedulesKey = (reportId: string) => ["schedules", reportId] as const;
 
 export const POLL_MS = 2000;

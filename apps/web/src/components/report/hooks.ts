@@ -9,13 +9,13 @@ export const REPORTS_KEY = ["reports"] as const;
 export const reportKey = (id: string) => ["report", id] as const;
 
 /** A report with its model's current definition. */
-export function useReportWithModel(id: string) {
-  const report = useQuery({ queryKey: reportKey(id), queryFn: () => api.getReport(id) });
+export function useReportWithModel(id: string, enabled = true) {
+  const report = useQuery({ queryKey: reportKey(id), queryFn: () => api.getReport(id), enabled });
   const modelId = report.data?.model.id;
   const model = useQuery({
     queryKey: ["model", modelId],
     queryFn: () => api.getModel(modelId as string),
-    enabled: !!modelId,
+    enabled: enabled && !!modelId,
   });
   return { report, model };
 }

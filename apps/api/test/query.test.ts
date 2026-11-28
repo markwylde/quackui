@@ -27,6 +27,7 @@ import {
   makeDb,
   reviewAll,
   type SourcesApp,
+  shareModel,
   sourceByPath,
   startSourcesApp,
 } from "./fixtures.ts";
@@ -39,6 +40,8 @@ const year = D("dim_date", "year");
 const salesQty = M("sales", "quantity", "sum");
 const S = (x: QuerySpecInput) => QuerySpecSchema.parse(x);
 const threads = () => readdirSync("/proc/self/task").length;
+/** Direct service calls act as an admin. */
+const SYSTEM = { id: "00000000-0000-0000-0000-000000000000", role: "admin" as const };
 
 async function code(p: Promise<unknown>): Promise<string> {
   try {
@@ -74,7 +77,9 @@ describe.skipIf(!hasDb)("query engine API", () => {
       cookie: app.admin,
     });
     expect(r.status).toBe(201);
-    return (await readJson(r)).model.id as string;
+    const id = (await readJson(r)).model.id as string;
+    await shareModel(app, id);
+    return id;
   }
 
   beforeAll(async () => {
@@ -189,18 +194,22 @@ describe.skipIf(!hasDb)("query engine API", () => {
     const wide = S({ dimensions: [D("dim_product", "product_name")] });
     const local = QueryBatchResponseSchema.parse(
       JSON.parse(
-        await service({ maxResultBytes: 50 }).runBatch(retailModel, batchBody([spec, wide])),
+        await service({ maxResultBytes: 50 }).runBatch(
+          SYSTEM,
+          retailModel,
+          batchBody([spec, wide]),
+        ),
       ),
     );
     expect(local.outcomes).toMatchObject([
       { result: { rowCount: 1 } },
       { error: { code: "query_too_large" } },
     ]);
-    const sample = JSON.parse(await service().runBatch(retailModel, batchBody([spec])));
+    const sample = JSON.parse(await service().runBatch(SYSTEM, retailModel, batchBody([spec])));
     const limit = Buffer.byteLength(JSON.stringify(sample)) + 20;
     const svc = service({ batchMaxResultBytes: limit });
     expect(
-      await svc.runBatch(retailModel, batchBody([spec, spec])).catch((error) => error),
+      await svc.runBatch(SYSTEM, retailModel, batchBody([spec, spec])).catch((error) => error),
     ).toMatchObject({
       code: "batch_result_too_large",
       details: { limitBytes: limit, largest: [{ index: 0 }, { index: 1 }] },
@@ -227,7 +236,7 @@ describe.skipIf(!hasDb)("query engine API", () => {
         return result;
       });
       try {
-        expect(await code(svc.runBatch(retailModel, batchBody([spec, spec])))).toBe(
+        expect(await code(svc.runBatch(SYSTEM, retailModel, batchBody([spec, spec])))).toBe(
           "source_changed",
         );
         expect(spy).toHaveBeenCalledTimes(1);
@@ -325,7 +334,7 @@ describe.skipIf(!hasDb)("query engine API", () => {
     const gate = Promise.withResolvers<never>();
     const load = spyOn(svc, "load").mockReturnValue(gate.promise);
     try {
-      expect(await code(svc.runBatch(retailModel, batchBody()))).toBe("query_timeout");
+      expect(await code(svc.runBatch(SYSTEM, retailModel, batchBody()))).toBe("query_timeout");
       expect(load).toHaveBeenCalledTimes(1);
       expect(svc.limiter.running).toBe(0);
     } finally {
@@ -429,9 +438,9 @@ describe.skipIf(!hasDb)("query engine API", () => {
     await app.sql`DELETE FROM query_cache`;
     const spec = { dimensions: [category], measures: [salesQty] };
     const off = service({ cacheTtlMs: 0 });
-    expect((await off.run(retailModel, S(spec))).cached).toBe(false);
-    expect((await off.run(retailModel, S(spec))).cached).toBe(false);
-    await service({ cacheMaxBytes: 10 }).run(retailModel, S(spec));
+    expect((await off.run(SYSTEM, retailModel, S(spec))).cached).toBe(false);
+    expect((await off.run(SYSTEM, retailModel, S(spec))).cached).toBe(false);
+    await service({ cacheMaxBytes: 10 }).run(SYSTEM, retailModel, S(spec));
     const [{ n }] = await app.sql`SELECT count(*)::int AS n FROM query_cache`;
     expect(n).toBe(0);
   });
@@ -446,7 +455,7 @@ describe.skipIf(!hasDb)("query engine API", () => {
     expect(b.cached).toBe(false);
     expect(b.rows).toEqual([[135]]);
     const fresh = QueryBatchResponseSchema.parse(
-      JSON.parse(await service().runBatch(shopModel, batchBody([S(spec), S(spec)]))),
+      JSON.parse(await service().runBatch(SYSTEM, shopModel, batchBody([S(spec), S(spec)]))),
     );
     expect(fresh.outcomes).toMatchObject([
       { result: { rows: [[135]], cached: false } },
@@ -464,7 +473,7 @@ describe.skipIf(!hasDb)("query engine API", () => {
       }
     }
     const racy = new Racy(app.sql, app.config.query, app.sources);
-    const r = await racy.run(retailModel, S({ dimensions: [], measures: [salesQty] }));
+    const r = await racy.run(SYSTEM, retailModel, S({ dimensions: [], measures: [salesQty] }));
     expect(r.rows.length).toBe(1);
     const [{ n }] = await app.sql`SELECT count(*)::int AS n FROM query_cache`;
     expect(n).toBe(0);
@@ -522,10 +531,13 @@ describe.skipIf(!hasDb)("query engine API", () => {
   test("timeouts answer 504 and free the slot; later queries still run", async () => {
     const quick = service({ timeoutMs: 30 });
     expect(
-      await code(quick.run(retailModel, S({ dimensions: [category], measures: [salesQty] }))),
+      await code(
+        quick.run(SYSTEM, retailModel, S({ dimensions: [category], measures: [salesQty] })),
+      ),
     ).toBe("query_timeout");
     expect(quick.limiter.running).toBe(0);
     const ok = await service({ cacheTtlMs: 0 }).run(
+      SYSTEM,
       retailModel,
       S({
         measures: [salesQty],
@@ -544,13 +556,13 @@ describe.skipIf(!hasDb)("query engine API", () => {
 
     const one = service({ concurrency: 1, queue: 0, cacheTtlMs: 0 });
     const release = await one.limiter.acquire();
-    expect(await code(one.run(retailModel, spec))).toBe("busy");
+    expect(await code(one.run(SYSTEM, retailModel, spec))).toBe("busy");
     release();
 
     const queued = service({ concurrency: 1, queue: 1, cacheTtlMs: 0 });
     const hold = await queued.limiter.acquire();
     const ctl = new AbortController();
-    const waiting = queued.run(retailModel, spec, { signal: ctl.signal });
+    const waiting = queued.run(SYSTEM, retailModel, spec, { signal: ctl.signal });
     await until(() => queued.limiter.queued === 1);
     ctl.abort();
     expect(await code(waiting)).toBe("cancelled");
@@ -564,7 +576,7 @@ describe.skipIf(!hasDb)("query engine API", () => {
       measures: [salesQty],
     });
     const ctl2 = new AbortController();
-    const live = queued.run(retailModel, slowSpec, { signal: ctl2.signal });
+    const live = queued.run(SYSTEM, retailModel, slowSpec, { signal: ctl2.signal });
     await until(() => queued.limiter.running === 1);
     ctl2.abort();
     expect(["cancelled", "ok"]).toContain(await code(live));
@@ -575,7 +587,9 @@ describe.skipIf(!hasDb)("query engine API", () => {
     const svc = service({ concurrency: 1, queue: 1, timeoutMs: 150, cacheTtlMs: 0 });
     const hold = await svc.limiter.acquire();
     const started = performance.now();
-    expect(await code(svc.run(retailModel, S({ measures: [salesQty] })))).toBe("query_timeout");
+    expect(await code(svc.run(SYSTEM, retailModel, S({ measures: [salesQty] })))).toBe(
+      "query_timeout",
+    );
     expect(performance.now() - started).toBeLessThan(1000);
     expect(svc.limiter.queued).toBe(0);
     hold();
@@ -618,6 +632,7 @@ describe.skipIf(!hasDb)("query engine API", () => {
       mtime: statSync(file).mtimeMs,
     };
     await service({ cacheTtlMs: 0 }).run(
+      SYSTEM,
       retailModel,
       S({
         dimensions: [category],

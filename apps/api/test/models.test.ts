@@ -13,6 +13,7 @@ import {
   reviewAll,
   type SourcesApp,
   sampleFiles,
+  shareModel,
   sourceByPath,
   startSourcesApp,
   upload,
@@ -185,11 +186,19 @@ describe.skipIf(!hasDb)("models", () => {
     }
   });
 
-  test("roles: everyone reads, only admins change", async () => {
+  test("roles: users with use read, only admins change", async () => {
     const viewer = await createUser(app, "viewer");
     const editor = await createUser(app, "editor");
-    const { models } = await readJson(await app.req("/api/models", { cookie: viewer }));
+    const { models } = await readJson(await app.req("/api/models", { cookie: app.admin }));
     const m = models[0];
+    // A new model is usable only by admins until granted.
+    expect(m.grantCount).toBe(0);
+    expect((await readJson(await app.req("/api/models", { cookie: viewer }))).models).toEqual([]);
+    expect((await app.req(`/api/models/${m.id}`, { cookie: viewer })).status).toBe(404);
+    await shareModel(app, m.id);
+    const seen = (await readJson(await app.req("/api/models", { cookie: viewer }))).models;
+    expect(seen.map((x: { id: string }) => x.id)).toEqual([m.id]);
+    expect(seen[0].grantCount).toBeUndefined();
     expect((await app.req(`/api/models/${m.id}`, { cookie: viewer })).status).toBe(200);
     const d = await reviewedDraft([{ sourceId: retail.id }]);
     for (const cookie of [viewer, editor]) {

@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
 import { schedulesKey } from "@/lib/keys";
+import { useShell } from "@/shell/context";
 
 const KINDS: { value: Frequency["kind"]; label: string }[] = [
   { value: "hourly", label: "Every hour" },
@@ -41,6 +42,10 @@ function changeKind(f: Frequency, kind: Frequency["kind"]): Frequency {
       return { kind, cron: toCron(f) };
   }
 }
+
+/** What saving someone else's schedule does. */
+export const ownershipNote = (s: Schedule) =>
+  `Saving makes you its owner: it will run as you, with your access, instead of as ${s.owner?.displayName ?? "its previous owner"}.`;
 
 /** The next turns of a cron, asked of the server as the editor types. */
 function useNextRuns(cron: string, timezone: string) {
@@ -74,8 +79,10 @@ export function ScheduleDialog({
   onClose: () => void;
 }) {
   const ids = useId();
+  const { user } = useShell();
   const zones = timeZones();
   const start = editing === "new" ? null : editing;
+  const takesOver = !!start && start.owner?.id !== user.id;
   const [name, setName] = useState(start?.name ?? "");
   const [freq, setFreq] = useState<Frequency>(
     start ? fromCron(start.cron) : { kind: "daily", time: "07:00" },
@@ -291,6 +298,11 @@ export function ScheduleDialog({
           Enabled
         </label>
 
+        {takesOver && start && (
+          <Alert tone="warning" title="Ownership will change">
+            {ownershipNote(start)}
+          </Alert>
+        )}
         {save.error && (
           <Alert>
             {save.error instanceof ApiError ? save.error.message : "Could not save the schedule"}

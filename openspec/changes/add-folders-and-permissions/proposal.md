@@ -13,7 +13,7 @@ Every signed-in user can open every report, query every model and read every run
 - Keep global roles as the ceiling. Admins have full access, including private reports.
 - Answer 404 for anything the caller cannot see: reports, models, sources, runs, schedules and queries.
 - Give each schedule an **owner**, its last saver, who must be able to edit the report's schedules when it fires and when the run executes. Otherwise the run fails with `owner_unavailable`.
-- **BREAKING**: report names become unique within a folder, not globally. A report created without a folder goes to the creator's My reports. New models are usable only by admins until granted. Users see only sources behind models they can use.
+- **BREAKING**: report names become unique per folder and model, not globally. A report created without a folder goes to the creator's My reports. New models are usable only by admins until granted. Users see only sources behind models they can use.
 - Upgrades keep today's report and model access: existing reports move to a **Shared** folder that Everyone can edit, and Everyone can use existing models.
 
 ## Apply order
@@ -39,7 +39,7 @@ This change is number 1.
 
 ## Impact
 
-- New Postgres migration (next free number): groups, members, folders, grants, `reports.folder_id`, schedule owner, run principal (`run_as`), per-folder name uniqueness.
+- New Postgres migration (next free number): groups, members, folders, grants, `reports.folder_id`, schedule owner, run principal (`run_as`), report names unique per folder and model.
 - `apps/api`: one authorization module used by report, model, query, source, run and schedule routes and by the run and schedule workers.
 - `packages/shared`: group, folder, grant and effective-permission contracts.
 - `apps/web`: folder tree in File › Reports, folder choice and move dialogs, Groups page, grant editors, browser commands.

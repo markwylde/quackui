@@ -13,7 +13,7 @@ File › Reports SHALL show the folders the user can see, including My reports, 
 
 ### Requirement: Report storage
 A report SHALL belong to one model and one folder and SHALL hold:
-- a name, unique within its folder ignoring case;
+- a name, unique ignoring case among the reports on the same model in its folder;
 - an optional description;
 - report filters, some of which may be prompts;
 - a layout (free-form with snapping on or off, or grid);
@@ -22,11 +22,15 @@ A report SHALL belong to one model and one folder and SHALL hold:
 A table block SHALL store each column as a field with optional header text, width, format and alignment. The report SHALL record who created it and who last saved it, with times. A definition without layout, from before layouts existed, SHALL be read as a free-form layout that flows its blocks in order using their old widths. A table whose columns were saved as plain field ids SHALL be read as columns with no settings.
 
 #### Scenario: Duplicate name
-- **WHEN** an editor creates a report named "sales" in a folder that already holds "Sales"
+- **WHEN** an editor creates a report named "sales" in a folder that already holds "Sales" on the same model
 - **THEN** the API answers 409 `name_taken`
 
+#### Scenario: Same name on a model the editor can't use
+- **WHEN** a folder holds "Salaries" on a model an editor may not use, and that editor creates "Salaries" there on another model
+- **THEN** the report is created, revealing nothing about the hidden one
+
 #### Scenario: Move onto a taken name
-- **WHEN** an editor moves "Sales" into a folder that already holds "sales"
+- **WHEN** an editor moves "Sales" into a folder that already holds "sales" on the same model
 - **THEN** the API answers 409 `name_taken` and the report stays where it was
 
 #### Scenario: Report saved before layouts

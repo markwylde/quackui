@@ -176,6 +176,8 @@ const reportBody = (def: ReportDefinitionInput, revision = 1) => ({
     name: "Sales overview",
     description: null,
     model: { id: MODEL, name: "Retail" },
+    folder: { id: "77777777-7777-4777-8777-777777777777", name: "Shared" },
+    permission: "edit" as const,
     blockCount: 1,
     revision,
     createdBy: { id: editor.id, displayName: "Ed" },
@@ -1216,7 +1218,9 @@ describe("Report builder", () => {
     renderApp(`/reports/${REPORT}`);
     expect(await screen.findByText(/Reading · view only/)).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Mode" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Edit" }).getAttribute("aria-disabled")).toBe("true");
+    // Only what the user may do is offered: no Edit, Duplicate, Move or Delete.
+    for (const name of ["Edit", "Duplicate", "Move", "Delete"])
+      expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
   test("viewers can't open the builder", async () => {

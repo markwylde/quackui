@@ -68,7 +68,9 @@
     "models.delete",
     "workspace.open",
     "workspace.setMode",
-    "workspace.openFile"
+    "workspace.openFile",
+    "models.grants",
+    "models.setGrants"
   ],
   "File / Reports and report document": [
     "reports.list",
@@ -77,7 +79,16 @@
     "reports.duplicate",
     "reports.delete",
     "workspace.open",
-    "workspace.setMode"
+    "workspace.setMode",
+    "reports.move",
+    "folders.list",
+    "folders.listPrivate",
+    "folders.create",
+    "folders.update",
+    "folders.delete",
+    "folders.grants",
+    "folders.setGrants",
+    "workspace.filterList"
   ],
   "Report editor and properties": [
     "reports.inspectDraft",
@@ -132,5 +143,15 @@
     "schedules.update",
     "schedules.setEnabled",
     "schedules.delete"
+  ],
+  "File / Groups": [
+    "groups.list",
+    "groups.inspect",
+    "groups.create",
+    "groups.rename",
+    "groups.delete",
+    "groups.addMember",
+    "groups.removeMember",
+    "users.list"
   ]
 }

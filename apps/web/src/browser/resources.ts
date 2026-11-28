@@ -1,7 +1,13 @@
 import {
+  CreateFolderRequestSchema,
   CreateReportRequestSchema,
   DraftRequestSchema,
+  FolderGrantsResponseSchema,
+  FolderSchema,
+  GroupRequestSchema,
   ModelSummarySchema,
+  PutFolderGrantsRequestSchema,
+  PutModelGrantsRequestSchema,
   ReportDetailSchema,
   ReportSummarySchema,
   RunAnswersSchema,
@@ -13,7 +19,19 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { api } from "@/lib/api";
 import { localId } from "@/lib/id";
-import { MODELS_KEY, REPORTS_KEY, RUNS_KEY, SOURCES_KEY, schedulesKey } from "@/lib/keys";
+import {
+  FOLDERS_KEY,
+  folderGrantsKey,
+  GROUPS_KEY,
+  groupKey,
+  MODELS_KEY,
+  modelGrantsKey,
+  REPORTS_KEY,
+  RUNS_KEY,
+  reportKey,
+  SOURCES_KEY,
+  schedulesKey,
+} from "@/lib/keys";
 import { commandBinding, commandsFor } from "./binding";
 import { CommandError, noInput } from "./commands";
 import { askToDelete } from "./decisions";
@@ -36,6 +54,10 @@ const model = z.strictObject({ modelId: id });
 const report = z.strictObject({ reportId: id });
 const run = z.strictObject({ runId: id });
 const schedule = report.extend({ scheduleId: id });
+const folder = z.strictObject({ folderId: id });
+const group = z.strictObject({ groupId: id });
+const folderIdNote =
+  "folderId is the folder to put the report in: one you can edit, from folders.list. Without it the report goes to your My reports, which only you and admins can see.";
 
 function requireWorkspace() {
   const value = getBrowserWorkspace();
@@ -209,12 +231,19 @@ define(
 
 define(
   "reports.list",
-  noInput,
+  z.strictObject({ folderId: id.optional().describe("Only reports directly in this folder") }),
   "List reports",
-  { description: "Report summaries", schema: z.array(ReportSummarySchema) },
+  {
+    description: "Report summaries the caller can view, each with its folder and permission",
+    schema: z.array(ReportSummarySchema),
+    relatedCommands: ["folders.list", "reports.move"],
+    notes: [
+      'permission is "edit" when you may change, move or delete the report; "view" when you may only open and run it.',
+    ],
+  },
   "Reads reports",
   {},
-  () => api.listReports(),
+  (_, { folderId }) => (folderId ? api.listFolderReports(folderId) : api.listReports()),
 );
 define(
   "reports.inspect",
@@ -231,37 +260,71 @@ define(
 );
 define(
   "reports.create",
-  CreateReportRequestSchema.omit({ definition: true, chartWriteVersion: true }),
+  CreateReportRequestSchema.omit({ definition: true, chartWriteVersion: true }).extend({
+    folderId: id.optional().describe("Folder to create it in; My reports when left out"),
+  }),
   "Create a report",
   {
     description: "Saved report and ready editor",
     schema: z.object({ report: ReportDetailSchema, document: openedDocument }),
-    relatedCommands: ["models.list", "reports.fields", "reports.applyEdits"],
-    notes: documentNotes,
+    relatedCommands: ["models.list", "folders.list", "reports.fields", "reports.applyEdits"],
+    notes: [...documentNotes, folderIdNote],
   },
   "Persists a blank report and opens it for editing",
   { name: "Sales", modelId: exampleId },
   async ({ qc }, input) => {
     const report = await changed(qc, REPORTS_KEY, api.createReport(input));
+    await qc.invalidateQueries({ queryKey: FOLDERS_KEY });
     return { report, document: await openBrowserDocument("report", report.id, "edit") };
   },
   editor,
 );
 define(
   "reports.duplicate",
-  report,
+  report.extend({
+    folderId: id
+      .optional()
+      .describe("Folder for the copy; the original's folder if you can edit it, else My reports"),
+  }),
   "Duplicate a report",
   {
     description: "Saved report and ready editor",
     schema: z.object({ report: ReportDetailSchema, document: openedDocument }),
-    relatedCommands: ["models.list", "reports.fields", "reports.applyEdits"],
-    notes: documentNotes,
+    relatedCommands: ["models.list", "folders.list", "reports.fields", "reports.applyEdits"],
+    notes: [
+      ...documentNotes,
+      "Needs view of the original and edit on the folder the copy goes to.",
+    ],
   },
   "Copies the saved report and opens the copy",
   { reportId: exampleId },
-  async ({ qc }, { reportId }) => {
-    const report = await changed(qc, REPORTS_KEY, api.duplicateReport(reportId));
+  async ({ qc }, { reportId, folderId }) => {
+    const report = await changed(qc, REPORTS_KEY, api.duplicateReport(reportId, folderId));
+    await qc.invalidateQueries({ queryKey: FOLDERS_KEY });
     return { report, document: await openBrowserDocument("report", report.id, "edit") };
+  },
+  editor,
+);
+define(
+  "reports.move",
+  report.extend({ folderId: id }),
+  "Move a report to another folder",
+  {
+    description: "The moved report",
+    schema: ReportDetailSchema,
+    relatedCommands: ["folders.list", "reports.list"],
+    notes: [
+      "Needs edit on the report and on the target folder. The report keeps its id, revision, schedules and runs; who can open them follows the new folder at once.",
+    ],
+  },
+  "Moves the report, changing who can see it",
+  { reportId: exampleId, folderId: exampleId },
+  async ({ qc }, { reportId, folderId }) => {
+    const moved = await api.moveReport(reportId, folderId);
+    qc.setQueryData(reportKey(reportId), moved);
+    await qc.invalidateQueries({ queryKey: REPORTS_KEY });
+    await qc.invalidateQueries({ queryKey: FOLDERS_KEY });
+    return moved;
   },
   editor,
 );
@@ -430,4 +493,245 @@ define(
     );
   },
   editor,
+);
+
+define(
+  "folders.list",
+  noInput,
+  "List folders",
+  {
+    description: "Every folder you can see, with your access to each",
+    schema: z.array(FolderSchema),
+    relatedCommands: ["reports.list", "reports.create", "reports.move", "folders.create"],
+    notes: [
+      "parentId is null at the top, and also when you can't see the parent. Your My reports is the private folder with no parent.",
+      "canCreate: you may add a subfolder. canManage: you may rename or delete it. permission edit: you may put reports in it.",
+    ],
+  },
+  "Reads folders",
+  {},
+  () => api.listFolders(),
+);
+define(
+  "folders.listPrivate",
+  noInput,
+  "List every user's My reports",
+  "Private root folders with owners and report counts, including disabled users",
+  "Reads private folders",
+  {},
+  () => api.listPrivateFolders(),
+  admin,
+);
+define(
+  "folders.create",
+  CreateFolderRequestSchema.extend({
+    parentId: id
+      .nullable()
+      .optional()
+      .describe("Folder to create it in; leave out for a top-level shared folder (admins only)"),
+  }),
+  "Create a folder",
+  {
+    description: "The new folder",
+    schema: FolderSchema,
+    notes: [
+      "Needs canCreate on the parent. Sibling names are unique ignoring case; trees are at most 10 levels deep.",
+    ],
+  },
+  "Creates a folder",
+  { name: "Q1", parentId: exampleId },
+  ({ qc }, input) => changed(qc, FOLDERS_KEY, api.createFolder(input)),
+  editor,
+);
+define(
+  "folders.update",
+  folder.extend({
+    name: z.string().trim().min(1).max(200).optional(),
+    parentId: id.nullable().optional().describe("Admins only: move a shared folder"),
+  }),
+  "Rename or move a folder",
+  "The updated folder",
+  "Renames the folder or (admins) moves it with everything inside",
+  { folderId: exampleId, name: "Q1 2026" },
+  async ({ qc }, { folderId, ...patch }) => {
+    if (patch.name === undefined && patch.parentId === undefined)
+      throw new CommandError("invalid_input", "Provide name or parentId.");
+    const updated = await changed(qc, FOLDERS_KEY, api.updateFolder(folderId, patch));
+    await qc.invalidateQueries({ queryKey: REPORTS_KEY });
+    return updated;
+  },
+  editor,
+);
+define(
+  "folders.delete",
+  folder,
+  "Delete an empty folder",
+  "Pending decision",
+  "Deletes the folder after confirmation; folder_not_empty if it holds anything",
+  { folderId: exampleId },
+  ({ qc }, { folderId }) =>
+    confirmDeletion(
+      `folder:${folderId}`,
+      "Delete folder?",
+      "Only an empty folder can be deleted.",
+      () => changed(qc, FOLDERS_KEY, api.deleteFolder(folderId)),
+    ),
+  editor,
+);
+define(
+  "folders.grants",
+  folder,
+  "Read a folder's permissions",
+  {
+    description: "Grants on this folder and those inherited from folders above it",
+    schema: FolderGrantsResponseSchema,
+  },
+  "Reads grants",
+  { folderId: exampleId },
+  (_, { folderId }) => api.folderGrants(folderId),
+  admin,
+);
+define(
+  "folders.setGrants",
+  folder.extend(PutFolderGrantsRequestSchema.shape),
+  "Replace a folder's permissions",
+  {
+    description: "Grants on this folder and those inherited",
+    schema: FolderGrantsResponseSchema,
+    relatedCommands: ["groups.list", "folders.grants"],
+    notes: [
+      "Replaces the folder's own grants; inherited grants are changed on the folder they come from. Shared folders only.",
+    ],
+  },
+  "Changes who can view and edit the folder and everything inside it",
+  { folderId: exampleId, grants: [{ groupId: exampleId, level: "view" }] },
+  async ({ qc }, { folderId, grants }) => {
+    const result = await changed(
+      qc,
+      folderGrantsKey(folderId),
+      api.setFolderGrants(folderId, { grants }),
+    );
+    await qc.invalidateQueries({ queryKey: FOLDERS_KEY });
+    await qc.invalidateQueries({ queryKey: REPORTS_KEY });
+    return result;
+  },
+  admin,
+);
+define(
+  "models.grants",
+  model,
+  "Read who can use a model",
+  "Groups with use of the model; empty means only admins",
+  "Reads grants",
+  { modelId: exampleId },
+  (_, { modelId }) => api.modelGrants(modelId),
+  admin,
+);
+define(
+  "models.setGrants",
+  model.extend(PutModelGrantsRequestSchema.shape),
+  "Replace who can use a model",
+  "Groups with use of the model",
+  "Changes who can see and query the model and its reports",
+  { modelId: exampleId, groupIds: [exampleId] },
+  async ({ qc }, { modelId, groupIds }) => {
+    const result = await changed(
+      qc,
+      modelGrantsKey(modelId),
+      api.setModelGrants(modelId, groupIds),
+    );
+    await qc.invalidateQueries({ queryKey: MODELS_KEY });
+    return result;
+  },
+  admin,
+);
+
+define(
+  "groups.list",
+  noInput,
+  "List groups",
+  "Groups with member counts; Everyone is built in and matches every user",
+  "Reads groups",
+  {},
+  () => api.listGroups(),
+  admin,
+);
+define(
+  "groups.inspect",
+  group,
+  "Inspect a group",
+  "The group and its members",
+  "Reads members",
+  { groupId: exampleId },
+  (_, { groupId }) => api.getGroup(groupId),
+  admin,
+);
+define(
+  "groups.create",
+  GroupRequestSchema,
+  "Create a group",
+  "The new group",
+  "Creates a group with no members",
+  { name: "Finance" },
+  ({ qc }, input) => changed(qc, GROUPS_KEY, api.createGroup(input)),
+  admin,
+);
+define(
+  "groups.rename",
+  group.extend(GroupRequestSchema.shape),
+  "Rename a group",
+  "The renamed group",
+  "Renames the group; Everyone can't be renamed",
+  { groupId: exampleId, name: "Finance team" },
+  ({ qc }, { groupId, name }) => changed(qc, GROUPS_KEY, api.renameGroup(groupId, { name })),
+  admin,
+);
+define(
+  "groups.delete",
+  group,
+  "Delete a group",
+  "Pending decision",
+  "Deletes the group, its memberships and grants after confirmation",
+  { groupId: exampleId },
+  ({ qc }, { groupId }) =>
+    confirmDeletion(
+      `group:${groupId}`,
+      "Delete group?",
+      "Members keep their accounts but lose access they had only through this group.",
+      async () => {
+        await changed(qc, GROUPS_KEY, api.deleteGroup(groupId));
+        await qc.invalidateQueries({ queryKey: FOLDERS_KEY });
+      },
+    ),
+  admin,
+);
+define(
+  "groups.addMember",
+  group.extend({ userId: id }),
+  "Add a user to a group",
+  "The group and its members",
+  "Gives the user the group's access at their next request",
+  { groupId: exampleId, userId: exampleId },
+  async ({ qc }, { groupId, userId }) => {
+    const detail = await api.addGroupMember(groupId, userId);
+    qc.setQueryData(groupKey(groupId), detail);
+    await qc.invalidateQueries({ queryKey: GROUPS_KEY, exact: true });
+    return detail;
+  },
+  admin,
+);
+define(
+  "groups.removeMember",
+  group.extend({ userId: id }),
+  "Remove a user from a group",
+  "The group and its members",
+  "Takes away access the user had only through this group",
+  { groupId: exampleId, userId: exampleId },
+  async ({ qc }, { groupId, userId }) => {
+    const detail = await api.removeGroupMember(groupId, userId);
+    qc.setQueryData(groupKey(groupId), detail);
+    await qc.invalidateQueries({ queryKey: GROUPS_KEY, exact: true });
+    return detail;
+  },
+  admin,
 );

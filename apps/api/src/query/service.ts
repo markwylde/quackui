@@ -13,6 +13,7 @@ import type {
   SqlPreview,
 } from "@quackui/shared";
 import type { SQL } from "bun";
+import { type Actor, requireModel } from "../access/index.ts";
 import type { QueryConfig } from "../config.ts";
 import { HttpError } from "../http.ts";
 import { log } from "../log.ts";
@@ -291,7 +292,9 @@ export class QueryService {
     return out;
   }
 
-  async preview(modelId: string, spec: QuerySpec): Promise<SqlPreview> {
+  /** Entry points take the acting user and check model use before loading or reading the cache. */
+  async preview(actor: Actor, modelId: string, spec: QuerySpec): Promise<SqlPreview> {
+    await requireModel(this.sql, actor, modelId);
     const loaded = await this.load(modelId);
     const { compiled } = this.compile(loaded, spec);
     return { sql: compiled.sql, params: compiled.params, modelVersion: loaded.version };
@@ -307,10 +310,12 @@ export class QueryService {
   }
 
   async run(
+    actor: Actor,
     modelId: string,
     spec: QuerySpec,
     opts: { cache?: "use" | "refresh"; signal?: AbortSignal } = {},
   ): Promise<QueryResult> {
+    await requireModel(this.sql, actor, modelId);
     const loaded = await this.load(modelId);
     const { compiled, spec: normalised } = this.compile(loaded, spec);
     const files = await this.fileState(loaded);
@@ -353,10 +358,12 @@ export class QueryService {
 
   /** Stage the complete JSON body so partial outcomes are never sent to the caller. */
   async runBatch(
+    actor: Actor,
     modelId: string,
     request: QueryBatchRequest,
     client?: AbortSignal,
   ): Promise<string> {
+    await requireModel(this.sql, actor, modelId);
     const started = performance.now();
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), this.config.batchTimeoutMs);

@@ -3,14 +3,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { hasRole } from "@/auth";
+import { useFolders } from "@/components/access/dialogs";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
+import { myRoot, targetFolders } from "@/lib/folders";
 import { localId } from "@/lib/id";
-import { MODELS_KEY, REPORTS_KEY, SOURCES_KEY } from "@/lib/keys";
+import { FOLDERS_KEY, MODELS_KEY, REPORTS_KEY, SOURCES_KEY } from "@/lib/keys";
 import { cn } from "@/lib/utils";
 import { useShell } from "@/shell/context";
 import { FilePage } from "@/shell/ListPreview";
@@ -30,25 +32,51 @@ export function NewPage() {
       sub="A report starts from a model. A model starts from one or more DuckDB sources."
     >
       <div className="flex flex-wrap items-start gap-3.5">
-        <NewReport autoFocus={focus === "report"} initialModel={params.get("model") ?? ""} />
+        <NewReport
+          autoFocus={focus === "report"}
+          initialModel={params.get("model") ?? ""}
+          initialFolder={params.get("folder") ?? ""}
+        />
         {isAdmin && <NewModel autoFocus={focus === "model"} initialSource={params.get("source")} />}
       </div>
     </FilePage>
   );
 }
 
-function NewReport({ autoFocus, initialModel }: { autoFocus: boolean; initialModel: string }) {
+function NewReport({
+  autoFocus,
+  initialModel,
+  initialFolder,
+}: {
+  autoFocus: boolean;
+  initialModel: string;
+  initialFolder: string;
+}) {
   const shell = useShell();
   const qc = useQueryClient();
   const models = useQuery({ queryKey: MODELS_KEY, queryFn: api.listModels });
+  const folders = useFolders();
   const [name, setName] = useState("");
   const [modelId, setModelId] = useState(initialModel);
+  const [folderId, setFolderId] = useState(initialFolder);
   const chosen =
     (models.data?.some((m) => m.id === modelId) ? modelId : models.data?.[0]?.id) ?? "";
+  // Folders the user can create reports in; My reports unless they picked another.
+  const options = targetFolders(folders.data ?? [], shell.user);
+  const folder = options.some((f) => f.id === folderId)
+    ? folderId
+    : (myRoot(folders.data, shell.user)?.id ?? options[0]?.id ?? "");
   const create = useMutation({
-    mutationFn: () => api.createReport({ name: name.trim(), modelId: chosen }),
+    // Without a folder the server files it in My reports.
+    mutationFn: () =>
+      api.createReport({
+        name: name.trim(),
+        modelId: chosen,
+        ...(folder ? { folderId: folder } : {}),
+      }),
     onSuccess: async (r) => {
       await qc.invalidateQueries({ queryKey: REPORTS_KEY });
+      await qc.invalidateQueries({ queryKey: FOLDERS_KEY });
       shell.openDoc({ kind: "report", ref: r.id }, "edit");
     },
   });
@@ -78,6 +106,27 @@ function NewReport({ autoFocus, initialModel }: { autoFocus: boolean; initialMod
             ))}
           </Select>
         </Field>
+        <Field
+          label="Folder"
+          id="new-report-folder"
+          hint="Who can open it follows the folder. My reports is yours alone (and admins’)."
+        >
+          <Select
+            id="new-report-folder"
+            value={folder}
+            onChange={(e) => setFolderId(e.target.value)}
+            disabled={options.length === 0}
+          >
+            {options.length === 0 && (
+              <option value="">{folders.isPending ? "Loading folders…" : "My reports"}</option>
+            )}
+            {options.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
         <Field label="Name" id="new-report-name">
           <Input
             id="new-report-name"
@@ -96,7 +145,10 @@ function NewReport({ autoFocus, initialModel }: { autoFocus: boolean; initialMod
         </p>
         {create.error && <Alert>{message(create.error, "Couldn’t create the report")}</Alert>}
         <div>
-          <Button type="submit" disabled={!name.trim() || !chosen || create.isPending}>
+          <Button
+            type="submit"
+            disabled={!name.trim() || !chosen || folders.isPending || create.isPending}
+          >
             {create.isPending ? "Creating…" : "Create report"}
           </Button>
         </div>

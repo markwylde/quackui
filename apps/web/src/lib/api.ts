@@ -1,19 +1,29 @@
 import {
   CHART_WRITE_VERSION,
   type ChangePasswordRequest,
+  type CreateFolderRequest,
   type CreateModelRequest,
   type CreateReportRequest,
   type CreateUserRequest,
   type DraftRequest,
   DraftResponseSchema,
+  FolderGrantsResponseSchema,
+  FolderListResponseSchema,
+  FolderResponseSchema,
+  GroupDetailResponseSchema,
+  GroupListResponseSchema,
+  type GroupRequest,
   type HealthResponse,
   HealthResponseSchema,
   type LoginRequest,
   MeResponseSchema,
   ModelDetailResponseSchema,
+  ModelGrantsResponseSchema,
   ModelListResponseSchema,
   ModelVersionSchema,
+  PrivateFolderListResponseSchema,
   type Problem,
+  type PutFolderGrantsRequest,
   type QueryBatchRequest,
   QueryBatchResponseSchema,
   QueryResultSchema,
@@ -34,6 +44,7 @@ import {
   SourceDetailResponseSchema,
   SourceListResponseSchema,
   SqlPreviewSchema,
+  type UpdateFolderRequest,
   type UpdateModelRequest,
   type UpdateReportRequest,
   type UpdateUserRequest,
@@ -156,6 +167,14 @@ export const api = {
   runQueryBatch: (modelId: string, body: QueryBatchRequest, signal: AbortSignal) =>
     request(`/api/models/${modelId}/query/batch`, QueryBatchResponseSchema, { body, signal }),
   listReports: async () => (await request("/api/reports", ReportListResponseSchema)).reports,
+  /** Reports directly in one folder. */
+  listFolderReports: async (folderId: string) =>
+    (
+      await request(
+        `/api/reports?folderId=${encodeURIComponent(folderId)}`,
+        ReportListResponseSchema,
+      )
+    ).reports,
   getReport: async (id: string) =>
     (await request(`/api/reports/${id}`, ReportResponseSchema)).report,
   createReport: async (body: CreateReportRequest) =>
@@ -172,9 +191,58 @@ export const api = {
       })
     ).report,
   deleteReport: (id: string) => request(`/api/reports/${id}`, null, { method: "DELETE" }),
-  duplicateReport: async (id: string) =>
-    (await request(`/api/reports/${id}/duplicate`, ReportResponseSchema, { method: "POST" }))
-      .report,
+  /** Without a folder, the copy goes to the original's folder if editable, else My reports. */
+  duplicateReport: async (id: string, folderId?: string) =>
+    (
+      await request(`/api/reports/${id}/duplicate`, ReportResponseSchema, {
+        method: "POST",
+        ...(folderId ? { body: { folderId } } : {}),
+      })
+    ).report,
+  moveReport: async (id: string, folderId: string) =>
+    (await request(`/api/reports/${id}/move`, ReportResponseSchema, { body: { folderId } })).report,
+
+  listFolders: async () => (await request("/api/folders", FolderListResponseSchema)).folders,
+  listPrivateFolders: async () =>
+    (await request("/api/folders/private", PrivateFolderListResponseSchema)).folders,
+  getFolder: async (id: string) =>
+    (await request(`/api/folders/${id}`, FolderResponseSchema)).folder,
+  createFolder: async (body: CreateFolderRequest) =>
+    (await request("/api/folders", FolderResponseSchema, { body })).folder,
+  updateFolder: async (id: string, body: UpdateFolderRequest) =>
+    (await request(`/api/folders/${id}`, FolderResponseSchema, { method: "PATCH", body })).folder,
+  deleteFolder: (id: string) => request(`/api/folders/${id}`, null, { method: "DELETE" }),
+  folderGrants: (id: string) => request(`/api/folders/${id}/grants`, FolderGrantsResponseSchema),
+  setFolderGrants: (id: string, body: PutFolderGrantsRequest) =>
+    request(`/api/folders/${id}/grants`, FolderGrantsResponseSchema, { method: "PUT", body }),
+  modelGrants: async (id: string) =>
+    (await request(`/api/models/${id}/grants`, ModelGrantsResponseSchema)).grants,
+  setModelGrants: async (id: string, groupIds: string[]) =>
+    (
+      await request(`/api/models/${id}/grants`, ModelGrantsResponseSchema, {
+        method: "PUT",
+        body: { groupIds },
+      })
+    ).grants,
+
+  listGroups: async () => (await request("/api/groups", GroupListResponseSchema)).groups,
+  getGroup: (id: string) => request(`/api/groups/${id}`, GroupDetailResponseSchema),
+  createGroup: async (body: GroupRequest) =>
+    (await request("/api/groups", GroupDetailResponseSchema.pick({ group: true }), { body })).group,
+  renameGroup: async (id: string, body: GroupRequest) =>
+    (
+      await request(`/api/groups/${id}`, GroupDetailResponseSchema.pick({ group: true }), {
+        method: "PATCH",
+        body,
+      })
+    ).group,
+  deleteGroup: (id: string) => request(`/api/groups/${id}`, null, { method: "DELETE" }),
+  addGroupMember: (id: string, userId: string) =>
+    request(`/api/groups/${id}/members`, GroupDetailResponseSchema, { body: { userId } }),
+  removeGroupMember: (id: string, userId: string) =>
+    request(`/api/groups/${id}/members/${userId}`, GroupDetailResponseSchema, {
+      method: "DELETE",
+    }),
 
   previewQuery: (modelId: string, spec: QuerySpecInput) =>
     request(`/api/models/${modelId}/query/sql`, SqlPreviewSchema, { body: { spec } }),

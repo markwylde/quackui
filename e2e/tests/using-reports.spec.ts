@@ -38,6 +38,8 @@ test("an editor creates Sales overview from File › New and builds it in Editin
   await openFile(page, "New");
   await page.getByLabel("Name", { exact: true }).fill("Sales overview");
   await expect(page.getByLabel("Model", { exact: true })).toHaveValue(/.+/);
+  // Team (shared with Everyone by using-access.spec.ts) so the viewer can read it later.
+  await page.getByLabel("Folder", { exact: true }).selectOption({ label: "Team" });
   await page.getByRole("button", { name: "Create report" }).click();
 
   // The new report opens as a tab in Editing.
@@ -279,7 +281,7 @@ test("a viewer reads the report: view only, answers the prompt and drills", asyn
   ).toHaveCount(0);
   await expect(
     page.getByRole("tabpanel", { name: "Home" }).getByRole("button", { name: "Edit", exact: true }),
-  ).toHaveAttribute("aria-disabled", "true");
+  ).toHaveCount(0);
   await expect(page.getByText("Answer “Year” to see this block.")).toHaveCount(2);
 
   await page.getByLabel("Year values").fill("2024");

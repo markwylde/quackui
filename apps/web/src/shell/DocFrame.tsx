@@ -1,3 +1,5 @@
+import { type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { ShieldAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -80,6 +82,38 @@ export function useDocTitle(title: string | undefined) {
   }, [ws, doc.id, title]);
 }
 
+/** Stands in for the 404 of a document that has gone. */
+export const GONE = new ApiError(404, "not_found", "Not found");
+
+/** A request answered as not found: deleted, or hidden from this user. */
+export const isNotFound = (e: unknown) => e instanceof ApiError && e.status === 404;
+
+/**
+ * Lost documents: once a request for an open document answers 404 (it was deleted, or the user
+ * lost access), the document is gone for good. The caller keeps `gone` in state, stops its
+ * queries with `enabled: !gone`, and this drops their cached data, so nothing the document showed
+ * lingers behind the not-found message.
+ *
+ *     const [gone, setGone] = useState(false);
+ *     const q = useQuery({ ..., enabled: !gone });
+ *     useForgetWhenGone(setGone, [q.error], [key]);
+ */
+export function useForgetWhenGone(
+  setGone: (gone: true) => void,
+  errors: unknown[],
+  keys: readonly QueryKey[],
+) {
+  const qc = useQueryClient();
+  const hit = errors.some(isNotFound);
+  const key = JSON.stringify(keys);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keys are captured by key
+  useEffect(() => {
+    if (!hit) return;
+    setGone(true);
+    for (const queryKey of keys) qc.removeQueries({ queryKey, exact: true });
+  }, [hit, key, qc, setGone]);
+}
+
 /** Loading and failure states for a document's first fetch. */
 export function DocLoading({ what }: { what: string }) {
   return (
@@ -98,13 +132,13 @@ export function DocError({
   what: string;
   onClose?: () => void;
 }) {
-  const gone = error instanceof ApiError && error.status === 404;
+  const gone = isNotFound(error);
   return (
     <div className="flex flex-1 items-start justify-center p-10">
       <div className="flex w-full max-w-md flex-col gap-3">
-        <Alert title={gone ? `This ${what} no longer exists` : `Couldn’t open this ${what}`}>
+        <Alert title={gone ? `This ${what} isn’t available` : `Couldn’t open this ${what}`}>
           {gone
-            ? "It may have been deleted. You can close this tab."
+            ? "It may have been deleted, or you no longer have access to it. You can close this tab."
             : error instanceof ApiError
               ? error.message
               : "Something went wrong."}
@@ -119,6 +153,32 @@ export function DocError({
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Shown in place of a document mode the user may not use, such as Editing a view-only report. */
+export function DocNotAuthorized({
+  body,
+  action,
+}: {
+  body: string;
+  action?: { label: string; run: () => void };
+}) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-8 text-center">
+      <ShieldAlert aria-hidden className="size-7 text-fg-4" strokeWidth={1.5} />
+      <h1 className="text-lg font-semibold">You're not authorised to view this page</h1>
+      <p className="max-w-sm text-fg-3">{body}</p>
+      {action && (
+        <button
+          type="button"
+          onClick={action.run}
+          className="mt-1 text-fg-2 underline underline-offset-2"
+        >
+          {action.label}
+        </button>
+      )}
     </div>
   );
 }
