@@ -1,11 +1,12 @@
-import { PASSWORD_MIN_LENGTH } from "@quackui/shared";
-import { useQueryClient } from "@tanstack/react-query";
+import { isSsoErrorCode, PASSWORD_MIN_LENGTH, SSO_ERROR_MESSAGES } from "@quackui/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { changePassword } from "@/browser/session";
+import { useSearchParams } from "react-router";
+import { changePassword, linkSso } from "@/browser/session";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
-import { ApiError } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import type { ThemeChoice } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useShell } from "@/shell/context";
@@ -13,14 +14,33 @@ import { FilePage } from "@/shell/ListPreview";
 import { ROLE_LABEL } from "@/shell/TitleBar";
 import { FormPanel } from "./parts";
 
-/** File › Account: your details, password, theme and sign out. */
+/** File › Account: your details, password, single sign-on, theme and sign out. */
 export function AccountPage() {
   const shell = useShell();
   const { user } = shell;
+  const options = useQuery({
+    queryKey: ["auth-options"],
+    queryFn: api.authOptions,
+    staleTime: 60_000,
+  });
+  const sso = options.data?.sso ?? null;
   return (
     <FilePage title="Account" sub="Your details, password and theme.">
+      <SsoResult />
       <div className="flex flex-wrap items-start gap-3.5">
-        <PasswordForm mustChange={user.mustChangePassword} />
+        <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-3.5">
+          {user.hasPassword ? (
+            <PasswordForm mustChange={user.mustChangePassword} />
+          ) : (
+            <FormPanel title="Password">
+              <p className="-mt-1.5 text-fg-3">
+                You sign in with single sign-on, so this account has no password. An admin can set
+                one from Users if you need it.
+              </p>
+            </FormPanel>
+          )}
+          {sso && <SsoPanel label={sso.label} linked={user.ssoLinked} canLink={user.hasPassword} />}
+        </div>
         <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5 lg:max-w-[420px]">
           <FormPanel title="You">
             <div className="-mt-1.5 flex flex-col gap-1">
@@ -80,7 +100,7 @@ function PasswordForm({ mustChange }: { mustChange: boolean }) {
   }
 
   return (
-    <FormPanel title="Change password" className="flex-[1_1_380px]">
+    <FormPanel title="Change password">
       <form onSubmit={onSubmit} className="flex flex-col gap-3.5">
         {mustChange && !done && (
           <Alert tone="warning">
@@ -133,6 +153,88 @@ function PasswordForm({ mustChange }: { mustChange: boolean }) {
         <div>
           <Button type="submit" disabled={busy || mismatch}>
             {busy ? "Saving…" : "Change password"}
+          </Button>
+        </div>
+      </form>
+    </FormPanel>
+  );
+}
+
+/** The outcome of a link flow, which the provider sends back as `?sso=`. */
+function SsoResult() {
+  const [params] = useSearchParams();
+  const code = params.get("sso");
+  if (code === "linked") {
+    return (
+      <Alert tone="info" className="mb-3.5">
+        Single sign-on is linked. You can now sign in with it.
+      </Alert>
+    );
+  }
+  if (!isSsoErrorCode(code)) return null;
+  return (
+    <Alert className="mb-3.5" title="Single sign-on wasn’t linked">
+      {SSO_ERROR_MESSAGES[code]}
+    </Alert>
+  );
+}
+
+function SsoPanel({
+  label,
+  linked,
+  canLink,
+}: {
+  label: string;
+  linked: boolean;
+  canLink: boolean;
+}) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await linkSso(password);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Something went wrong");
+      setBusy(false);
+    }
+  }
+
+  if (linked) {
+    return (
+      <FormPanel title="Single sign-on">
+        <p className="-mt-1.5 text-fg-3">
+          Linked. You can sign in with “{label}” on the sign-in page.
+        </p>
+      </FormPanel>
+    );
+  }
+  if (!canLink) return null;
+  return (
+    <FormPanel title="Link single sign-on">
+      <form onSubmit={onSubmit} className="flex flex-col gap-3.5">
+        <p className="-mt-1.5 text-fg-3">
+          Sign in with your organisation’s identity provider from now on. Enter your password, then
+          sign in at the provider to link it to this account.
+        </p>
+        {error && <Alert>{error}</Alert>}
+        <Field label="Your password" id="link-password">
+          <Input
+            id="link-password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </Field>
+        <div>
+          <Button type="submit" variant="outline" disabled={busy}>
+            {busy ? "Opening provider…" : "Link single sign-on"}
           </Button>
         </div>
       </form>

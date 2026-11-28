@@ -12,6 +12,8 @@ export const admin: User = {
   role: "admin",
   disabled: false,
   mustChangePassword: false,
+  hasPassword: true,
+  ssoLinked: false,
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 export const viewer: User = {

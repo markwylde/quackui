@@ -2,8 +2,15 @@ import { ChangePasswordRequestSchema, LoginRequestSchema } from "@quackui/shared
 import { errors, type Handler } from "../http.ts";
 import { dummyVerify, hashPassword, verifyPassword } from "./password.ts";
 import { beginAttempt, forgiveAttempt } from "./ratelimit.ts";
-import { clearSessionCookie, createSession, deleteSession, sessionCookie } from "./session.ts";
-import { toUser, type UserRow } from "./users-repo.ts";
+import {
+  clearSessionCookie,
+  createSession,
+  deleteSession,
+  hashToken,
+  readSessionToken,
+  sessionCookie,
+} from "./session.ts";
+import { toUser, type UserRow, withSsoLinks } from "./users-repo.ts";
 
 const INVALID = "Invalid email or password";
 
@@ -19,22 +26,29 @@ export function authRoutes(handler: Handler) {
 
         const rows: UserRow[] = await sql`SELECT * FROM users WHERE email = ${email}`;
         const user = rows[0];
-        if (!user) {
-          await dummyVerify(body.password);
-          throw errors.unauthorized(INVALID);
-        }
+        // Exactly one argon2 verification on every path (unknown, passwordless, refused by policy),
+        // so timing does not reveal which accounts exist, have passwords or are admins.
         // auth_epoch as read before verification: if a reset/disable commits meanwhile, the
         // session created below carries a stale epoch and is rejected on first use.
-        const ok = await verifyPassword(body.password, user.password_hash);
-        if (!ok || user.disabled_at) throw errors.unauthorized(INVALID);
+        const ok = user?.password_hash
+          ? await verifyPassword(body.password, user.password_hash)
+          : await dummyVerify(body.password);
+        if (!user || !ok || user.disabled_at) throw errors.unauthorized(INVALID);
+        if (ctx.deps.config.passwordLogin === "admins" && user.role !== "admin") {
+          throw errors.unauthorized(INVALID);
+        }
 
         await forgiveAttempt(sql, attempt);
         const token = await createSession(sql, user.id, user.auth_epoch, {
           userAgent: ctx.req.headers.get("user-agent"),
           ip: ctx.ip,
         });
+        // Signing in replaces any session this browser held.
+        const previous = readSessionToken(ctx.req);
+        if (previous) await deleteSession(sql, hashToken(previous));
         ctx.headers.append("set-cookie", sessionCookie(token, ctx.secureCookies));
-        return { user: toUser(user) };
+        const [linked] = await withSsoLinks(sql, [user], ctx.deps.config.oidc?.issuer ?? null);
+        return { user: toUser(linked ?? user) };
       }),
     },
 
@@ -68,6 +82,11 @@ export function authRoutes(handler: Handler) {
             ? await tx`SELECT 1 FROM sessions WHERE id = ${me.sessionId} AND auth_epoch = ${row.auth_epoch}`
             : [];
           if (!row || !session) throw errors.unauthorized();
+          if (!row.password_hash) {
+            throw errors.badRequest(
+              "This account signs in with single sign-on and has no password to change",
+            );
+          }
           if (!(await verifyPassword(body.currentPassword, row.password_hash))) {
             throw errors.badRequest("Current password is incorrect");
           }
@@ -82,7 +101,8 @@ export function authRoutes(handler: Handler) {
           await tx`UPDATE sessions SET auth_epoch = ${u.auth_epoch} WHERE id = ${me.sessionId}`;
           return u;
         });
-        return { user: toUser(updated) };
+        const [linked] = await withSsoLinks(sql, [updated], ctx.deps.config.oidc?.issuer ?? null);
+        return { user: toUser(linked ?? updated) };
       }),
     },
   };

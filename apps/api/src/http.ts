@@ -1,6 +1,7 @@
 import type { Role, User } from "@quackui/shared";
 import type { Server, SQL } from "bun";
 import type { z } from "zod";
+import type { OidcService } from "./auth/oidc.ts";
 import type { Config } from "./config.ts";
 import { log } from "./log.ts";
 import type { QueryService } from "./query/service.ts";
@@ -68,6 +69,8 @@ export type AppDeps = {
   queries: QueryService;
   runs: RunService;
   schedules: ScheduleService;
+  /** Single sign-on, when configured. */
+  oidc?: OidcService | null;
 };
 
 export type Ctx = {

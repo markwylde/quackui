@@ -78,6 +78,70 @@ Row security adds a database migration. Rolling QuackUI back to a version withou
 every row to everyone who can use a secured model: before any rollback, remove model use from
 restricted groups, and back up Postgres before upgrading.
 
+## Single sign-on
+
+QuackUI can sign people in through one OpenID Connect provider (Entra ID, Okta, Google, Keycloak,
+Authentik and so on), alongside passwords.
+
+1. Register QuackUI with the provider as a confidential web client using the authorization code
+   flow. Set the redirect URI to `<QUACKUI_PUBLIC_URL>/api/auth/oidc/callback`, for example
+   `https://bi.example.com/api/auth/oidc/callback`.
+2. Set `QUACKUI_PUBLIC_URL`, `QUACKUI_OIDC_ISSUER`, `QUACKUI_OIDC_CLIENT_ID` and
+   `QUACKUI_OIDC_CLIENT_SECRET` (see [`.env.example`](.env.example) for the optional settings) and
+   restart. The API container needs outbound HTTPS access to the provider. QuackUI won't start
+   with only some of these set, and refuses a provider whose endpoints aren't HTTPS.
+3. The login page now shows a **Sign in with SSO** button (`QUACKUI_OIDC_LABEL` changes it).
+
+How accounts are matched:
+
+- **First sign-in** creates a **viewer** with no password, named from the provider. Admins change
+  roles in File › Users; claims never change roles. `QUACKUI_OIDC_ALLOWED_DOMAINS` limits who may
+  sign in by email domain (exact match, so `example.com` does not allow `sub.example.com`).
+- **Existing non-admin accounts** are linked the first time someone signs in with the same
+  **verified** email, keeping their role and reports. After that the provider's subject identifies
+  them, even if their email changes. QuackUI records the last email the provider verified but never
+  changes the account's own email.
+- **Admins are never linked by email.** An admin signs in with their password, opens File ›
+  Account and chooses **Link single sign-on**, re-enters their password and signs in at the
+  provider. Any non-admin can link the same way.
+- **Trust requirement:** QuackUI trusts the provider's `email_verified` claim. Only use a provider
+  that doesn't let people claim addresses they don't own. Providers that don't send
+  `email_verified` (in the ID token or UserInfo) can only sign in already linked accounts; configure
+  the claim rather than expecting QuackUI to trust unverified email.
+- Disabled accounts can't sign in. Users created by SSO have no password; an admin can set one with
+  **Set password** in File › Users.
+
+**Groups.** Set `QUACKUI_OIDC_GROUPS_CLAIM` (default `groups`) and `QUACKUI_OIDC_GROUP_MAP`, a JSON
+object from claim values to existing QuackUI group names, e.g.
+`{"finance-team":"Finance","sales":["Sales","Reporting"]}`. At each SSO sign-in a user's membership
+of every mapped group is made to match the claim; unmapped groups are left alone. A missing claim
+removes mapped memberships (and logs a warning), so a provider misconfiguration removes access
+rather than keeping stale access. File › Groups marks mapped groups and the memberships SSO manages;
+changes made there to a mapped group are overwritten at each member's next sign-in. When a mapping
+is removed or a mapped group renamed, the memberships SSO gave are removed at the next restart.
+Group names that match no group are ignored and logged.
+
+**Sessions.** SSO sessions end after `QUACKUI_OIDC_SESSION_MAX_HOURS` (default 24) even when active,
+so someone removed at the provider can't keep using an SSO session past that time. Group claims are
+only re-read at an SSO sign-in: an account that also has a password keeps its last SSO-set groups
+when it signs in with the password, so use `QUACKUI_PASSWORD_LOGIN=admins` if that matters, and
+disable an account in File › Users to end its access at once. Schedules a removed person owns keep
+running until their account is disabled. Signing out of QuackUI does not sign out of the provider.
+
+**Admins-only passwords.** `QUACKUI_PASSWORD_LOGIN=admins` lets only admins sign in with a password
+(everyone else must use SSO, and existing non-admin password sessions end). Keep at least one admin
+with a password as a way in when the provider is down; QuackUI logs a warning at startup if none has
+one.
+
+**Changing provider.** A new `QUACKUI_OIDC_ISSUER` is a new provider: sessions and links from the
+old one stop working. Non-admins are relinked by verified email on their next sign-in; admins sign
+in with their password and link again from Account. An admin without a password needs another
+admin to set one first.
+
+**Turning SSO off.** Unset the `QUACKUI_OIDC_*` variables and `QUACKUI_PASSWORD_LOGIN`, then
+restart. SSO sessions end, and mapped group memberships stay as they were (admins can remove them).
+Users created by SSO have no password until an admin sets one in File › Users.
+
 ## Development
 
 See [`AGENTS.md`](AGENTS.md).

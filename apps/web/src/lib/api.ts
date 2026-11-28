@@ -1,5 +1,7 @@
 import {
   type AcknowledgeOverlap,
+  type AuthOptionsResponse,
+  AuthOptionsResponseSchema,
   CHART_WRITE_VERSION,
   type ChangePasswordRequest,
   CLIENT_WRITE_FEATURES,
@@ -24,6 +26,8 @@ import {
   ModelGrantsResponseSchema,
   ModelListResponseSchema,
   ModelVersionSchema,
+  type OidcLinkRequest,
+  OidcLinkResponseSchema,
   PrivateFolderListResponseSchema,
   type Problem,
   type PutFolderGrantsRequest,
@@ -120,6 +124,10 @@ async function request<S extends z.ZodType>(
 
 export const MODEL_VERSION = ModelVersionSchema;
 
+/** Where the browser goes to sign in with single sign-on, returning to `next` afterwards. */
+export const ssoStartUrl = (next: string) =>
+  `/api/auth/oidc/start?next=${encodeURIComponent(next)}`;
+
 export const api = {
   health: (): Promise<HealthResponse> => request("/api/health", HealthResponseSchema),
   me: async (): Promise<User | null> => {
@@ -133,6 +141,11 @@ export const api = {
   login: async (body: LoginRequest): Promise<User> =>
     (await request("/api/auth/login", MeResponseSchema, { body, silent401: true })).user,
   logout: () => request("/api/auth/logout", null, { method: "POST" }),
+  authOptions: (): Promise<AuthOptionsResponse> =>
+    request("/api/auth/options", AuthOptionsResponseSchema, { silent401: true }),
+  /** Start linking single sign-on; resolves to the provider URL to open. */
+  linkSso: async (body: OidcLinkRequest): Promise<string> =>
+    (await request("/api/auth/oidc/link", OidcLinkResponseSchema, { body })).url,
   changePassword: async (body: ChangePasswordRequest): Promise<User> =>
     (await request("/api/auth/password", UserResponseSchema, { body })).user,
   listUsers: async (): Promise<User[]> =>

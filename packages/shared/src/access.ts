@@ -32,6 +32,8 @@ export const GroupSchema = z.object({
   memberCount: z.number().int(),
   /** How many models give this group a row rule (deleting the group removes them). */
   rowRuleCount: z.number().int().optional(),
+  /** Single sign-on sets this group's memberships at each sign-in (QUACKUI_OIDC_GROUP_MAP). */
+  ssoMapped: z.boolean().optional(),
   createdAt: z.string(),
 });
 export type Group = z.infer<typeof GroupSchema>;
@@ -42,6 +44,8 @@ export const GroupMemberSchema = z.object({
   displayName: z.string(),
   role: z.enum(["admin", "editor", "viewer"]),
   disabled: z.boolean(),
+  /** Single sign-on gave or confirmed this membership. */
+  ssoManaged: z.boolean().optional(),
 });
 export type GroupMember = z.infer<typeof GroupMemberSchema>;
 

@@ -61,10 +61,19 @@ type GroupRow = {
   created_at: Date;
 };
 
-const groupDto = (g: GroupRow): Group => ({
+/** Lower-case names of the groups the SSO group map names (Everyone is never mapped). */
+const mappedNames = (ctx: Ctx) =>
+  new Set(
+    Object.values(ctx.deps.config.oidc?.groupMap ?? {})
+      .flat()
+      .map((n) => n.toLowerCase()),
+  );
+
+const groupDto = (mapped: Set<string>, g: GroupRow): Group => ({
   id: g.id,
   name: g.name,
   builtin: g.builtin,
+  ssoMapped: !g.builtin && mapped.has(g.name.toLowerCase()),
   memberCount: g.member_count,
   rowRuleCount: g.rule_count,
   createdAt: g.created_at.toISOString(),
@@ -87,7 +96,11 @@ async function loadGroup(sql: SQL, id: string): Promise<GroupRow> {
   return g;
 }
 
-async function groupDetail(sql: SQL, id: string): Promise<GroupDetailResponse> {
+async function groupDetail(
+  sql: SQL,
+  id: string,
+  mapped: Set<string>,
+): Promise<GroupDetailResponse> {
   const g = await loadGroup(sql, id);
   const members: {
     id: string;
@@ -95,18 +108,21 @@ async function groupDetail(sql: SQL, id: string): Promise<GroupDetailResponse> {
     display_name: string;
     role: Role;
     disabled_at: Date | null;
+    sso_managed: boolean;
   }[] = await sql`
-    SELECT u.id, u.email::text AS email, u.display_name, u.role::text AS role, u.disabled_at
+    SELECT u.id, u.email::text AS email, u.display_name, u.role::text AS role, u.disabled_at,
+      m.sso_managed
     FROM group_members m JOIN users u ON u.id = m.user_id
     WHERE m.group_id = ${id} ORDER BY u.display_name, u.email`;
   return {
-    group: groupDto(g),
+    group: groupDto(mapped, g),
     members: members.map((u) => ({
       id: u.id,
       email: u.email,
       displayName: u.display_name,
       role: u.role,
       disabled: !!u.disabled_at,
+      ssoManaged: u.sso_managed,
     })),
   };
 }
@@ -254,31 +270,30 @@ async function requireGroups(tx: SQL, ids: string[]) {
 export function accessRoutes(handler: Handler) {
   return {
     "/api/groups": {
-      GET: handler({ access: "admin" }, async ({ deps: { sql } }) => {
+      GET: handler({ access: "admin" }, async (ctx) => {
+        const { sql } = ctx.deps;
         const rows: GroupRow[] = await sql`${GROUP_SELECT(sql)} ORDER BY g.builtin DESC, g.name`;
-        return { groups: rows.map(groupDto) };
+        return { groups: rows.map((g) => groupDto(mappedNames(ctx), g)) };
       }),
-      POST: handler(
-        { access: "admin", body: GroupRequestSchema },
-        async ({ deps: { sql } }, body) => {
-          try {
-            const [g]: { id: string }[] = await sql`
+      POST: handler({ access: "admin", body: GroupRequestSchema }, async (ctx, body) => {
+        const { sql } = ctx.deps;
+        try {
+          const [g]: { id: string }[] = await sql`
             INSERT INTO groups (name) VALUES (${body.name}) RETURNING id`;
-            return json(
-              { group: groupDto(await loadGroup(sql, (g as { id: string }).id)) },
-              { status: 201 },
-            );
-          } catch (err) {
-            if (pgCode(err) === "23505") throw groupNameTaken();
-            throw err;
-          }
-        },
-      ),
+          return json(
+            { group: groupDto(mappedNames(ctx), await loadGroup(sql, (g as { id: string }).id)) },
+            { status: 201 },
+          );
+        } catch (err) {
+          if (pgCode(err) === "23505") throw groupNameTaken();
+          throw err;
+        }
+      }),
     },
 
     "/api/groups/:id": {
       GET: handler({ access: "admin" }, async (ctx) =>
-        groupDetail(ctx.deps.sql, uuidParam(ctx.params, "id", "Group")),
+        groupDetail(ctx.deps.sql, uuidParam(ctx.params, "id", "Group"), mappedNames(ctx)),
       ),
       PATCH: handler({ access: "admin", body: GroupRequestSchema }, async (ctx, body) => {
         const id = uuidParam(ctx.params, "id", "Group");
@@ -291,7 +306,7 @@ export function accessRoutes(handler: Handler) {
           if (pgCode(err) === "23505") throw groupNameTaken();
           throw err;
         }
-        return { group: groupDto(await loadGroup(sql, id)) };
+        return { group: groupDto(mappedNames(ctx), await loadGroup(sql, id)) };
       }),
       DELETE: handler({ access: "admin" }, async (ctx) => {
         const id = uuidParam(ctx.params, "id", "Group");
@@ -320,7 +335,7 @@ export function accessRoutes(handler: Handler) {
         if (!u) throw errors.notFound("User not found");
         await sql`INSERT INTO group_members (group_id, user_id) VALUES (${id}, ${userId})
                   ON CONFLICT DO NOTHING`;
-        return groupDetail(sql, id);
+        return groupDetail(sql, id, mappedNames(ctx));
       }),
     },
 
@@ -332,7 +347,7 @@ export function accessRoutes(handler: Handler) {
         const g = await loadGroup(sql, id);
         if (g.builtin) throw builtinGroup();
         await sql`DELETE FROM group_members WHERE group_id = ${id} AND user_id = ${userId}`;
-        return groupDetail(sql, id);
+        return groupDetail(sql, id, mappedNames(ctx));
       }),
     },
 

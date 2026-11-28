@@ -4,9 +4,17 @@ import {
   UpdateUserRequestSchema,
 } from "@quackui/shared";
 import { hashPassword } from "../auth/password.ts";
-import { toUser, type UserRow } from "../auth/users-repo.ts";
+import { purgeEndedSessions, sessionPolicy } from "../auth/session.ts";
+import { toUser, type UserRow, withSsoLinks } from "../auth/users-repo.ts";
 import { LOCKS } from "../db.ts";
-import { errors, type Handler, json } from "../http.ts";
+import { type Ctx, errors, type Handler, json } from "../http.ts";
+
+/** Users with their link to the configured SSO issuer. */
+async function dto(ctx: Ctx, rows: UserRow[]) {
+  const issuer = ctx.deps.config.oidc?.issuer ?? null;
+  return (await withSsoLinks(ctx.deps.sql, rows, issuer)).map(toUser);
+}
+const one = async (ctx: Ctx, row: UserRow) => (await dto(ctx, [row]))[0];
 
 function isUniqueViolation(err: unknown): boolean {
   const e = err as { errno?: string; code?: string };
@@ -25,7 +33,7 @@ export function userRoutes(handler: Handler) {
     "/api/users": {
       GET: handler({ access: "admin" }, async (ctx) => {
         const rows: UserRow[] = await ctx.deps.sql`SELECT * FROM users ORDER BY created_at, email`;
-        return { users: rows.map(toUser) };
+        return { users: await dto(ctx, rows) };
       }),
       POST: handler({ access: "admin", body: CreateUserRequestSchema }, async (ctx, body) => {
         const hash = await hashPassword(body.password);
@@ -33,7 +41,7 @@ export function userRoutes(handler: Handler) {
           const [row]: UserRow[] = await ctx.deps.sql`
             INSERT INTO users (email, display_name, role, password_hash)
             VALUES (${body.email}, ${body.displayName}, ${body.role}, ${hash}) RETURNING *`;
-          return json({ user: toUser(row as UserRow) }, { status: 201 });
+          return json({ user: await one(ctx, row as UserRow) }, { status: 201 });
         } catch (err) {
           if (isUniqueViolation(err))
             throw errors.conflict("A user with that email already exists");
@@ -60,6 +68,17 @@ export function userRoutes(handler: Handler) {
             const [{ n }] = await tx`SELECT count(*)::int AS n FROM users
                                      WHERE role = 'admin' AND disabled_at IS NULL AND id <> ${id}`;
             if (n === 0) throw errors.conflict("QuackUI needs at least one active admin");
+            // With admins-only password sign-in, keep an admin who can sign in when SSO is down.
+            if (ctx.deps.config.passwordLogin === "admins" && cur.password_hash !== null) {
+              const [{ p }] = await tx`SELECT count(*)::int AS p FROM users
+                WHERE role = 'admin' AND disabled_at IS NULL AND password_hash IS NOT NULL
+                  AND id <> ${id}`;
+              if (p === 0) {
+                throw errors.conflict(
+                  "QuackUI needs an active admin with a password while password sign-in is for admins only",
+                );
+              }
+            }
           }
           const disabling = nextDisabled && cur.disabled_at === null;
           const [u]: UserRow[] = await tx`
@@ -70,9 +89,14 @@ export function userRoutes(handler: Handler) {
               updated_at = now()
             WHERE id = ${id} RETURNING *`;
           if (disabling) await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+          // A demotion can end password sessions (admins-only password sign-in); delete them so
+          // a later promotion doesn't revive them.
+          else if (nextRole !== cur.role) {
+            await purgeEndedSessions(tx, sessionPolicy(ctx.deps.config), id);
+          }
           return u as UserRow;
         });
-        return { user: toUser(row) };
+        return { user: await one(ctx, row) };
       }),
     },
 
@@ -89,7 +113,7 @@ export function userRoutes(handler: Handler) {
           await tx`DELETE FROM sessions WHERE user_id = ${id}`;
           return u;
         });
-        return { user: toUser(row) };
+        return { user: await one(ctx, row) };
       }),
     },
   };
