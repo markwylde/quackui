@@ -231,7 +231,11 @@ define(
 );
 define(
   "reports.create",
-  CreateReportRequestSchema.omit({ definition: true, chartWriteVersion: true }),
+  CreateReportRequestSchema.omit({
+    definition: true,
+    chartWriteVersion: true,
+    writeFeatures: true,
+  }),
   "Create a report",
   {
     description: "Saved report and ready editor",

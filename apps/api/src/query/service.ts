@@ -9,6 +9,7 @@ import type {
   QueryBatchRequest,
   QueryResult,
   QuerySpec,
+  ResolvedPeriod,
   SourceChange,
   SqlPreview,
 } from "@quackui/shared";
@@ -285,16 +286,29 @@ export class QueryService {
     return { modelId, version, definition, catalogs, sources };
   }
 
-  compile(loaded: Loaded, spec: QuerySpec): { compiled: Compiled; spec: NormalisedSpec } {
-    const out = compile(loaded.definition, loaded.catalogs, spec, { maxRows: this.config.maxRows });
+  /** `asOf` is the instant periods resolve from; internal callers only (runs). */
+  compile(
+    loaded: Loaded,
+    spec: QuerySpec,
+    asOf: Date = new Date(),
+  ): { compiled: Compiled; spec: NormalisedSpec; resolvedPeriods: ResolvedPeriod[] } {
+    const out = compile(loaded.definition, loaded.catalogs, spec, {
+      maxRows: this.config.maxRows,
+      asOf,
+    });
     if ("problems" in out) throw invalidQuery(out.problems);
     return out;
   }
 
   async preview(modelId: string, spec: QuerySpec): Promise<SqlPreview> {
     const loaded = await this.load(modelId);
-    const { compiled } = this.compile(loaded, spec);
-    return { sql: compiled.sql, params: compiled.params, modelVersion: loaded.version };
+    const { compiled, resolvedPeriods } = this.compile(loaded, spec);
+    return {
+      sql: compiled.sql,
+      params: compiled.params,
+      modelVersion: loaded.version,
+      ...periodsOf(resolvedPeriods),
+    };
   }
 
   protected async fileState(loaded: Loaded) {
@@ -309,10 +323,15 @@ export class QueryService {
   async run(
     modelId: string,
     spec: QuerySpec,
-    opts: { cache?: "use" | "refresh"; signal?: AbortSignal } = {},
+    opts: { cache?: "use" | "refresh"; signal?: AbortSignal; asOf?: Date } = {},
   ): Promise<QueryResult> {
     const loaded = await this.load(modelId);
-    const { compiled, spec: normalised } = this.compile(loaded, spec);
+    const { compiled, spec: normalised, resolvedPeriods } = this.compile(loaded, spec, opts.asOf);
+    // Resolved dates come from this request only, never from a cached entry (design D2).
+    const withPeriods = (r: QueryResult): QueryResult => {
+      const { resolvedPeriods: _, ...rest } = r;
+      return { ...rest, ...periodsOf(resolvedPeriods) };
+    };
     const files = await this.fileState(loaded);
     const key = sha256(
       JSON.stringify([
@@ -329,7 +348,11 @@ export class QueryService {
       const [hit]: { result: unknown }[] = await this.sql`
         UPDATE query_cache SET hits = hits + 1
         WHERE key = ${key} AND expires_at > now() RETURNING result`;
-      if (hit) return { ...(parseJson<QueryResult>(hit.result) as QueryResult), cached: true };
+      if (hit)
+        return withPeriods({
+          ...(parseJson<QueryResult>(hit.result) as QueryResult),
+          cached: true,
+        });
     }
 
     const result = await this.execute(loaded, compiled, opts.signal);
@@ -348,7 +371,7 @@ export class QueryService {
           ON CONFLICT (key) DO UPDATE SET result = EXCLUDED.result, bytes = EXCLUDED.bytes,
             created_at = now(), expires_at = EXCLUDED.expires_at`;
     }
-    return result;
+    return withPeriods(result);
   }
 
   /** Stage the complete JSON body so partial outcomes are never sent to the caller. */
@@ -356,7 +379,9 @@ export class QueryService {
     modelId: string,
     request: QueryBatchRequest,
     client?: AbortSignal,
+    asOf: Date = new Date(),
   ): Promise<string> {
+    // One instant for every query of the batch, so periods agree across blocks.
     const started = performance.now();
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), this.config.batchTimeoutMs);
@@ -388,7 +413,7 @@ export class QueryService {
       const queries = request.specs.map((spec) => {
         checkDeadline();
         try {
-          return this.prepare(loaded, spec);
+          return this.prepare(loaded, spec, asOf);
         } catch (error) {
           const outcome = blockQueryError(error);
           if (!outcome) throw error;
@@ -501,12 +526,22 @@ export class QueryService {
   prepare(
     loaded: Loaded,
     spec: QuerySpec,
-  ): { sql: string; params: FilterValue[]; run: (signal?: AbortSignal) => Promise<QueryResult> } {
-    const { compiled } = this.compile(loaded, spec);
+    asOf: Date = new Date(),
+  ): {
+    sql: string;
+    params: FilterValue[];
+    resolvedPeriods: ResolvedPeriod[];
+    run: (signal?: AbortSignal) => Promise<QueryResult>;
+  } {
+    const { compiled, resolvedPeriods } = this.compile(loaded, spec, asOf);
     return {
       sql: compiled.sql,
       params: compiled.params,
-      run: (signal) => this.execute(loaded, compiled, signal),
+      resolvedPeriods,
+      run: async (signal) => ({
+        ...(await this.execute(loaded, compiled, signal)),
+        ...periodsOf(resolvedPeriods),
+      }),
     };
   }
 
@@ -555,6 +590,10 @@ export class QueryService {
     return { expired: expired.length, trimmed: trimmed.length };
   }
 }
+
+/** Results only carry `resolvedPeriods` when the query had period filters. */
+const periodsOf = (resolvedPeriods: ResolvedPeriod[]) =>
+  resolvedPeriods.length ? { resolvedPeriods } : {};
 
 export function invalidQuery(problems: Problem[]) {
   return new HttpError(400, "invalid_query", problems[0]?.message ?? "The query is not valid", {

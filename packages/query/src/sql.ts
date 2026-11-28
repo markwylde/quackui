@@ -76,6 +76,8 @@ function filterSql(
       return `${expr} IS NULL`;
     case "not_null":
       return `${expr} IS NOT NULL`;
+    case "in_period":
+      throw new Error("in_period must be resolved by plan() before rendering");
   }
 }
 

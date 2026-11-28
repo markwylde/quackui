@@ -385,7 +385,9 @@ export type Action =
   | { type: "front"; id: string }
   | { type: "back"; id: string }
   | { type: "layout"; id: string; rect: BlockLayout }
-  | { type: "reportLayout"; mode?: LayoutMode; snap?: boolean };
+  | { type: "reportLayout"; mode?: LayoutMode; snap?: boolean }
+  /** The report's time zone for period filters; undefined means UTC. */
+  | { type: "timeZone"; timeZone: string | undefined };
 
 /** Rects for a definition after one block moved or resized: compacted in grid mode. */
 function relayout(def: ReportDefinition, id: string, rect: BlockLayout): ReportDefinition {
@@ -448,6 +450,11 @@ export function reduce(def: ReportDefinition, a: Action): ReportDefinition {
       if (r.x === b.layout.x && r.y === b.layout.y && r.w === b.layout.w && r.h === b.layout.h)
         return def;
       return relayout(def, a.id, r);
+    }
+    case "timeZone": {
+      if (a.timeZone === def.timeZone) return def;
+      const { timeZone: _old, ...rest } = def;
+      return a.timeZone ? { ...rest, timeZone: a.timeZone } : rest;
     }
     case "reportLayout": {
       let next = def;

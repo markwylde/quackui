@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidTimeZone } from "./periods.ts";
 
 export const FILTER_OPS = [
   "eq",
@@ -14,6 +15,7 @@ export const FILTER_OPS = [
   "starts_with",
   "is_null",
   "not_null",
+  "in_period",
 ] as const;
 export type FilterOp = (typeof FILTER_OPS)[number];
 
@@ -32,6 +34,7 @@ export const OP_ARITY: Record<FilterOp, [number, number]> = {
   starts_with: [1, 1],
   is_null: [0, 0],
   not_null: [0, 0],
+  in_period: [1, 1],
 };
 
 export const MAX_QUERY_FIELDS = 50;
@@ -48,6 +51,21 @@ export const FilterSchema = z.object({
 });
 export type Filter = z.infer<typeof FilterSchema>;
 
+export const TimeZoneSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .refine(isValidTimeZone, { message: "Unknown time zone" });
+
+export const ResolvedPeriodSchema = z.object({
+  field: z.string(),
+  period: z.string(),
+  timeZone: z.string(),
+  start: z.string(),
+  end: z.string(),
+});
+export type ResolvedPeriodInfo = z.infer<typeof ResolvedPeriodSchema>;
+
 export const SortSchema = z.object({ field: FieldId, dir: z.enum(["asc", "desc"]) });
 export type Sort = z.infer<typeof SortSchema>;
 
@@ -58,6 +76,8 @@ export const QuerySpecSchema = z
     filters: z.array(FilterSchema).max(MAX_QUERY_FILTERS).default([]),
     sort: z.array(SortSchema).max(MAX_QUERY_FIELDS).default([]),
     limit: z.number().int().min(1).optional(),
+    /** IANA zone deciding which date is "today" for `in_period` filters; UTC when absent. */
+    timeZone: TimeZoneSchema.optional(),
   })
   .refine((s) => s.dimensions.length + s.measures.length <= MAX_QUERY_FIELDS, {
     message: `A query can have at most ${MAX_QUERY_FIELDS} fields`,
@@ -94,6 +114,8 @@ export const QueryResultSchema = z.object({
   cached: z.boolean(),
   modelVersion: z.number().int(),
   ranAt: z.string(),
+  /** Each `in_period` filter with the dates it resolved to for this request. Never cached. */
+  resolvedPeriods: z.array(ResolvedPeriodSchema).optional(),
 });
 export type QueryResult = z.infer<typeof QueryResultSchema>;
 
@@ -101,5 +123,6 @@ export const SqlPreviewSchema = z.object({
   sql: z.string(),
   params: z.array(FilterValueSchema),
   modelVersion: z.number().int(),
+  resolvedPeriods: z.array(ResolvedPeriodSchema).optional(),
 });
 export type SqlPreview = z.infer<typeof SqlPreviewSchema>;
