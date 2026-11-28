@@ -64,7 +64,7 @@ scripts/test.sh bun test --cwd apps/api   # one package
 
 ## Releases
 
-Run the **Trigger Release** workflow on `main` (`gh workflow run release.yml`). It runs CI, picks the next version from commit subjects with semantic-release (`.releaserc.json`: breaking → major, `feat` → minor, everything else → patch), creates the tag and GitHub release, then pushes `quackui-api` and `quackui-web` to Docker Hub. Versions live in git tags only; do not bump `package.json`.
+Run the **Trigger Release** workflow on `main` (`gh workflow run release.yml`). It runs CI, picks the next version from commit subjects with semantic-release (`.releaserc.json`: breaking → major, `feat` → minor, everything else → patch), creates the tag and GitHub release, then pushes `quackui-api`, `quackui-web` and `quackui-renderer` to Docker Hub. Versions live in git tags only; do not bump `package.json`.
 
 ## OpenSpec workflow
 

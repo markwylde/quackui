@@ -15,14 +15,14 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ci.yml
 
-  # Build both images and check the Docker Hub login before anything is tagged.
+  # Build every image and check the Docker Hub login before anything is tagged.
   build:
     if: github.ref == 'refs/heads/main'
     name: build ${{ matrix.app }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        app: [api, web]
+        app: [api, web, renderer]
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -78,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [api, web]
+        app: [api, web, renderer]
     steps:
       - uses: actions/checkout@v7
         with:
