@@ -26,6 +26,25 @@ const added = await window.quack.invoke("tables.add", { docId, fieldIds });
 
 The editor shows the new block immediately. `reports.save` persists the draft, and `reports.undo` uses the same history as the ribbon. Run commands execute the saved revision.
 
+## Calculations
+
+Report calculations are fields defined by a formula. Check a formula, add it, then use its ID like any other field:
+
+```js
+const check = await window.quack.invoke("reports.checkFormula", {
+  docId,
+  role: "measure",
+  formula: "[Net amount] / [Quantity]",
+});
+const calc = await window.quack.invoke("reports.setCalculation", {
+  docId,
+  calculation: { label: "Net per unit", role: "measure", formula: "[Net amount] / [Quantity]" },
+});
+await window.quack.invoke("tables.add", { docId, fieldIds: [calc.value.id] });
+```
+
+Formulas name fields in brackets by ID or label; they are stored with IDs. Each change is one undoable edit. `reports.deleteCalculation` refuses a calculation that blocks, filters or other calculations use, and lists those uses. Model calculations (`mc:` IDs) appear in `reports.fields` but are changed only in the model editor.
+
 ## Pending decisions
 
 Closing a dirty tab or requesting a deletion can return `{ state: "pending", operationId }` as the success value. Call `operations.inspect` with that ID to read the visible decision and its allowed choices. The user can answer in the browser, or the caller can invoke `decisions.answer` with the displayed `decisionId` and a `choice` ID. Inspect the operation again to read its final outcome. Recent completed operations are kept for inspection while the workspace remains open.

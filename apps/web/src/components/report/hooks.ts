@@ -1,5 +1,5 @@
 import { kindOfType } from "@quackui/catalog/validate";
-import { fieldIndex, type MeasureKinds } from "@quackui/report";
+import { type MeasureKinds, reportFieldIndex } from "@quackui/report";
 import type { ModelDefinition, ReportDefinition, VersionSource } from "@quackui/shared";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -23,7 +23,7 @@ export function useReportWithModel(id: string, enabled = true) {
 /** Field and prompt labels for a model. */
 export function useLabels(model: ModelDefinition | undefined, def: ReportDefinition | undefined) {
   return useMemo(() => {
-    const fields = model ? fieldIndex(model) : new Map();
+    const fields = model ? reportFieldIndex(model, def ?? {}) : new Map();
     const label = (id: string) => fields.get(id)?.label ?? id;
     const promptLabel = (id: string) => {
       const f = def?.filters.find((x) => x.id === id);

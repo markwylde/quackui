@@ -3,9 +3,12 @@ import type { Calculation, ModelDefinition } from "@quackui/shared";
 import {
   acceptsChartField,
   blockQueries,
+  calculationEdit,
   calculationProblems,
   fieldUses,
+  reduce,
   reportFieldIndex,
+  resolveField,
   validateAnswer,
   validateReport,
   withCalculations,
@@ -157,5 +160,46 @@ describe("validation", () => {
     });
     expect(fieldUses(r, "rc:margin", (id) => id)).toEqual(["Main", 'calculation "rc:double"']);
     expect(fieldUses(r, "rc:band", (id) => id)).toEqual(["crosstab c", "a report filter"]);
+  });
+});
+
+describe("editing", () => {
+  test("create, change and delete are refused in use and applied as one action", () => {
+    const r = report({
+      calculations: [margin],
+      blocks: [{ id: "t", type: "table", title: "Main", columns: ["rc:margin"] }],
+    });
+    const del = calculationEdit(r, model, "rc:margin", null);
+    expect(del).toMatchObject({ ok: false, uses: ["Main"] });
+    const asDim = calculationEdit(r, model, "rc:margin", {
+      ...margin,
+      role: "dimension",
+      formula: "[d:year] * 2",
+    });
+    expect(asDim.ok).toBe(false);
+    const relabel = calculationEdit(r, model, "rc:margin", { ...margin, label: "Per customer" });
+    expect(relabel.ok).toBe(true);
+    const bad = calculationEdit(r, model, "rc:new", calc("rc:new", "measure", "[m:gone]", "New"));
+    expect(bad.ok).toBe(false);
+    const added = calculationEdit(r, model, "rc:band", band);
+    if (!added.ok) throw new Error(added.message);
+    const next = reduce(r, { type: "calculations", calculations: added.calculations });
+    expect(next.calculations?.map((c) => c.id)).toEqual(["rc:margin", "rc:band"]);
+    const unused = calculationEdit(next, model, "rc:band", null);
+    if (!unused.ok) throw new Error(unused.message);
+    expect(
+      reduce(next, { type: "calculations", calculations: unused.calculations }).calculations,
+    ).toEqual([margin]);
+    expect("calculations" in reduce(r, { type: "calculations", calculations: [] })).toBe(false);
+  });
+
+  test("a calculation resolves for drops", () => {
+    expect(resolveField({ kind: "measure", id: "rc:margin" }, model, [margin])).toEqual({
+      id: "rc:margin",
+      role: "measure",
+    });
+    expect(resolveField({ kind: "dimension", id: "rc:y2" }, model, [yearNum])?.asMeasure).toBe(
+      "rc:y2~sum",
+    );
   });
 });

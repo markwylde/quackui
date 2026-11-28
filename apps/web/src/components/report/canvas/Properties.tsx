@@ -48,6 +48,7 @@ import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { aggregationChoices, applyAggregation } from "../aggregation";
 import { BLOCK_TYPE_LABEL, blockTitle } from "../BlockView";
+import { useReportCalculations } from "../calculations-context";
 import { ChartAppearance } from "../charts/ChartAppearance";
 import { ChartBindings } from "../charts/ChartBindings";
 import { FieldPicker } from "../DropZone";
@@ -261,6 +262,7 @@ export function BlockProperties({
   notify: (m: string, tone?: "info" | "error") => void;
   onRemove: () => void;
 }) {
+  const calcs = useReportCalculations();
   const set = (b: Block) => dispatch({ type: "block", id: block.id, block: b });
   const mode = def.layout.mode;
   const shown = [...new Set(blockFields(block))];
@@ -454,7 +456,7 @@ export function BlockProperties({
                       accept={ZONE_ROLE[zone]}
                       label={`Add a field to ${name}`}
                       onPick={(ref) => {
-                        const f = resolveField(ref, model);
+                        const f = resolveField(ref, model, calcs);
                         if (!f) return;
                         const r = dropOn(block, { kind: "zone", zone }, f, label);
                         if (r.ok) set(r.block);

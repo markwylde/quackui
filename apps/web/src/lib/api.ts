@@ -170,10 +170,16 @@ export const api = {
   getModel: (id: string) => request(`/api/models/${id}`, ModelDetailResponseSchema),
   modelVersions: async (id: string) =>
     (await request(`/api/models/${id}/versions`, VersionListResponseSchema)).versions,
+  // Saves declare what this client understands, so it can't drop calculations it can't show.
   createModel: (body: CreateModelRequest) =>
-    request("/api/models", ModelDetailResponseSchema, { body }),
+    request("/api/models", ModelDetailResponseSchema, {
+      body: { writeFeatures: CLIENT_WRITE_FEATURES, ...body },
+    }),
   updateModel: (id: string, body: UpdateModelRequest) =>
-    request(`/api/models/${id}`, ModelDetailResponseSchema, { method: "PUT", body }),
+    request(`/api/models/${id}`, ModelDetailResponseSchema, {
+      method: "PUT",
+      body: { writeFeatures: CLIENT_WRITE_FEATURES, ...body },
+    }),
   deleteModel: (id: string) => request(`/api/models/${id}`, null, { method: "DELETE" }),
 
   runQuery: (

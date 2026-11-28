@@ -290,7 +290,7 @@ describe("Reports list", () => {
       name: "Sales overview",
       modelId: MODEL,
       chartWriteVersion: 1,
-      writeFeatures: ["relativeDates"],
+      writeFeatures: ["relativeDates", "calculations"],
       definition: {
         filters: [],
         layout: { mode: "free", snap: true },

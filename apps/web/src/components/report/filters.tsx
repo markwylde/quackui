@@ -1,4 +1,10 @@
-import { checkFilter, type FieldInfo, fieldIndex, valueLabel } from "@quackui/report";
+import {
+  checkFilter,
+  type FieldInfo,
+  reportFieldIndex,
+  valueLabel,
+  withCalculations,
+} from "@quackui/report";
 import {
   FILTER_OPS,
   type Filter,
@@ -19,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useReportCalculations } from "./calculations-context";
 import { FieldPicker, readDrag, useFlash } from "./DropZone";
 import { type FieldRef, resolveField } from "./edit";
 import { PeriodInput } from "./periods";
@@ -71,16 +78,18 @@ export function describeFilter(f: Filter, label: (id: string) => string): string
 
 /** Distinct values of a dimension, for checklists and pickers. */
 export function useDimensionValues(modelId: string, field: string, enabled: boolean) {
+  const calculations = useReportCalculations();
+  // The spec carries the report calculations the field needs (design D5).
+  const spec = withCalculations(
+    { dimensions: [field], measures: [], filters: [], sort: [{ field, dir: "asc" }], limit: 500 },
+    { calculations: [...calculations] },
+  );
   return useQuery({
-    queryKey: ["values", modelId, field],
+    queryKey: ["values", modelId, field, spec.calculations ?? null],
     enabled,
     staleTime: 5 * 60_000,
     queryFn: async ({ signal }) => {
-      const r = await api.runQuery(
-        modelId,
-        { dimensions: [field], sort: [{ field, dir: "asc" }], limit: 500 },
-        { signal },
-      );
+      const r = await api.runQuery(modelId, spec, { signal });
       return {
         values: r.rows.map((row) => row[0] ?? null).filter((v): v is FilterValue => v !== null),
         more: r.truncated,
@@ -266,7 +275,10 @@ export function FilterDialog({
   allowPrompt: boolean;
   onSave: (f: ReportFilter) => void;
 }) {
-  const field = (fields ?? fieldIndex(model)).get(initial.field);
+  const calcs = useReportCalculations();
+  const field = (fields ?? reportFieldIndex(model, { calculations: [...calcs] })).get(
+    initial.field,
+  );
   const [f, setF] = useState<ReportFilter>(initial);
   if (!field) return null;
   const isPrompt = !!f.prompt;
@@ -422,12 +434,13 @@ export function FilterZone({
   onChange: (filters: ReportFilter[]) => void;
   problems?: Map<string, string>;
 }) {
+  const calcs = useReportCalculations();
   const [editing, setEditing] = useState<{ index: number; filter: ReportFilter } | null>(null);
   const [over, setOver] = useState(false);
   const [flash, setFlash] = useFlash();
   const start = (ref: FieldRef | null) => {
     if (!ref) return;
-    const f = resolveField(ref, model);
+    const f = resolveField(ref, model, calcs);
     if (!f) return;
     if (f.role === "measure" && !measures.includes(f.id)) {
       setFlash(measureRefusal);

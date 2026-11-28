@@ -1,6 +1,7 @@
 import {
   AGGREGATIONS,
   BlockSchema,
+  CalculationSchema,
   DIMENSION_KINDS,
   DimensionSchema,
   FREE_MAX_H,
@@ -40,7 +41,12 @@ const fieldInfo = z.object({
 });
 export const fieldResults = z.array(
   z.discriminatedUnion("role", [
-    fieldInfo.extend({ role: z.literal("dimension"), item: DimensionSchema }),
+    fieldInfo.extend({
+      role: z.literal("dimension"),
+      // A calculation's item has no column.
+      item: DimensionSchema.extend({ column: z.string() }),
+      calculation: CalculationSchema.optional(),
+    }),
     fieldInfo.extend({
       role: z.literal("measure"),
       item: MeasureSchema,
@@ -49,6 +55,7 @@ export const fieldResults = z.array(
       aggregations: z.array(z.enum(AGGREGATIONS)),
       aggregation: z.enum(AGGREGATIONS),
       dimension: DimensionSchema.optional(),
+      calculation: CalculationSchema.optional(),
     }),
   ]),
 );

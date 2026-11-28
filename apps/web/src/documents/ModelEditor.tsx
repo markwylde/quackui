@@ -1,8 +1,11 @@
 import { kindOfType, type SourceCatalogs, validate } from "@quackui/catalog/validate";
+import { baseId, referencedIds } from "@quackui/formula";
 import {
   AGGREGATIONS,
   aggregationsFor,
   type BindingStamp,
+  CALC_LIMITS,
+  type Calculation,
   type Catalog,
   DIMENSION_KINDS,
   type Dimension,
@@ -32,6 +35,7 @@ import {
   PanelRight,
   RefreshCw,
   Save,
+  SquareFunction,
   Table2,
   Tag,
   Trash2,
@@ -49,6 +53,7 @@ import { CommandError } from "@/browser/commands";
 import { useModelCommands } from "@/browser/model";
 import { OverlapAlert, overlapsOf } from "@/components/access/RowSecurityDialog";
 import { AddPanel, SourcesPanel } from "@/components/model/AddPanels";
+import { CalculationEditor } from "@/components/model/CalculationEditor";
 import { catalogColumns, removeAlias, removeTable } from "@/components/model/edit";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -218,6 +223,7 @@ export function ModelEditor({
   const [filter, setFilter] = useState<Filter>("check");
   const [selected, setSelected] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState("properties");
+  const [editingCalc, setEditingCalc] = useState<Calculation | "new" | null>(null);
   const [serverProblems, setServerProblems] = useState<Problem[]>([]);
   const [sourceConflict, setSourceConflict] = useState<SourceChange[]>([]);
   const [versionConflict, setVersionConflict] = useState(false);
@@ -581,6 +587,7 @@ export function ModelEditor({
     );
   const accept = (id: string) =>
     setDef({
+      ...def,
       tables: markReviewed(def.tables, id),
       dimensions: markReviewed(def.dimensions, id),
       measures: markReviewed(def.measures, id),
@@ -1004,6 +1011,20 @@ export function ModelEditor({
             ),
           },
           {
+            id: "calculations",
+            label: "Calculations",
+            count: def.calculations?.length ?? 0,
+            content: (
+              <ModelCalculations
+                def={def}
+                problemsFor={problemsFor}
+                onChange={setDef}
+                editing={editingCalc}
+                setEditing={setEditingCalc}
+              />
+            ),
+          },
+          {
             id: "model",
             label: "Model",
             content: (
@@ -1289,6 +1310,106 @@ export function ModelEditor({
         </div>
       </div>
     </>
+  );
+}
+
+/** The model's calculations: list, problems, and create, edit or delete (admins only). */
+function ModelCalculations({
+  def,
+  problemsFor,
+  onChange,
+  editing,
+  setEditing,
+}: {
+  def: ModelDefinition;
+  problemsFor: (id: string) => string[];
+  onChange: (d: ModelDefinition) => void;
+  editing: Calculation | "new" | null;
+  setEditing: (c: Calculation | "new" | null) => void;
+}) {
+  const calcs = def.calculations ?? [];
+  const put = (c: Calculation) => {
+    const next = calcs.some((x) => x.id === c.id)
+      ? calcs.map((x) => (x.id === c.id ? c : x))
+      : [...calcs, c];
+    if (next.length > CALC_LIMITS.modelCalculations)
+      return `A model can have at most ${CALC_LIMITS.modelCalculations} calculations`;
+    onChange({ ...def, calculations: next });
+    return undefined;
+  };
+  const remove = (c: Calculation) => {
+    const users = calcs.filter(
+      (x) => x.id !== c.id && referencedIds(x.formula).some((r) => baseId(r) === c.id),
+    );
+    if (users.length) return `${c.label} is used by ${users.map((u) => u.label).join(", ")}`;
+    const rest = calcs.filter((x) => x.id !== c.id);
+    const { calculations: _old, ...without } = def;
+    onChange(rest.length ? { ...def, calculations: rest } : without);
+    return undefined;
+  };
+  const [refused, setRefused] = useState<string>();
+  return (
+    <div>
+      {editing && (
+        <CalculationEditor
+          model={def}
+          scope="model"
+          initial={editing === "new" ? undefined : editing}
+          onSave={put}
+          onClose={() => setEditing(null)}
+        />
+      )}
+      <PaneSection title="Calculations">
+        <div className="flex flex-col gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="self-start"
+            onClick={() => setEditing("new")}
+          >
+            <SquareFunction /> New calculation
+          </Button>
+          {refused && <Alert>{refused}</Alert>}
+          {calcs.length ? (
+            <ul aria-label="Model calculations" className="-mx-3">
+              {calcs.map((c) => {
+                const p = problemsFor(c.id);
+                return (
+                  <li key={c.id} className="flex items-center gap-1 px-3 py-1 hover:bg-hover">
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 truncate text-left text-xs"
+                      onClick={() => setEditing(c)}
+                      title={p[0]}
+                    >
+                      <span className={p.length ? "text-bad" : "text-fg"}>{c.label}</span>{" "}
+                      <span className="text-fg-4">{c.role}</span>
+                    </button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`Delete ${c.label}`}
+                      onClick={() => setRefused(remove(c))}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-xs text-fg-4">
+              No calculations yet. A calculation is a field defined by a formula over other fields.
+            </p>
+          )}
+          {calcs
+            .flatMap((c) => problemsFor(c.id))
+            .map((m) => (
+              <Alert key={m}>{m}</Alert>
+            ))}
+        </div>
+      </PaneSection>
+    </div>
   );
 }
 

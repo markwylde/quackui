@@ -101,6 +101,9 @@
   "Report editor and properties": [
     "reports.inspectDraft",
     "reports.fields",
+    "reports.checkFormula",
+    "reports.setCalculation",
+    "reports.deleteCalculation",
     "reports.setMetadata",
     "reports.applyEdits",
     "reports.save",

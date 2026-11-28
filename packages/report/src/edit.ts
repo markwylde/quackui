@@ -3,6 +3,8 @@ import {
   type Block,
   type BlockLayout,
   type BlockType,
+  CALC_LIMITS,
+  type Calculation,
   type ChartType,
   DEFAULT_TABLE_LIMIT,
   defaultChartConfig,
@@ -16,8 +18,17 @@ import {
   type ReportFilter,
   type TableColumn,
 } from "@quackui/shared";
-import { blockFields, tableFields, ZONE_LABEL, ZONE_ROLE, type Zone } from "./fields.ts";
+import {
+  blockFields,
+  type MeasureKinds,
+  reportFieldIndex,
+  tableFields,
+  ZONE_LABEL,
+  ZONE_ROLE,
+  type Zone,
+} from "./fields.ts";
 import { clampRect, compact, convertLayout, rectFits } from "./layout.ts";
+import { calculationProblems, fieldUses } from "./validate.ts";
 
 export type FieldRef = { kind: "dimension" | "measure" | "hierarchy"; id: string };
 export type ResolvedField = {
@@ -30,7 +41,22 @@ export type ResolvedField = {
 export const BLOCK_LIMIT_MESSAGE = `A report holds at most ${MAX_REPORT_BLOCKS} blocks`;
 
 /** A dragged or picked field as a model item id; hierarchies become their top level. */
-export function resolveField(ref: FieldRef, model: ModelDefinition): ResolvedField | null {
+export function resolveField(
+  ref: FieldRef,
+  model: ModelDefinition,
+  /** The report's own calculations, besides the model's. */
+  calculations: readonly Calculation[] = [],
+): ResolvedField | null {
+  const calc = [...(model.calculations ?? []), ...calculations].find((c) => c.id === ref.id);
+  if (calc) {
+    if (calc.role === "measure") return { id: calc.id, role: "measure" };
+    const kind = reportFieldIndex(model, { calculations: [...calculations] }).get(calc.id)?.kind;
+    return {
+      id: calc.id,
+      role: "dimension",
+      asMeasure: `${calc.id}~${kind === "number" ? "sum" : "count_distinct"}`,
+    };
+  }
   if (ref.kind === "hierarchy") {
     const top = model.hierarchies.find((h) => h.id === ref.id)?.levels[0];
     return top ? { id: top, role: "dimension" } : null;
@@ -387,7 +413,9 @@ export type Action =
   | { type: "layout"; id: string; rect: BlockLayout }
   | { type: "reportLayout"; mode?: LayoutMode; snap?: boolean }
   /** The report's time zone for period filters; undefined means UTC. */
-  | { type: "timeZone"; timeZone: string | undefined };
+  | { type: "timeZone"; timeZone: string | undefined }
+  /** The report's own calculations, as checked by `calculationEdit`. */
+  | { type: "calculations"; calculations: Calculation[] };
 
 /** Rects for a definition after one block moved or resized: compacted in grid mode. */
 function relayout(def: ReportDefinition, id: string, rect: BlockLayout): ReportDefinition {
@@ -456,6 +484,10 @@ export function reduce(def: ReportDefinition, a: Action): ReportDefinition {
       const { timeZone: _old, ...rest } = def;
       return a.timeZone ? { ...rest, timeZone: a.timeZone } : rest;
     }
+    case "calculations": {
+      const { calculations: _old, ...rest } = def;
+      return a.calculations.length ? { ...rest, calculations: a.calculations } : rest;
+    }
     case "reportLayout": {
       let next = def;
       if (a.mode && a.mode !== def.layout.mode) next = convertLayout(next, a.mode);
@@ -464,4 +496,63 @@ export function reduce(def: ReportDefinition, a: Action): ReportDefinition {
       return next;
     }
   }
+}
+
+/**
+ * Creates, replaces (`next` with an existing id) or deletes (`next` null) a report calculation.
+ * Refused, with the uses, when deleting one in use or changing the role or result type of one
+ * in use; refused when the new formula has a problem, so a draft never holds an invalid one.
+ */
+export function calculationEdit(
+  def: ReportDefinition,
+  model: ModelDefinition,
+  id: string,
+  next: Calculation | null,
+  kinds?: MeasureKinds,
+): { ok: true; calculations: Calculation[] } | { ok: false; message: string; uses: string[] } {
+  const current = def.calculations ?? [];
+  const before = reportFieldIndex(model, def, kinds);
+  const label = (x: string) => before.get(x)?.label ?? x;
+  const calculations = next
+    ? current.some((c) => c.id === id)
+      ? current.map((c) => (c.id === id ? next : c))
+      : [...current, next]
+    : current.filter((c) => c.id !== id);
+  const uses = fieldUses(def, id, label);
+  const old = before.get(id);
+  if (!next) {
+    if (uses.length)
+      return {
+        ok: false,
+        message: `${label(id)} is used by ${uses.join(", ")}; remove those uses first`,
+        uses,
+      };
+    return { ok: true, calculations };
+  }
+  if (calculations.length > CALC_LIMITS.reportCalculations)
+    return {
+      ok: false,
+      message: `A report can have at most ${CALC_LIMITS.reportCalculations} calculations`,
+      uses: [],
+    };
+  const after = reportFieldIndex(model, { calculations }, kinds);
+  const checked = after.check(next.id);
+  if (!checked?.ok)
+    return {
+      ok: false,
+      message: checked?.error.message ?? "This calculation can't be used",
+      uses: [],
+    };
+  const problem = calculationProblems({ calculations }, model, after).find(
+    (p) => p.itemId === next.id,
+  );
+  if (problem) return { ok: false, message: problem.message, uses: [] };
+  const now = after.get(next.id);
+  if (old && now && uses.length && (old.role !== now.role || old.kind !== now.kind))
+    return {
+      ok: false,
+      message: `${label(id)} is used by ${uses.join(", ")}, so its role and result type can't change`,
+      uses,
+    };
+  return { ok: true, calculations };
 }
