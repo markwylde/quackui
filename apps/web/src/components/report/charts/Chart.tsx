@@ -279,6 +279,8 @@ export function Chart({
       className="flex h-full min-h-40 flex-col"
       style={palette ? { backgroundColor: palette.background, color: palette.text } : undefined}
     >
+      {/* Chart options still resolving: a printout waits for the final drawing. */}
+      {resolutionInput && !resolution && <span data-print-pending="" hidden />}
       {data.categories.length === 0 ? (
         <p className="py-8 text-center text-sm text-stone-400">No data</p>
       ) : resolution?.ok === false ? (
@@ -324,7 +326,7 @@ export function Chart({
           aria-expanded={showData}
           aria-controls={dataId}
           onClick={() => setShowData((shown) => !shown)}
-          className="mx-3 my-1 w-fit text-xs text-duck-700 underline"
+          className="print-hide mx-3 my-1 w-fit text-xs text-duck-700 underline"
         >
           {showData ? "Hide chart data" : "Show chart data"}
         </button>

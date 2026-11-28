@@ -33,6 +33,7 @@ import {
   ReportCalculations,
   useReportCalculations,
 } from "@/components/report/calculations-context";
+import { ContextMenu, type MenuState } from "@/components/report/canvas/ContextMenu";
 import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { ValuesInput } from "@/components/report/filters";
 import { REPORTS_KEY, reportKey, useLabels, useReportWithModel } from "@/components/report/hooks";
@@ -76,6 +77,7 @@ import { useDoc } from "@/shell/slots";
 import { useWorkspace, useWorkspaceState } from "@/shell/workspace";
 import { ReportEditing } from "./ReportEditing";
 import { type BottomTab, ReportBottomPane } from "./ReportPanes";
+import { useReportExport } from "./reportExport";
 
 const PARAM = (id: string) => `p.${id}`;
 const CANT_EDIT = new ApiError(403, "forbidden", "You can’t edit this report.");
@@ -262,6 +264,31 @@ function ReportReading({
     setPublication,
     blockName: (block) => blockTitle(block, label),
   });
+  const exporting = useReportExport({
+    docId: doc.id,
+    active: doc.active,
+    reportId: r.id,
+    title: r.name,
+    def,
+    savedDef: def,
+    model,
+    modelId: r.model.id,
+    answers,
+    drills,
+    refreshView: refresh.view,
+    qc,
+    label,
+    promptLabel,
+    blockName: (block) => blockTitle(block, label),
+    reading: true,
+  });
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const openBlockMenu = (b: (typeof def.blocks)[number], at: { x: number; y: number }) =>
+    setMenu({
+      ...at,
+      label: `${blockTitle(b, label)} actions`,
+      sections: [exporting.blockMenu(b)],
+    });
 
   const runNow = useMutation({
     mutationFn: () => {
@@ -408,6 +435,7 @@ function ReportReading({
             },
           ],
         },
+        { label: "Export", commands: exporting.commands },
         {
           label: "Keep",
           commands: [
@@ -505,6 +533,8 @@ function ReportReading({
             </Alert>
           )}
           {refresh.error && <Alert>{refresh.error}</Alert>}
+          {exporting.panel}
+          {exporting.printError && <Alert title="Couldn’t print">{exporting.printError}</Alert>}
           <ModelRowScopeNotice modelId={r.model.id} />
           <ViewDates label={label} active={activePeriods} />
           {ignored.length > 0 && (
@@ -532,6 +562,16 @@ function ReportReading({
                     }}
                     aria-label={blockTitle(b, label)}
                     className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      openBlockMenu(b, { x: e.clientX, y: e.clientY });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+                      e.preventDefault();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      openBlockMenu(b, { x: rect.left + 12, y: rect.top + 32 });
+                    }}
                   >
                     <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
                       {blockTitle(b, label)}
@@ -563,6 +603,7 @@ function ReportReading({
           )}
         </DocBody>
         {remove.error && <Alert>{"Couldn’t delete the report"}</Alert>}
+        {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
         {placing && (
           <ReportFolderDialog
             report={r}

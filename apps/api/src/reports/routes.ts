@@ -21,6 +21,7 @@ import {
   type ReportDefinition,
   ReportDefinitionReadSchema,
   type ReportDetail,
+  type ReportProblem,
   type ReportSummary,
   UpdateReportRequestSchema,
   unsupportedChart,
@@ -192,12 +193,20 @@ async function measureKinds(
     LEFT JOIN source_catalogs c ON c.source_id = b.source_id
     WHERE b.model_id = ${modelId} AND b.version = ${version}`;
   const byAlias = new Map(rows.map((r) => [r.alias, parseJson<Catalog>(r.catalog)]));
+  return measureKindsOf(model, (alias) => byAlias.get(alias));
+}
+
+/** Measure column kinds from source catalogs already at hand. */
+export function measureKindsOf(
+  model: ModelDefinition,
+  catalogOf: (alias: string) => Catalog | null | undefined,
+): MeasureKinds {
   const kinds: MeasureKinds = {};
   for (const ms of model.measures) {
     if (ms.column === null) continue;
-    const table = byAlias
-      .get(ms.table.alias)
-      ?.tables.find((t) => t.schema === ms.table.schema && t.name === ms.table.table);
+    const table = catalogOf(ms.table.alias)?.tables.find(
+      (t) => t.schema === ms.table.schema && t.name === ms.table.table,
+    );
     const col = table?.columns.find((c) => c.name === ms.column);
     if (col) kinds[ms.id] = kindOfType(col.type);
   }
@@ -224,9 +233,20 @@ async function checkAgainstModel(
   if (!model) throw new Error(`model ${modelId} has no current version`);
   const kinds = await measureKinds(tx, modelId, m.current_version, model);
   const problems = [
-    ...validateReport(def, model, kinds),
+    ...reportProblems(def, model, kinds),
     ...calculationChangeProblems(previous, def, model, kinds),
   ];
+  if (problems.length)
+    throw new HttpError(400, "invalid_report", "The report doesn't fit its model", { problems });
+}
+
+/** What keeps a definition from fitting a model version: fields and formulas, then chart options. */
+export function reportProblems(
+  def: ReportDefinition,
+  model: ModelDefinition,
+  kinds: MeasureKinds,
+): ReportProblem[] {
+  const problems = validateReport(def, model, kinds);
   const fields = reportFieldIndex(model, def, kinds);
   for (const block of def.blocks) {
     if (block.type !== "chart" || !block.chartConfig?.overrides) continue;
@@ -244,8 +264,7 @@ async function checkAgainstModel(
       });
     }
   }
-  if (problems.length)
-    throw new HttpError(400, "invalid_report", "The report doesn't fit its model", { problems });
+  return problems;
 }
 
 /** Holds a folder row so it can't be deleted until this transaction ends. */

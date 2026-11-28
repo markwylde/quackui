@@ -30,8 +30,9 @@ type Handler = (req: {
   body: unknown;
 }) =>
   | { status?: number; body?: unknown }
+  | Response
   | undefined
-  | Promise<{ status?: number; body?: unknown } | undefined>;
+  | Promise<{ status?: number; body?: unknown } | Response | undefined>;
 
 /** Install a fake fetch that routes "METHOD /path" to handlers; records calls. */
 export function mockApi(handlers: Record<string, Handler | { status?: number; body?: unknown }>) {
@@ -44,6 +45,8 @@ export function mockApi(handlers: Record<string, Handler | { status?: number; bo
     calls.push(call);
     const h = handlers[`${method} ${url.pathname}`];
     const out = typeof h === "function" ? await h(call) : h;
+    // A handler may answer with a raw response (a file download, custom headers).
+    if (out instanceof Response) return out;
     if (!out)
       return new Response(JSON.stringify({ error: { code: "not_found", message: "Not found" } }), {
         status: 404,

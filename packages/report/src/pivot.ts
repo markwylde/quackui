@@ -75,6 +75,8 @@ export function pivot(
     colTotals?: QueryResult;
     grand?: QueryResult;
   },
+  /** Exports lift the display cap on column combinations. */
+  opts: { maxColumns?: number } = {},
 ): Grid {
   const { main } = results;
   const at = indexer(main);
@@ -94,7 +96,7 @@ export function pivot(
     colMap.set(key(c), c);
   }
   const allCols = [...colMap.values()].sort(compareTuples);
-  const colKeys = allCols.slice(0, MAX_CROSSTAB_COLUMNS);
+  const colKeys = allCols.slice(0, opts.maxColumns ?? MAX_CROSSTAB_COLUMNS);
   const cells = lookup(main, [...block.rows, ...block.columns], block.measures);
   // Max rows cuts what is shown; the totals queries still cover every row.
   const rowKeys = block.limit !== undefined ? allRows.slice(0, block.limit) : allRows;

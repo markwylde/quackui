@@ -1,0 +1,10 @@
+body {
+  font-family: sans-serif;
+  color: #111;
+  background: #fff;
+}
+td,
+th {
+  border: 1px solid #ccc;
+  padding: 4px;
+}

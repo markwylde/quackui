@@ -35,7 +35,7 @@ export type SourcesApp = TestApp & { dataDir: string; uploadsDir: string; admin:
 export async function startSourcesApp(
   env: Record<string, string> = {},
   withSamples = true,
-  opts: { jobs?: boolean } = {},
+  opts: Parameters<typeof startApp>[1] = {},
 ): Promise<SourcesApp> {
   const root = mkdtempSync(join(tmpdir(), "quackui-api-data-"));
   const dataDir = join(root, "data");

@@ -1108,6 +1108,8 @@ describe.skipIf(!hasDb)("access control", () => {
       "GET /api/runs/:id": { kind: "item", role: "viewer" },
       "GET /api/runs/:id/results": { kind: "item", role: "viewer" },
       "POST /api/runs/:id/cancel": { kind: "item", role: "viewer" },
+      "POST /api/reports/:id/export": { kind: "item", role: "viewer", body: { format: "xlsx" } },
+      "POST /api/runs/:id/export": { kind: "item", role: "viewer", body: { format: "xlsx" } },
       "POST /api/schedules/preview": { kind: "open" },
       "PUT /api/schedules/:id": { kind: "item", role: "editor", body: sched },
       "DELETE /api/schedules/:id": { kind: "item", role: "editor" },

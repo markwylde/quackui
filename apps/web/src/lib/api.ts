@@ -11,7 +11,10 @@ import {
   type CreateUserRequest,
   type DraftRequest,
   DraftResponseSchema,
+  decodeExportNotices,
   defaultDefinition,
+  EXPORT_NOTICES_HEADER,
+  type ExportNotice,
   FolderGrantsResponseSchema,
   FolderListResponseSchema,
   FolderResponseSchema,
@@ -39,11 +42,13 @@ import {
   type QuerySpecInput,
   type RefreshModelRequest,
   RefreshModelResponseSchema,
+  type ReportExportRequest,
   ReportListResponseSchema,
   ReportResponseSchema,
   RowPreviewResponseSchema,
   RowSecurityResponseSchema,
   type RunAnswers,
+  type RunExportRequest,
   RunListResponseSchema,
   RunResponseSchema,
   RunResultsResponseSchema,
@@ -101,25 +106,72 @@ async function request<S extends z.ZodType>(
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     signal: init.signal,
   });
-  if (!res.ok) {
-    let code = "error";
-    let message = `Request failed (${res.status})`;
-    let details: unknown;
-    try {
-      const body = (await res.json()) as {
-        error?: { code?: string; message?: string; details?: unknown };
-      };
-      code = body.error?.code ?? code;
-      message = body.error?.message ?? message;
-      details = body.error?.details;
-    } catch {
-      // non-JSON error body
-    }
-    if (res.status === 401 && !init.silent401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
-    throw new ApiError(res.status, code, message, details);
-  }
+  if (!res.ok) throw await responseError(res, init.silent401);
   if (!schema || res.status === 204) return undefined as z.infer<S>;
   return schema.parse(await res.json());
+}
+
+/** The `ApiError` for a failed response (`{error: {code, message, details}}`). */
+async function responseError(res: Response, silent401 = false): Promise<ApiError> {
+  let code = "error";
+  let message = `Request failed (${res.status})`;
+  let details: unknown;
+  try {
+    const body = (await res.json()) as {
+      error?: { code?: string; message?: string; details?: unknown };
+    };
+    code = body.error?.code ?? code;
+    message = body.error?.message ?? message;
+    details = body.error?.details;
+  } catch {
+    // non-JSON error body
+  }
+  // A busy server says when to try again.
+  const retry = Number(res.headers.get("retry-after"));
+  if (Number.isFinite(retry) && retry > 0)
+    details = { ...(typeof details === "object" && details ? details : {}), retryAfter: retry };
+  if (res.status === 401 && !silent401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  return new ApiError(res.status, code, message, details);
+}
+
+/** A file the API produced: its bytes, the name it gave and any warnings. */
+export type ExportedFile = { blob: Blob; fileName: string; notices: ExportNotice[] };
+
+/** The file name from a `Content-Disposition` header, preferring the UTF-8 `filename*`. */
+export function dispositionFileName(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const star = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(header);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ""));
+    } catch {
+      // fall through to the ASCII name
+    }
+  }
+  const plain = /filename\s*=\s*("([^"]*)"|[^;]+)/.exec(header);
+  const name = plain?.[2] ?? plain?.[1]?.trim();
+  return name || fallback;
+}
+
+async function exportFile(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<ExportedFile> {
+  const res = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) throw await responseError(res);
+  const format = (body as { format?: string }).format ?? "file";
+  return {
+    blob: await res.blob(),
+    fileName: dispositionFileName(res.headers.get("content-disposition"), `export.${format}`),
+    notices: decodeExportNotices(res.headers.get(EXPORT_NOTICES_HEADER)),
+  };
 }
 
 export const MODEL_VERSION = ModelVersionSchema;
@@ -314,6 +366,12 @@ export const api = {
   getRun: async (id: string) => (await request(`/api/runs/${id}`, RunResponseSchema)).run,
   getRunResults: async (id: string) =>
     (await request(`/api/runs/${id}/results`, RunResultsResponseSchema)).results,
+  /** A live report's data as a file (unsaved edits, prompt answers and drill included). */
+  exportReport: (id: string, body: ReportExportRequest, signal?: AbortSignal) =>
+    exportFile(`/api/reports/${id}/export`, body, signal),
+  /** A finished run's stored results as a file. */
+  exportRun: (id: string, body: RunExportRequest, signal?: AbortSignal) =>
+    exportFile(`/api/runs/${id}/export`, body, signal),
   cancelRun: async (id: string) =>
     (await request(`/api/runs/${id}/cancel`, RunResponseSchema, { method: "POST" })).run,
 

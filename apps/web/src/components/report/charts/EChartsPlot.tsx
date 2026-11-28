@@ -321,6 +321,8 @@ export default function EChartsPlot({
 
   const apply = useRef((chart: EChartsType, option: EChartsCoreOption, map?: ResolvedChartMap) => {
     const nextSignature = interactionSignature(option);
+    // Drawing until ECharts says it has finished (the print page waits for this).
+    if (host.current) host.current.dataset.chartState = "drawing";
     chart.setOption(withMapNames(option, map), { notMerge: true });
     if (current.current.keyboardInteractions && nextSignature === priorSignature.current) {
       preserveControls(chart, priorControls.current, chartControls(chart));
@@ -357,6 +359,7 @@ export default function EChartsPlot({
     setError(failure);
   });
   const recordError = useRef((cause: unknown) => {
+    if (host.current) host.current.dataset.chartState = "failed";
     instance.current?.dispose();
     instance.current = null;
     recordResult.current(cause instanceof ChartWorkError ? cause.message : "");
@@ -428,6 +431,9 @@ export default function EChartsPlot({
           current.current.onSeriesClick?.(event, () => chart.getOption()),
         );
         chart.on("contextmenu", "series", (event) => current.current.onSeriesContextMenu?.(event));
+        chart.on("finished", () => {
+          if (instance.current === chart) element.dataset.chartState = "drawn";
+        });
         chart.on("legendselectchanged", () => updateControls.current(chart));
         chart.on("datazoom", () => updateControls.current(chart));
         chart.on("timelinechanged", (event) => {
@@ -488,6 +494,7 @@ export default function EChartsPlot({
         <div
           ref={host}
           data-chart-renderer={renderer}
+          data-chart-state="drawing"
           aria-hidden
           className={failed ? "invisible absolute inset-0" : "absolute inset-0"}
         />
