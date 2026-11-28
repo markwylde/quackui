@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { ConfigError, loadConfig } from "../src/config.ts";
 
 test("defaults work with an empty environment", () => {
@@ -53,4 +53,96 @@ test("query limits have defaults and are validated", () => {
   expect(loadConfig({ QUACKUI_QUERY_CACHE_TTL_MIN: "0" }).query.cacheTtlMs).toBe(0);
   expect(() => loadConfig({ QUACKUI_QUERY_CONCURRENCY: "0" })).toThrow(/QUACKUI_QUERY_CONCURRENCY/);
   expect(() => loadConfig({ QUACKUI_QUERY_MEMORY_MB: "10" })).toThrow(/QUACKUI_QUERY_MEMORY_MB/);
+});
+
+describe("single sign-on settings", () => {
+  const sso = {
+    QUACKUI_PUBLIC_URL: "https://bi.example.com",
+    QUACKUI_OIDC_ISSUER: "https://idp.example.com/realms/main",
+    QUACKUI_OIDC_CLIENT_ID: "quackui",
+    QUACKUI_OIDC_CLIENT_SECRET: "super-secret-value",
+  };
+
+  test("off when no OIDC settings are present", () => {
+    const c = loadConfig({});
+    expect(c.oidc).toBeNull();
+    expect(c.passwordLogin).toBe("all");
+  });
+
+  test("complete settings with defaults", () => {
+    const c = loadConfig(sso);
+    expect(c.oidc).toMatchObject({
+      issuer: "https://idp.example.com/realms/main",
+      clientId: "quackui",
+      scopes: "openid email profile",
+      label: "Sign in with SSO",
+      allowedDomains: [],
+      groupsClaim: "groups",
+      groupMap: {},
+      sessionMaxHours: 24,
+      allowHttp: false,
+      redirectUri: "https://bi.example.com/api/auth/oidc/callback",
+    });
+  });
+
+  test("parses domains, the group map and the password policy", () => {
+    const c = loadConfig({
+      ...sso,
+      QUACKUI_OIDC_ALLOWED_DOMAINS: "Example.com, corp.example.org",
+      QUACKUI_OIDC_GROUP_MAP: '{"fin":"Finance","sales":["Sales","Everyone"]}',
+      QUACKUI_OIDC_SESSION_MAX_HOURS: "8",
+      QUACKUI_PASSWORD_LOGIN: "admins",
+    });
+    expect(c.oidc?.allowedDomains).toEqual(["example.com", "corp.example.org"]);
+    expect(c.oidc?.groupMap).toEqual({ fin: ["Finance"], sales: ["Sales", "Everyone"] });
+    expect(c.oidc?.sessionMaxHours).toBe(8);
+    expect(c.passwordLogin).toBe("admins");
+  });
+
+  test("partial settings fail naming the missing setting", () => {
+    const { QUACKUI_OIDC_CLIENT_SECRET: _s, ...noSecret } = sso;
+    expect(() => loadConfig(noSecret)).toThrow(/QUACKUI_OIDC_CLIENT_SECRET/);
+    const { QUACKUI_PUBLIC_URL: _p, ...noUrl } = sso;
+    expect(() => loadConfig(noUrl)).toThrow(/QUACKUI_PUBLIC_URL/);
+    expect(() => loadConfig({ QUACKUI_OIDC_GROUP_MAP: "{}" })).toThrow(/QUACKUI_OIDC_ISSUER/);
+  });
+
+  test("invalid settings fail without revealing the secret", () => {
+    const bad = [
+      { QUACKUI_OIDC_ISSUER: "http://idp.example.com" },
+      { QUACKUI_OIDC_GROUP_MAP: "not json" },
+      { QUACKUI_OIDC_GROUP_MAP: '{"a": 1}' },
+      { QUACKUI_OIDC_SCOPES: "email profile" },
+      { QUACKUI_OIDC_ALLOWED_DOMAINS: "@example.com" },
+      { QUACKUI_OIDC_SESSION_MAX_HOURS: "0" },
+      { QUACKUI_OIDC_ISSUER: "https://idp.example.com/.well-known/openid-configuration" },
+      { QUACKUI_OIDC_ALLOWED_DOMAINS: " , ," },
+    ];
+    for (const b of bad) {
+      let message = "";
+      try {
+        loadConfig({ ...sso, ...b });
+      } catch (err) {
+        expect(err).toBeInstanceOf(ConfigError);
+        message = (err as Error).message;
+      }
+      expect(message).toContain(Object.keys(b)[0] as string);
+      expect(message).not.toContain("super-secret-value");
+    }
+  });
+
+  test("a plain-HTTP issuer needs the test-only switch", () => {
+    const c = loadConfig({
+      ...sso,
+      QUACKUI_OIDC_ISSUER: "http://oidc:9000",
+      QUACKUI_OIDC_ALLOW_HTTP: "true",
+    });
+    expect(c.oidc?.allowHttp).toBe(true);
+  });
+
+  test("limiting password sign-in needs SSO", () => {
+    expect(() => loadConfig({ QUACKUI_PASSWORD_LOGIN: "admins" })).toThrow(
+      /QUACKUI_PASSWORD_LOGIN/,
+    );
+  });
 });

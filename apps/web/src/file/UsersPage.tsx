@@ -92,6 +92,12 @@ export function UsersPage() {
       ),
     },
     {
+      key: "signin",
+      label: "Sign-in",
+      width: "minmax(0,1fr)",
+      render: (u) => <Cell main={signInMethods(u)} />,
+    },
+    {
       key: "added",
       label: "Added",
       width: "minmax(0,1fr)",
@@ -142,6 +148,13 @@ export function UsersPage() {
   );
 }
 
+/** How an account can sign in, for the Users list. */
+export function signInMethods(u: User): string {
+  if (u.hasPassword && u.ssoLinked) return "Password, SSO";
+  if (u.ssoLinked) return "SSO only";
+  return u.hasPassword ? "Password" : "None";
+}
+
 function UserPreview({
   user,
   isYou,
@@ -190,7 +203,7 @@ function UserPreview({
           Change role
         </Button>
         <Button size="sm" variant="outline" onClick={() => setDialog("reset")}>
-          Reset password
+          {user.hasPassword ? "Reset password" : "Set password"}
         </Button>
         <Button
           size="sm"
@@ -211,6 +224,8 @@ function UserPreview({
           v={`${ROLE_LABEL[user.role]} · ${ROLE_HELP[user.role].toLowerCase()}`}
         />
         <PreviewRow k="Status" v={user.disabled ? "Disabled" : "Active"} />
+        <PreviewRow k="Password" v={user.hasPassword ? "Set" : "None (signs in with SSO)"} />
+        <PreviewRow k="Single sign-on" v={user.ssoLinked ? "Linked" : "Not linked"} />
         <PreviewRow k="Added" v={shortDate(user.createdAt)} />
       </PreviewSection>
       {dialog === "role" && <RoleDialog user={user} onClose={() => setDialog(null)} />}

@@ -19,6 +19,10 @@ export const UserSchema = z.object({
   role: RoleSchema,
   disabled: z.boolean(),
   mustChangePassword: z.boolean(),
+  /** False for accounts created by single sign-on until an admin sets a password. */
+  hasPassword: z.boolean(),
+  /** Linked to the configured single sign-on provider. */
+  ssoLinked: z.boolean(),
   createdAt: z.string(),
 });
 export type User = z.infer<typeof UserSchema>;
@@ -37,3 +41,37 @@ export const ChangePasswordRequestSchema = z.object({
   newPassword: PasswordSchema,
 });
 export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
+
+/** Sign-in methods the login page offers. */
+export const AuthOptionsResponseSchema = z.object({
+  /** "admins" when password sign-in is limited to admins. */
+  password: z.enum(["all", "admins"]),
+  sso: z.object({ label: z.string() }).nullable(),
+});
+export type AuthOptionsResponse = z.infer<typeof AuthOptionsResponseSchema>;
+
+export const OidcLinkRequestSchema = z.object({ currentPassword: z.string().min(1).max(1024) });
+export type OidcLinkRequest = z.infer<typeof OidcLinkRequestSchema>;
+
+/** Where the browser goes next to link at the provider. */
+export const OidcLinkResponseSchema = z.object({ url: z.string() });
+export type OidcLinkResponse = z.infer<typeof OidcLinkResponseSchema>;
+
+/**
+ * Outcomes of a single sign-on callback, sent as `/login?error=<code>` (sign-in) or
+ * `/account?sso=<code>` (linking). Provider text is never shown.
+ */
+export const SSO_ERROR_MESSAGES = {
+  failed: "Single sign-on failed. Try again.",
+  unavailable: "Single sign-on is unavailable right now. Try again later.",
+  refused:
+    "This account can’t sign in with single sign-on. Existing users can sign in with a password and link single sign-on from Account.",
+  unverified:
+    "Your identity provider didn’t confirm your email address, so QuackUI can’t sign you in.",
+  domain: "Your email address isn’t in a domain allowed to sign in to QuackUI.",
+  link_conflict:
+    "That single sign-on identity belongs to another account, or this account is already linked to a different one.",
+} as const;
+export type SsoErrorCode = keyof typeof SSO_ERROR_MESSAGES;
+export const isSsoErrorCode = (v: string | null): v is SsoErrorCode =>
+  v !== null && Object.hasOwn(SSO_ERROR_MESSAGES, v);

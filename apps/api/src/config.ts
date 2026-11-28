@@ -43,7 +43,41 @@ const ConfigSchema = z.object({
   QUACKUI_RUN_RETENTION: z.coerce.number().int().min(1).max(100_000).default(100),
   QUACKUI_RUN_TIMEOUT_S: z.coerce.number().int().min(10).max(86_400).default(3600),
   QUACKUI_RUN_MAX_MB: z.coerce.number().int().min(1).max(4096).default(25),
+  QUACKUI_OIDC_ISSUER: z.url().optional(),
+  QUACKUI_OIDC_CLIENT_ID: z.string().min(1).optional(),
+  QUACKUI_OIDC_CLIENT_SECRET: z.string().min(1).optional(),
+  QUACKUI_OIDC_SCOPES: z.string().default("openid email profile"),
+  QUACKUI_OIDC_LABEL: z.string().trim().min(1).max(80).default("Sign in with SSO"),
+  QUACKUI_OIDC_ALLOWED_DOMAINS: z.string().optional(),
+  QUACKUI_OIDC_GROUPS_CLAIM: z.string().trim().min(1).default("groups"),
+  QUACKUI_OIDC_GROUP_MAP: z.string().optional(),
+  QUACKUI_OIDC_SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(8760).default(24),
+  /** Test-only: allow a plain-HTTP issuer (and endpoints) for a provider on a private test network. */
+  QUACKUI_OIDC_ALLOW_HTTP: bool.default(false),
+  QUACKUI_PASSWORD_LOGIN: z.enum(["all", "admins"]).default("all"),
 });
+
+const GroupMapSchema = z.record(
+  z.string().min(1),
+  z.union([z.string().trim().min(1), z.array(z.string().trim().min(1))]),
+);
+
+export type OidcConfig = {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  scopes: string;
+  label: string;
+  /** Lower-case domains; empty means any. */
+  allowedDomains: string[];
+  groupsClaim: string;
+  /** Claim value → QuackUI group names. */
+  groupMap: Record<string, string[]>;
+  sessionMaxHours: number;
+  allowHttp: boolean;
+  /** `<public URL>/api/auth/oidc/callback`. */
+  redirectUri: string;
+};
 
 export type RunConfig = {
   concurrency: number;
@@ -81,6 +115,9 @@ export type Config = {
   maxUploadBytes: number;
   query: QueryConfig;
   runs: RunConfig;
+  /** Single sign-on, or null when not configured. */
+  oidc: OidcConfig | null;
+  passwordLogin: "all" | "admins";
 };
 
 export class ConfigError extends Error {}
@@ -96,6 +133,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new ConfigError(`Invalid configuration:\n${lines.join("\n")}`);
   }
   const c = parsed.data;
+  const oidc = parseOidc(c);
+  if (c.QUACKUI_PASSWORD_LOGIN === "admins" && !oidc) {
+    throw new ConfigError(
+      "Invalid configuration:\n  QUACKUI_PASSWORD_LOGIN: 'admins' needs single sign-on (QUACKUI_OIDC_ISSUER, QUACKUI_OIDC_CLIENT_ID and QUACKUI_OIDC_CLIENT_SECRET)",
+    );
+  }
   return {
     port: c.PORT,
     databaseUrl: c.DATABASE_URL,
@@ -128,5 +171,94 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       timeoutMs: c.QUACKUI_RUN_TIMEOUT_S * 1000,
       maxBytes: c.QUACKUI_RUN_MAX_MB * 1024 * 1024,
     },
+    oidc,
+    passwordLogin: c.QUACKUI_PASSWORD_LOGIN,
+  };
+}
+
+function parseOidc(c: z.infer<typeof ConfigSchema>): OidcConfig | null {
+  const fail = (key: string, msg: string) => {
+    throw new ConfigError(`Invalid configuration:\n  ${key}: ${msg}`);
+  };
+  const core = {
+    QUACKUI_OIDC_ISSUER: c.QUACKUI_OIDC_ISSUER,
+    QUACKUI_OIDC_CLIENT_ID: c.QUACKUI_OIDC_CLIENT_ID,
+    QUACKUI_OIDC_CLIENT_SECRET: c.QUACKUI_OIDC_CLIENT_SECRET,
+  };
+  const set = Object.entries(core).filter(([, v]) => v !== undefined);
+  const extras = ["QUACKUI_OIDC_ALLOWED_DOMAINS", "QUACKUI_OIDC_GROUP_MAP"] as const;
+  if (set.length === 0) {
+    const stray = extras.find((k) => c[k] !== undefined);
+    if (stray)
+      fail(
+        stray,
+        "needs QUACKUI_OIDC_ISSUER, QUACKUI_OIDC_CLIENT_ID and QUACKUI_OIDC_CLIENT_SECRET",
+      );
+    return null;
+  }
+  for (const [k, v] of Object.entries(core)) {
+    if (v === undefined) fail(k, "is required when single sign-on is configured");
+  }
+  if (!c.QUACKUI_PUBLIC_URL) fail("QUACKUI_PUBLIC_URL", "is required for single sign-on");
+  const issuer = c.QUACKUI_OIDC_ISSUER as string;
+  const issuerUrl = new URL(issuer);
+  // An issuer identifier, not a discovery document: openid-client skips its issuer check for
+  // the latter, and identities and sessions are keyed by this value.
+  if (issuerUrl.pathname.includes("/.well-known/") || issuerUrl.search || issuerUrl.hash) {
+    fail("QUACKUI_OIDC_ISSUER", "must be the issuer identifier, not a discovery document URL");
+  }
+  if (
+    issuerUrl.protocol !== "https:" &&
+    !(c.QUACKUI_OIDC_ALLOW_HTTP && issuerUrl.protocol === "http:")
+  ) {
+    fail("QUACKUI_OIDC_ISSUER", "must use https");
+  }
+  if (!c.QUACKUI_OIDC_SCOPES.split(/\s+/).includes("openid")) {
+    fail("QUACKUI_OIDC_SCOPES", "must include openid");
+  }
+  const allowedDomains = (c.QUACKUI_OIDC_ALLOWED_DOMAINS ?? "")
+    .split(",")
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+  if (c.QUACKUI_OIDC_ALLOWED_DOMAINS !== undefined && allowedDomains.length === 0) {
+    fail("QUACKUI_OIDC_ALLOWED_DOMAINS", "lists no domains");
+  }
+  for (const d of allowedDomains) {
+    if (!/^[a-z0-9.-]+$/.test(d) || d.startsWith(".")) {
+      fail("QUACKUI_OIDC_ALLOWED_DOMAINS", `'${d}' is not a domain`);
+    }
+  }
+  let groupMap: Record<string, string[]> = {};
+  if (c.QUACKUI_OIDC_GROUP_MAP !== undefined) {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(c.QUACKUI_OIDC_GROUP_MAP);
+    } catch {
+      fail("QUACKUI_OIDC_GROUP_MAP", "must be a JSON object");
+    }
+    const parsed = GroupMapSchema.safeParse(raw);
+    if (!parsed.success) {
+      fail(
+        "QUACKUI_OIDC_GROUP_MAP",
+        "must map claim values to a group name or a list of group names",
+      );
+    } else {
+      groupMap = Object.fromEntries(
+        Object.entries(parsed.data).map(([k, v]) => [k, Array.isArray(v) ? v : [v]]),
+      );
+    }
+  }
+  return {
+    issuer,
+    clientId: c.QUACKUI_OIDC_CLIENT_ID as string,
+    clientSecret: c.QUACKUI_OIDC_CLIENT_SECRET as string,
+    scopes: c.QUACKUI_OIDC_SCOPES.trim(),
+    label: c.QUACKUI_OIDC_LABEL,
+    allowedDomains,
+    groupsClaim: c.QUACKUI_OIDC_GROUPS_CLAIM,
+    groupMap,
+    sessionMaxHours: c.QUACKUI_OIDC_SESSION_MAX_HOURS,
+    allowHttp: c.QUACKUI_OIDC_ALLOW_HTTP,
+    redirectUri: `${c.QUACKUI_PUBLIC_URL}/api/auth/oidc/callback`,
   };
 }

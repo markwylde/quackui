@@ -42,7 +42,8 @@ const side = z.enum(["left", "right", "bottom"]);
 const ref = z.string().regex(/^[a-zA-Z0-9_-]+$/);
 
 function workspaceMessages() {
-  return workspace.get()?.shell.user.mustChangePassword
+  const user = workspace.get()?.shell.user;
+  return user?.mustChangePassword && user.hasPassword
     ? [{ code: "password_change_required", page: "account" }]
     : [];
 }

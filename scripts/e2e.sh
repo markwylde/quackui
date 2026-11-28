@@ -5,6 +5,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export COMPOSE_PROJECT_NAME=quackui-e2e
+# The stack plus a stand-in identity provider for the single sign-on tests.
+export COMPOSE_FILE=docker-compose.yml:compose.e2e.yml
+export E2E_OIDC_PORT="${E2E_OIDC_PORT:-18081}"
 export QUACKUI_PORT="${E2E_PORT:-18080}"
 export QUACKUI_DATA_PATH=./.e2e-data
 export QUACKUI_SAMPLE_SCALE=small
