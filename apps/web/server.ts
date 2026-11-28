@@ -27,7 +27,38 @@ export type WebServerOptions = {
   /** Largest request body accepted (uploads); the API enforces the exact limit. */
   maxRequestBodySize?: number;
   queryBatchTimeoutS?: number;
+  /** The API's export time limit (`QUACKUI_EXPORT_TIMEOUT_S`); export routes wait a little longer. */
+  exportTimeoutS?: number;
 };
+
+/** Extra time the proxy allows past the API's own limit, so the API answers with its error first. */
+export const PROXY_TIMEOUT_MARGIN_S = 10;
+
+const BATCH_ROUTE = /^\/api\/models\/[^/]+\/query\/batch\/?$/;
+const EXPORT_ROUTE = /^\/api\/(reports|runs)\/[^/]+\/export\/?$/;
+
+/**
+ * How long the proxy waits for a long-running API route (batch queries and exports), in ms, or
+ * null for an ordinary request.
+ */
+export function longRouteTimeout(
+  method: string,
+  pathname: string,
+  opts: Pick<WebServerOptions, "queryBatchTimeoutS" | "exportTimeoutS"> = {},
+): number | null {
+  if (method !== "POST") return null;
+  if (BATCH_ROUTE.test(pathname))
+    return ((opts.queryBatchTimeoutS ?? 120) + PROXY_TIMEOUT_MARGIN_S) * 1000;
+  if (EXPORT_ROUTE.test(pathname))
+    return ((opts.exportTimeoutS ?? 120) + PROXY_TIMEOUT_MARGIN_S) * 1000;
+  return null;
+}
+
+/** A positive number of seconds from the environment, else the fallback. */
+export function secondsFromEnv(value: string | undefined, fallback: number): number {
+  const n = Number(value || fallback);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
 
 export const DEFAULT_MAX_UPLOAD_MB = 2048;
 
@@ -40,9 +71,7 @@ export function maxBodyFromEnv(env: Record<string, string | undefined> = process
 export function createWebServer(opts: WebServerOptions) {
   const staticRoot = resolve(opts.staticDir);
   const apiBase = opts.apiUrl.replace(/\/+$/, "");
-  const batchTimeout = ((opts.queryBatchTimeoutS ?? 120) + 10) * 1000;
-
-  async function proxy(req: Request, clientIp: string, batch: boolean): Promise<Response> {
+  async function proxy(req: Request, clientIp: string, long: number | null): Promise<Response> {
     const url = new URL(req.url);
     const headers = new Headers(req.headers);
     for (const h of HOP_BY_HOP) headers.delete(h);
@@ -60,7 +89,7 @@ export function createWebServer(opts: WebServerOptions) {
         redirect: "manual",
         signal: req.signal,
         decompress: false,
-        ...(batch ? { signal: req.signal, timeout: batchTimeout } : {}),
+        ...(long !== null ? { signal: req.signal, timeout: long } : {}),
       });
       const out = new Headers(upstream.headers);
       for (const h of ["connection", "keep-alive", "transfer-encoding"]) out.delete(h);
@@ -109,10 +138,10 @@ export function createWebServer(opts: WebServerOptions) {
     async fetch(req, server) {
       const url = new URL(req.url);
       if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-        const batch =
-          req.method === "POST" && /^\/api\/models\/[^/]+\/query\/batch\/?$/.test(url.pathname);
-        if (batch) server.timeout(req, 0);
-        return proxy(req, server.requestIP(req)?.address ?? "unknown", batch);
+        // Batch queries and exports can be quiet for longer than Bun's 10 s idle timeout.
+        const long = longRouteTimeout(req.method, url.pathname, opts);
+        if (long !== null) server.timeout(req, 0);
+        return proxy(req, server.requestIP(req)?.address ?? "unknown", long);
       }
       if (url.pathname === "/healthz") return new Response("ok");
       if (req.method !== "GET" && req.method !== "HEAD")
@@ -133,6 +162,7 @@ if (import.meta.main) {
     port: Number(process.env.PORT ?? 8080),
     maxRequestBodySize: maxBodyFromEnv(),
     queryBatchTimeoutS: Number(process.env.QUACKUI_QUERY_BATCH_TIMEOUT_S || 120),
+    exportTimeoutS: secondsFromEnv(process.env.QUACKUI_EXPORT_TIMEOUT_S, 120),
   });
   console.log(JSON.stringify({ msg: "web listening", port: server.port }));
 }

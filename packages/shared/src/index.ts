@@ -7,6 +7,7 @@ export * from "./chart-config.ts";
 export * from "./chart-option-safety";
 export * from "./chart-templates.ts";
 export * from "./errors.ts";
+export * from "./export.ts";
 export * from "./health.ts";
 export * from "./inference-identity.ts";
 export * from "./layout.ts";

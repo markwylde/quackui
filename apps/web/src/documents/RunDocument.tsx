@@ -1,8 +1,10 @@
 import {
   type Block,
+  type ExportFormat,
   isActiveRun,
   periodLabel,
   type QueryResult,
+  type RenderBlockData,
   type RunDetail,
   type RunPart,
   type RunQueryInfo,
@@ -12,17 +14,26 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Ban,
+  Download,
   FileBarChart2,
+  FileSpreadsheet,
+  FileText,
   History,
   Info,
   Loader2,
   PanelBottom,
   PanelRight,
+  Printer,
   RotateCw,
   XCircle,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useExportCommands } from "@/browser/export";
+import { useExports } from "@/components/export/exports";
+import { runPrintPayload } from "@/components/print/payloads";
+import { usePrint } from "@/components/print/print";
 import { BlockResultView, blockTitle } from "@/components/report/BlockView";
+import { ContextMenu, type MenuState } from "@/components/report/canvas/ContextMenu";
 import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { PeriodDates } from "@/components/report/periods";
 import { formatValue } from "@/components/report/results";
@@ -49,7 +60,7 @@ import {
   useForgetWhenGone,
 } from "@/shell/DocFrame";
 import { PaneEmpty, PaneSection, PaneSlot } from "@/shell/Pane";
-import { DocRibbon, type RibbonTab } from "@/shell/Ribbon";
+import { type Command, DocRibbon, type RibbonTab } from "@/shell/Ribbon";
 import { Status, type StatusTone } from "@/shell/Status";
 import { useDoc } from "@/shell/slots";
 import { useWorkspace, useWorkspaceState } from "@/shell/workspace";
@@ -81,6 +92,48 @@ function Note({
 }
 
 type RecordedResult = RunResultsResponse["results"][number];
+
+/** Why a block of a finished run has no stored data to export, or null when it has. */
+export function runBlockReason(
+  run: RunDetail,
+  block: Block,
+  queries: RunQueryInfo[],
+): string | null {
+  if (!queries.length)
+    return (
+      run.logs.find((l) => l.blockId === block.id)?.message ??
+      (run.status === "cancelled" ? "Not run: the run was cancelled" : "Not run")
+    );
+  const failed = queries.find((q) => q.status === "error");
+  if (failed) return `This block failed${failed.error ? `: ${failed.error}` : ""}`;
+  if (queries.some((q) => q.status === "running")) return "The run hasn’t finished";
+  if (queries.some((q) => q.status === "cancelled")) return "Stopped: the run was cancelled";
+  if (queries.some((q) => q.resultOmitted))
+    return "Its rows weren’t kept: the run reached its storage limit";
+  if (block.type === "chart" && block.unavailableChart)
+    return "This chart requires a compatible version of QuackUI";
+  return null;
+}
+
+/** A run block's recorded results for the print layout, or why it has none. */
+export function runBlockData(
+  run: RunDetail,
+  block: Block,
+  queries: RunQueryInfo[],
+  results: ReadonlyMap<number, RecordedResult>,
+): RenderBlockData {
+  const why =
+    block.type === "chart" && block.unavailableChart ? null : runBlockReason(run, block, queries);
+  if (why) return { status: "unavailable", message: `${why}.` };
+  const byPart: Partial<Record<RunPart, QueryResult>> = {};
+  for (const q of queries) {
+    const r = results.get(q.seq);
+    if (r?.blockId === block.id && r.part === q.part) byPart[q.part] = r.result;
+  }
+  if (!byPart.main)
+    return { status: "unavailable", message: "Recorded results are unavailable for this block." };
+  return { status: "ok", results: byPart };
+}
 
 /** What a block of a run shows: its snapshot, or why there isn't one. */
 function SnapshotBody({
@@ -283,6 +336,134 @@ export function RunDocument() {
   const byBlock = (bid: string) => r?.queries.filter((q) => q.blockId === bid) ?? [];
   const failedQueries = r?.queries.filter((q) => q.status === "error").length ?? 0;
 
+  // Export and Print work on a finished run's stored results.
+  const exports = useExports(r ? { kind: "run", id: r.id } : null);
+  const printer = usePrint();
+  const runReason = !r
+    ? "Loading…"
+    : active
+      ? "The run hasn’t finished"
+      : r.dataWithheld
+        ? "This run’s data isn’t shown to you"
+        : r.status === "skipped"
+          ? "The run was skipped"
+          : null;
+  const blockReason = (b: Block) => (r ? runBlockReason(r, b, byBlock(b.id)) : "Loading…");
+  const exportReason = (format: ExportFormat, blockId?: string): string | null => {
+    if (exports.blocked) return exports.blocked;
+    if (runReason) return runReason;
+    if (!r) return "Loading…";
+    if (!blockId)
+      return r.definition.blocks.some((b) => !blockReason(b)) ? null : "No block has stored data";
+    const block = r.definition.blocks.find((b) => b.id === blockId);
+    if (!block) return "That block isn’t in this run";
+    if (format === "pdf") return "PDF export is whole-report only";
+    return blockReason(block);
+  };
+  const exportFile = (format: ExportFormat, blockId?: string) => {
+    const block = blockId ? r?.definition.blocks.find((b) => b.id === blockId) : undefined;
+    return exports.start(format, blockId, block ? blockTitle(block, label) : undefined);
+  };
+  const runExport = (format: ExportFormat, blockId?: string) => () =>
+    void exportFile(format, blockId).catch(() => {});
+  const printReason = () =>
+    runReason ??
+    (printer.preparing
+      ? "Preparing the printout…"
+      : resultState === "loading"
+        ? "Loading results…"
+        : null);
+  const print = async () => {
+    if (!r) return;
+    await printer.print(() => {
+      // A chart this version can't draw prints its recorded data as a table, as on screen.
+      const definition = {
+        ...r.definition,
+        blocks: r.definition.blocks.map((b): Block => {
+          const main = results.data?.find((x) => x.blockId === b.id && x.part === "main")?.result;
+          return b.type === "chart" && b.unavailableChart && main
+            ? {
+                ...b,
+                type: "table",
+                columns: main.columns.map(({ id, label }) => ({ field: id, label })),
+              }
+            : b;
+        }),
+      };
+      return runPrintPayload(
+        { ...r, definition },
+        Object.fromEntries(
+          r.definition.blocks.map((b) => [b.id, runBlockData(r, b, byBlock(b.id), resultMap)]),
+        ),
+      );
+    });
+  };
+  useExportCommands(
+    doc.active
+      ? { docId: doc.id, kind: "run", reason: exportReason, exportFile, print, printReason }
+      : null,
+  );
+  const exportCommands: Command[] = [
+    {
+      id: "run.export",
+      label: "Export",
+      icon: Download,
+      keywords: "download excel xlsx pdf file",
+      disabled: exports.blocked ?? runReason,
+      menu: [
+        {
+          id: "run.export.xlsx",
+          label: "Excel workbook (.xlsx)",
+          icon: FileSpreadsheet,
+          disabled: exportReason("xlsx"),
+          run: runExport("xlsx"),
+        },
+        {
+          id: "run.export.pdf",
+          label: "PDF (.pdf)",
+          icon: FileText,
+          disabled: exportReason("pdf"),
+          run: runExport("pdf"),
+        },
+      ],
+    },
+    {
+      id: "run.print",
+      label: "Print",
+      icon: Printer,
+      disabled: printReason(),
+      run: () => void print().catch(() => {}),
+      keywords: "paper",
+    },
+  ];
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const openBlockMenu = (b: Block, at: { x: number; y: number }) => {
+    const why = exportReason("csv", b.id);
+    setMenu({
+      ...at,
+      label: `${blockTitle(b, label)} actions`,
+      sections: [
+        {
+          heading: "Export",
+          items: [
+            {
+              label: "Export as CSV",
+              disabled: !!why,
+              hint: why ?? undefined,
+              onSelect: runExport("csv", b.id),
+            },
+            {
+              label: "Export as Excel",
+              disabled: !!why,
+              hint: why ?? undefined,
+              onSelect: runExport("xlsx", b.id),
+            },
+          ],
+        },
+      ],
+    });
+  };
+
   const tabs: RibbonTab[] = [
     {
       id: "home",
@@ -314,6 +495,7 @@ export function RunDocument() {
             },
           ],
         },
+        { label: "Export", commands: exportCommands },
         {
           label: "Open",
           commands: [
@@ -396,6 +578,8 @@ export function RunDocument() {
           </Alert>
         )}
         {r.error && r.status !== "succeeded" && <Alert>{r.error}</Alert>}
+        {exports.panel}
+        {printer.error && <Alert title="Couldn’t print">{printer.error}</Alert>}
         {r.dataWithheld && (
           <RunDataWithheld onRunNow={again.isPending ? undefined : () => again.mutate()} />
         )}
@@ -436,6 +620,16 @@ export function RunDocument() {
                 <section
                   aria-label={blockTitle(b, label)}
                   className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openBlockMenu(b, { x: e.clientX, y: e.clientY });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+                    e.preventDefault();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    openBlockMenu(b, { x: rect.left + 12, y: rect.top + 32 });
+                  }}
                 >
                   <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
                     {blockTitle(b, label)}
@@ -546,6 +740,7 @@ export function RunDocument() {
         }
       />
       {body()}
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </>
   );
 }

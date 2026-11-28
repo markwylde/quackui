@@ -102,6 +102,7 @@ import { Status } from "@/shell/Status";
 import { DocSlot, useDoc } from "@/shell/slots";
 import { QatButton } from "@/shell/TitleBar";
 import { useWorkspace, useWorkspaceState } from "@/shell/workspace";
+import { useReportExport } from "./reportExport";
 
 /** Keys typed into a field belong to the field, not the editor. */
 const isTyping = (t: EventTarget | null) =>
@@ -473,6 +474,24 @@ export function ReportEditing({
       : null,
   );
 
+  const exporting = useReportExport({
+    docId: doc.id,
+    active: doc.active,
+    reportId,
+    title: name || initial.name,
+    def,
+    savedDef: saved.def,
+    model,
+    modelId: initial.model.id,
+    refreshView: refresh.view,
+    qc,
+    label,
+    promptLabel,
+    blockName: (block) => blockTitle(block, label),
+    blocked: problems.length ? `Fix ${plural(problems.length, "problem")} first` : null,
+    reading: false,
+  });
+
   const openMenu = (block: Block, at: { x: number; y: number }, column?: string) => {
     const isMeasure = (id: string) => fields.get(id)?.role === "measure";
     const sections: MenuState["sections"] = [];
@@ -567,6 +586,7 @@ export function ReportEditing({
         { label: "Remove", danger: true, onSelect: () => remove(block) },
       ],
     });
+    sections.push(exporting.blockMenu(block));
     setMenu({ ...at, label: `${blockTitle(block, label)} actions`, sections });
   };
 
@@ -656,6 +676,7 @@ export function ReportEditing({
           ],
         },
         { label: "Data", commands: [refresh.command] },
+        { label: "Export", commands: exporting.commands },
         {
           label: "Block",
           commands: [
@@ -1038,6 +1059,7 @@ export function ReportEditing({
         }}
       />
       {refresh.error && <Alert className="mx-6 mt-3">{refresh.error}</Alert>}
+      {exporting.panel && <div className="mx-6 mt-3 empty:hidden">{exporting.panel}</div>}
       {save.error && !(save.error instanceof ApiError && save.error.code === "stale_revision") && (
         <Alert className="mx-6 mt-3">
           {save.error instanceof ApiError ? save.error.message : "Couldn’t save the report"}

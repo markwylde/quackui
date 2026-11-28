@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Renderer fixture</title>
+    <link rel="stylesheet" href="/assets/fixture.css" />
+  </head>
+  <body>
+    <main id="root"></main>
+    <script>
+      // Stand-in for the web app's render page: the facts' "mode" picks what the test checks.
+      window.quackuiRender = async (p) => {
+        const mode = p.facts.find((f) => f.label === "mode")?.value || "plain";
+        const root = document.getElementById("root");
+        const h1 = document.createElement("h1");
+        h1.textContent = p.title;
+        root.append(h1);
+        if (mode === "fail") throw new Error("chart template exploded");
+        if (mode === "slow") return new Promise(() => {});
+        if (mode === "external") {
+          const img = document.createElement("img");
+          img.src = "http://example.com/x.png";
+          root.append(img);
+          await new Promise((r) => (img.onload = img.onerror = r));
+          await fetch("https://example.com/beacon").catch(() => {});
+          const p2 = document.createElement("p");
+          p2.textContent = "still rendered";
+          root.append(p2);
+        }
+        if (mode === "asset") {
+          const asset = p.assets.logo;
+          const img = document.createElement("img");
+          img.width = 200;
+          img.height = 200;
+          img.src = `data:${asset.type};base64,${asset.data}`;
+          root.append(img);
+          await img.decode();
+        }
+        if (mode === "long") {
+          const table = document.createElement("table");
+          table.innerHTML = "<thead><tr><th>Row</th><th>Value</th></tr></thead>";
+          const tbody = document.createElement("tbody");
+          for (let i = 1; i <= p.maxRows; i++) {
+            const tr = document.createElement("tr");
+            tr.innerHTML = `<td>${i}</td><td>Row ${i}</td>`;
+            tbody.append(tr);
+          }
+          table.append(tbody);
+          root.append(table);
+        }
+        await document.fonts.ready;
+      };
+    </script>
+  </body>
+</html>

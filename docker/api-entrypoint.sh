@@ -1,5 +1,6 @@
 #!/bin/sh
-# Prepare the only paths QuackUI writes (/data/samples, /uploads), then drop root.
+# Prepare the only paths QuackUI writes (/data/samples, /uploads) and the renderer token, then
+# drop root.
 # The run user defaults to the owner of the data folder, so a private (0700) host folder works
 # without configuration; QUACKUI_UID/QUACKUI_GID override it.
 set -eu
@@ -40,6 +41,30 @@ chown -R -P "$RUN_UID:$RUN_GID" "$SAMPLES_DIR" "$UPLOADS_DIR"
 if ! setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups -- \
   sh -c 'test -x "$1" && test -w "$2" && test -x "$2"' _ "$DATA_DIR" "$SAMPLES_DIR"; then
   fail "uid $RUN_UID cannot reach $SAMPLES_DIR (the data folder is owned by uid $DATA_UID and not traversable by others). Unset QUACKUI_UID/QUACKUI_GID to run as the folder's owner, set them to that owner, or chmod o+x the folder."
+fi
+
+# Shared token for the PDF renderer (design D3): readable by the API (owner) and the renderer
+# (group RENDERER_GID) only. Skipped when QUACKUI_RENDERER_TOKEN is set; both services then use it.
+if [ -z "${QUACKUI_RENDERER_TOKEN:-}" ]; then
+  TOKEN_FILE="${QUACKUI_RENDERER_TOKEN_FILE:-/run/quackui-renderer/token}"
+  TOKEN_DIR="$(dirname "$TOKEN_FILE")"
+  RENDERER_GID="${QUACKUI_RENDERER_GID:-10001}"
+  [ ! -L "$TOKEN_DIR" ] || fail "$TOKEN_DIR is a symbolic link; replace it with a real directory"
+  [ ! -L "$TOKEN_FILE" ] || rm -f "$TOKEN_FILE"
+  mkdir -p "$TOKEN_DIR"
+  chown "$RUN_UID:$RENDERER_GID" "$TOKEN_DIR"
+  chmod 0750 "$TOKEN_DIR"
+  # Keep a token that is already right; rotate one with the wrong owner, group or mode.
+  if [ ! -f "$TOKEN_FILE" ] || [ ! -s "$TOKEN_FILE" ] ||
+    [ "$(stat -c '%u:%g:%a' "$TOKEN_FILE")" != "$RUN_UID:$RENDERER_GID:440" ]; then
+    TMP_TOKEN="$TOKEN_DIR/.token.$$"
+    rm -f "$TMP_TOKEN"
+    (umask 0377 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$TMP_TOKEN")
+    chown "$RUN_UID:$RENDERER_GID" "$TMP_TOKEN"
+    chmod 0440 "$TMP_TOKEN"
+    mv -f "$TMP_TOKEN" "$TOKEN_FILE"
+    echo "quackui: wrote a new renderer token to $TOKEN_FILE" >&2
+  fi
 fi
 
 exec setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups -- "$@"

@@ -11,10 +11,12 @@ QuackUI is a self-hosted report builder on DuckDB. Users build semantic models o
 ```
 apps/api         Bun.serve HTTP API (auth, migrations, pg-boss, sample bootstrap)
 apps/web         Vite + React SPA, plus server.ts (Bun static server + /api proxy)
+apps/renderer    internal PDF renderer: headless Chromium drawing apps/web's render.html
 packages/shared  zod schemas and types for API contracts (used by api and web)
 packages/catalog DuckDB discovery, introspection, fingerprints, model inference and validation
 packages/query   query spec → multi-pass DuckDB SQL (pure; executed by apps/api/src/query)
 packages/report  report blocks → query specs, validation, drill, pivot and chart shaping (pure; api + web)
+packages/export  export documents and CSV/XLSX writers (pure; used by apps/api)
 packages/seed    deterministic DuckDB sample generators (library + CLI)
 packages/config  shared tsconfig base
 docker/          Dockerfiles and entrypoints

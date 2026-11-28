@@ -267,12 +267,16 @@ export function TemplateChart({
       className="flex h-full min-h-40 flex-col"
       style={palette ? { backgroundColor: palette.background, color: palette.text } : undefined}
     >
+      {/* Chart options still resolving: a printout waits for the final drawing. */}
+      {resolutionInput && !resolution && <span data-print-pending="" hidden />}
       {geographic?.error ? (
         <p role="alert" className="px-3 py-2 text-xs text-red-700">
           {geographic.error}
         </p>
       ) : asset && !geographic ? (
-        <p className="px-3 py-2 text-xs text-fg-3">Loading map…</p>
+        <p data-print-pending="" className="px-3 py-2 text-xs text-fg-3">
+          Loading map…
+        </p>
       ) : options ? (
         <ChartPlot
           resolveAt={resolution?.ok ? resolution.resolveAt : undefined}
@@ -312,7 +316,7 @@ export function TemplateChart({
           aria-controls={id}
           aria-expanded={showData}
           onClick={() => setShowData((shown) => !shown)}
-          className="mx-3 my-1 w-fit text-xs text-duck-700 underline"
+          className="print-hide mx-3 my-1 w-fit text-xs text-duck-700 underline"
         >
           {showData ? "Hide chart data" : "Show chart data"}
         </button>

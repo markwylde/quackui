@@ -1,0 +1,566 @@
+import {
+  type BlockInput,
+  type BlockResults,
+  blockNotices,
+  blockTitle,
+  buildBlock,
+  describeContext,
+  type ExportBlock,
+  type ExportDocument,
+  ExportError,
+  exportFileName,
+  MEDIA_TYPES,
+  rowsLimitedNotice,
+  writeCsv,
+  writeXlsx,
+} from "@quackui/export";
+import { type BlockQueries, blockQueries, type DrillState } from "@quackui/report";
+import {
+  type Block,
+  type ExportFormat,
+  type ExportNotice,
+  isActiveRun,
+  type QueryResult,
+  type QuerySpec,
+  type RenderPayload,
+  type ReportDefinition,
+  ReportDefinitionReadSchema,
+  type ReportExportRequestSchema,
+  type ResolvedPeriodInfo,
+  type RowScope,
+  RUN_PARTS,
+  type RunAnswers,
+  type RunExportRequestSchema,
+  type RunLabels,
+  type RunPart,
+  type RunStatus,
+} from "@quackui/shared";
+import type { SQL } from "bun";
+import type { z } from "zod";
+import { type Actor, NONE, reportLevel, requireReport } from "../access/index.ts";
+import { runDataChecker } from "../access/rows.ts";
+import type { ExportConfig } from "../config.ts";
+import { errors, HttpError, hasRole } from "../http.ts";
+import { log } from "../log.ts";
+import { Limiter, type Loaded, type QueryService } from "../query/service.ts";
+import { measureKindsOf, reportProblems } from "../reports/routes.ts";
+import { stillReadable } from "../runs/routes.ts";
+import { answerProblem, readingOrder, runLabels } from "../runs/service.ts";
+import { parseJson } from "../sources/repo.ts";
+import { httpRenderer, type PdfRenderer, tooLarge } from "./renderer.ts";
+
+export type ExportFile = {
+  bytes: Uint8Array;
+  fileName: string;
+  mediaType: string;
+  notices: ExportNotice[];
+};
+
+/** Payloads larger than this are refused before they reach the renderer. */
+const MAX_RENDER_PAYLOAD_BYTES = 64 * 1024 * 1024;
+
+type ParsedReportExport = z.output<typeof ReportExportRequestSchema>;
+type ParsedRunExport = z.output<typeof RunExportRequestSchema>;
+
+/** One block of an export: what was asked of it, and what came back. */
+/** Results as the print layout reads them: no SQL or bound parameters leave the API. */
+function forRenderer(results: BlockResults): BlockResults {
+  return Object.fromEntries(
+    Object.entries(results).map(([part, r]) => [part, r && { ...r, sql: "", params: [] }]),
+  ) as BlockResults;
+}
+
+/** Runs a Postgres query, cancelling it when the export is cancelled or runs out of time. */
+async function cancellable<T>(query: PromiseLike<T> & { cancel(): unknown }, signal: AbortSignal) {
+  const stop = () => query.cancel();
+  if (signal.aborted) stop();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    signal.throwIfAborted();
+    return await query;
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+type Planned = {
+  block: Block;
+  /** The block as drawn (after drill). */
+  effective: Block;
+  index: number;
+  input: BlockInput;
+};
+
+const mapFailure = (err: unknown, timedOut: boolean): unknown => {
+  if (timedOut || (err instanceof HttpError && err.code === "query_timeout"))
+    return new HttpError(504, "export_timeout", "The export took too long and was stopped");
+  if (err instanceof HttpError && err.code === "batch_result_too_large")
+    return new HttpError(
+      413,
+      "export_too_large",
+      "The report's results are too large to export together; add filters or export one block",
+      err.details,
+    );
+  if (err instanceof ExportError)
+    return new HttpError(
+      err.code === "export_too_large" ? 413 : 422,
+      err.code,
+      err.message,
+      err.details,
+    );
+  return err;
+};
+
+const scopeNotice = (scope: RowScope | undefined): ExportNotice[] =>
+  scope === "limited" || scope === "none" ? [rowsLimitedNotice] : [];
+
+const periodKey = (p: { field: string; period: string }) => JSON.stringify([p.field, p.period]);
+
+function uniquePeriods(results: (QueryResult | undefined)[]): ResolvedPeriodInfo[] {
+  const seen = new Map<string, ResolvedPeriodInfo>();
+  for (const r of results)
+    for (const p of r?.resolvedPeriods ?? [])
+      if (!seen.has(periodKey(p))) seen.set(periodKey(p), p);
+  return [...seen.values()];
+}
+
+/** Notice when the file's period dates differ from those the requester's screen shows. */
+function periodsNotice(
+  file: ResolvedPeriodInfo[],
+  screen: ResolvedPeriodInfo[] | undefined,
+  label: (id: string) => string,
+): ExportNotice[] {
+  if (!screen) return [];
+  const shown = new Map(screen.map((p) => [periodKey(p), p]));
+  const changed = file.filter((p) => {
+    const s = shown.get(periodKey(p));
+    return s && (s.start !== p.start || s.end !== p.end || s.timeZone !== p.timeZone);
+  });
+  if (!changed.length) return [];
+  return [
+    {
+      code: "periods_differ",
+      message: `The dates have moved on since the report was shown; the file uses ${changed
+        .map((p) => `${label(p.field)} ${p.start} to ${p.end} (${p.timeZone})`)
+        .join(", ")}`,
+    },
+  ];
+}
+
+function labelledPeriods(periods: ResolvedPeriodInfo[], labels: RunLabels): ResolvedPeriodInfo[] {
+  return periods.map((p) => ({ ...p, field: labels.fields[p.field] ?? p.field }));
+}
+
+/** Why a block's queries can't run, in words. */
+function notRunnable(q: Exclude<BlockQueries, { kind: "ready" }>, labels: RunLabels): string {
+  if (q.kind === "incomplete") return `Not set up: it needs ${q.needs.join(" and ")}`;
+  if (q.kind === "waiting")
+    return `Waiting for ${q.prompts.map((p) => `"${labels.prompts[p] ?? p}"`).join(" and ")} to be answered`;
+  return q.message;
+}
+
+export class ExportService {
+  readonly limiter: Limiter;
+  private readonly render: PdfRenderer;
+
+  constructor(
+    private readonly sql: SQL,
+    private readonly config: ExportConfig,
+    private readonly queries: QueryService,
+    render?: PdfRenderer,
+  ) {
+    this.limiter = new Limiter(config.concurrency, config.queue);
+    this.render = render ?? httpRenderer(config);
+  }
+
+  /** Holds an export slot for `fn`, under the export time limit and the client's signal. */
+  private async slot<T>(
+    client: AbortSignal | undefined,
+    fn: (signal: AbortSignal, remainingMs: () => number) => Promise<T>,
+  ): Promise<T> {
+    const started = performance.now();
+    const remainingMs = () => this.config.timeoutMs - (performance.now() - started);
+    let release: () => void;
+    try {
+      release = await this.limiter.acquire(client, this.config.timeoutMs);
+    } catch (err) {
+      if (err instanceof HttpError && err.code === "busy")
+        throw new HttpError(503, "export_busy", "Too many exports are running; try again shortly");
+      throw mapFailure(err, false);
+    }
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), Math.max(0, remainingMs()));
+    const signal = client ? AbortSignal.any([client, deadline.signal]) : deadline.signal;
+    try {
+      return await fn(signal, remainingMs);
+    } catch (err) {
+      if (client?.aborted) throw new HttpError(499, "cancelled", "The request was cancelled");
+      throw mapFailure(err, deadline.signal.aborted);
+    } finally {
+      clearTimeout(timer);
+      release();
+    }
+  }
+
+  /** Export from the live report: the caller's access, fresh data, one batch (design D4). */
+  async fromReport(
+    actor: Actor,
+    reportId: string,
+    request: ParsedReportExport,
+    client?: AbortSignal,
+  ): Promise<ExportFile> {
+    await requireReport(this.sql, actor, reportId, "view");
+    const [row]: { name: string; model_id: string; definition: unknown }[] = await this.sql`
+      SELECT name::text AS name, model_id, definition FROM reports WHERE id = ${reportId}`;
+    if (!row) throw errors.notFound("Report not found");
+    const saved = ReportDefinitionReadSchema.parse(parseJson(row.definition));
+    let def: ReportDefinition = saved;
+    const draft =
+      !!request.definition && JSON.stringify(request.definition) !== JSON.stringify(saved);
+    if (draft && request.definition) {
+      if (!hasRole(actor, "editor"))
+        throw errors.forbidden("Only people who can edit this report can export unsaved changes");
+      await requireReport(
+        this.sql,
+        actor,
+        reportId,
+        "edit",
+        "Only people who can edit this report can export unsaved changes",
+      );
+      def = request.definition;
+    }
+    const target = request.blockId ? def.blocks.find((b) => b.id === request.blockId) : null;
+    if (request.blockId && !target) throw errors.notFound("Block not found");
+    const answers = request.answers as RunAnswers;
+    const drill = request.drill as Record<string, DrillState | null>;
+
+    return this.slot(client, async (signal, remainingMs) => {
+      const planned: Planned[] = [];
+      /** Each ready block's parts and their positions in the batch. */
+      const positions = new Map<string, [RunPart, number][]>();
+      let labels: RunLabels = { fields: {}, prompts: {} };
+      const plan = (loaded: Loaded): QuerySpec[] => {
+        if (draft) {
+          const problems = reportProblems(
+            def,
+            loaded.definition,
+            measureKindsOf(loaded.definition, (alias) => loaded.catalogs[alias]?.catalog),
+          );
+          if (problems.length)
+            throw new HttpError(400, "invalid_report", "The report doesn't fit its model", {
+              problems,
+            });
+        }
+        const problem = answerProblem(def, loaded.definition, answers);
+        if (problem?.code === "invalid_answer")
+          throw new HttpError(400, problem.code, problem.message);
+        labels = runLabels(def, loaded.definition);
+        const specs: QuerySpec[] = [];
+        for (const block of readingOrder(def.blocks)) {
+          if (target && block.id !== target.id) continue;
+          const index = def.blocks.indexOf(block);
+          const q = blockQueries(block, def, loaded.definition, {
+            answers,
+            drill: drill[block.id] ?? null,
+          });
+          if (q.kind !== "ready") {
+            planned.push({
+              block,
+              effective: q.block,
+              index,
+              input: { status: "unavailable", message: notRunnable(q, labels) },
+            });
+            continue;
+          }
+          const parts: [RunPart, number][] = [];
+          for (const part of RUN_PARTS) {
+            const spec = q.specs[part];
+            if (!spec) continue;
+            parts.push([part, specs.length]);
+            specs.push(spec);
+          }
+          positions.set(block.id, parts);
+          planned.push({ block, effective: q.block, index, input: { status: "ok", results: {} } });
+        }
+        return specs;
+      };
+      const { loaded, outcomes, completedAt } = await this.queries.pinnedBatch(
+        actor,
+        row.model_id,
+        plan,
+        { client: signal, timeoutMs: Math.max(1, remainingMs()) },
+      );
+      for (const p of planned) {
+        const parts = positions.get(p.block.id);
+        if (!parts) continue;
+        const results: Partial<Record<RunPart, QueryResult>> = {};
+        let failure: string | null = null;
+        for (const [part, i] of parts) {
+          const outcome = outcomes[i];
+          if (!outcome) continue;
+          if ("error" in outcome) failure ??= outcome.error.message;
+          else results[part] = outcome.result;
+        }
+        p.input = failure ? { status: "error", message: failure } : { status: "ok", results };
+      }
+      const blocks = planned.map((p) => buildBlock(p.effective, p.index, p.input));
+      const all = planned.flatMap((p) =>
+        p.input.status === "ok" ? Object.values(p.input.results) : [],
+      );
+      const periods = uniquePeriods(all);
+      const scope = loaded.rows.restricted ? loaded.rows.scope : undefined;
+      const titles = new Map(def.blocks.map((b, i) => [b.id, blockTitle(b, i)]));
+      const doc: ExportDocument = {
+        title: row.name,
+        source: "live",
+        producedAt: completedAt,
+        facts: describeContext(def, answers, labels, {
+          // Only the drill of blocks in this file.
+          drill: Object.fromEntries(
+            planned.flatMap((p) => {
+              const state = drill[p.block.id];
+              return state ? [[p.block.id, state] as const] : [];
+            }),
+          ),
+          blockTitle: (id) => titles.get(id) ?? id,
+        }),
+        periods: labelledPeriods(periods, labels),
+        ...(scope ? { rowScope: scope } : {}),
+        blocks,
+      };
+      const extra = [
+        ...scopeNotice(scope),
+        ...periodsNotice(periods, request.screenPeriods, (id) => labels.fields[id] ?? id),
+      ];
+      return this.produce(doc, request.format, request.blockId, extra, {
+        signal,
+        remainingMs,
+        definition: {
+          ...def,
+          blocks: def.blocks.map((b) => planned.find((p) => p.block.id === b.id)?.effective ?? b),
+        },
+        inputs: new Map(planned.map((p) => [p.block.id, p.input])),
+        labels,
+      });
+    });
+  }
+
+  /**
+   * Export a finished run from its stored results, without running a query (design D5). The
+   * principal is explicit so delivery can call this without a request.
+   */
+  async fromRun(
+    principal: Actor,
+    runId: string,
+    request: ParsedRunExport,
+    client?: AbortSignal,
+  ): Promise<ExportFile> {
+    const [run]: {
+      id: string;
+      report_id: string;
+      model_id: string;
+      access_key: string | null;
+      status: RunStatus;
+      report_name: string;
+      definition: unknown;
+      answers: unknown;
+      labels: unknown;
+      finished_at: Date | null;
+      resolved_periods: unknown;
+    }[] = await this.sql`
+      SELECT id, report_id, model_id, access_key, status, report_name, definition, answers,
+        labels, finished_at, resolved_periods
+      FROM report_runs WHERE id = ${runId}`;
+    if (!run || (await reportLevel(this.sql, principal, run.report_id)) === NONE)
+      throw errors.notFound("Run not found");
+    const check = runDataChecker(this.sql, principal);
+    if (!(await check(run))) throw errors.forbidden("You can't read this run's results");
+    if (isActiveRun(run.status))
+      throw new HttpError(409, "run_active", "The run hasn't finished yet; export it when it has");
+    const def = ReportDefinitionReadSchema.parse(parseJson(run.definition));
+    const target = request.blockId ? def.blocks.find((b) => b.id === request.blockId) : null;
+    if (request.blockId && !target) throw errors.notFound("Block not found");
+
+    return this.slot(client, async (signal, remainingMs) => {
+      // Access may have changed while this export waited for a slot.
+      if (!(await runDataChecker(this.sql, principal)(run)))
+        throw errors.forbidden("You can't read this run's results");
+      const rows: {
+        block_id: string;
+        part: RunPart;
+        status: "running" | "ok" | "error" | "cancelled";
+        result: unknown;
+        result_omitted: boolean;
+        error: string | null;
+      }[] = await cancellable(
+        this.sql`
+        SELECT block_id, part, status, result, result_omitted, error FROM run_queries
+        WHERE run_id = ${runId} ${target ? this.sql`AND block_id = ${target.id}` : this.sql``}
+        ORDER BY seq`,
+        signal,
+      );
+      if (!(await stillReadable(this.sql, check, run)))
+        throw errors.forbidden("You can't read this run's results");
+      signal.throwIfAborted();
+      const labels = (parseJson<RunLabels>(run.labels) ?? { fields: {}, prompts: {} }) as RunLabels;
+      const answers = (parseJson<RunAnswers>(run.answers) ?? {}) as RunAnswers;
+      const planned: Planned[] = [];
+      for (const block of readingOrder(def.blocks)) {
+        if (target && block.id !== target.id) continue;
+        const index = def.blocks.indexOf(block);
+        const mine = rows.filter((r) => r.block_id === block.id);
+        let input: BlockInput;
+        if (!mine.length) input = { status: "unavailable", message: "This block wasn't run" };
+        else if (mine.some((r) => r.status === "error"))
+          input = {
+            status: "error",
+            message: mine.find((r) => r.status === "error")?.error ?? "The block failed",
+          };
+        else if (mine.some((r) => r.status !== "ok"))
+          input = { status: "error", message: "The block didn't finish" };
+        else if (mine.some((r) => r.result_omitted || r.result === null))
+          input = {
+            status: "omitted",
+            message: "Its rows were not kept, to keep the run within its size limit",
+          };
+        else
+          input = {
+            status: "ok",
+            results: Object.fromEntries(
+              mine.map((r) => [r.part, parseJson<QueryResult>(r.result) as QueryResult]),
+            ),
+          };
+        planned.push({ block, effective: block, index, input });
+      }
+      const blocks = planned.map((p) => buildBlock(p.block, p.index, p.input));
+      const first = planned.find((p) => p.input.status === "ok")?.input;
+      const scope =
+        first?.status === "ok"
+          ? Object.values(first.results).find((r) => r?.rowScope)?.rowScope
+          : undefined;
+      const periods = (parseJson<ResolvedPeriodInfo[]>(run.resolved_periods) ??
+        []) as ResolvedPeriodInfo[];
+      const doc: ExportDocument = {
+        title: run.report_name,
+        source: "run",
+        producedAt: (run.finished_at ?? new Date()).toISOString(),
+        facts: describeContext(def, answers, labels),
+        periods: labelledPeriods(periods, labels),
+        ...(scope ? { rowScope: scope } : {}),
+        blocks,
+      };
+      return this.produce(doc, request.format, request.blockId, scopeNotice(scope), {
+        signal,
+        remainingMs,
+        definition: def,
+        inputs: new Map(planned.map((p) => [p.block.id, p.input])),
+        labels,
+      });
+    });
+  }
+
+  /** Writes the file of a shaped document in one format. */
+  private async produce(
+    doc: ExportDocument,
+    format: ExportFormat,
+    blockId: string | undefined,
+    extra: ExportNotice[],
+    ctx: {
+      signal: AbortSignal;
+      remainingMs: () => number;
+      definition: ReportDefinition;
+      inputs: Map<string, BlockInput>;
+      labels: RunLabels;
+    },
+  ): Promise<ExportFile> {
+    const maxBytes = this.config.maxBytes;
+    const one = blockId ? doc.blocks.find((b) => b.id === blockId) : undefined;
+    if (one && one.status !== "ok")
+      throw new HttpError(
+        422,
+        "block_not_exportable",
+        `"${one.title}": ${one.message ?? "no data"}`,
+        {
+          reason: one.status,
+        },
+      );
+    const withData = doc.blocks.filter((b) => b.status === "ok");
+    if (!withData.length)
+      throw new HttpError(422, "nothing_to_export", "No block of this report has data to export", {
+        blocks: blockNotices(doc),
+      });
+    const notices = [...blockNotices(doc), ...extra];
+    const name = (incomplete = false) =>
+      exportFileName(doc.title, format, { ...(one ? { block: one.title } : {}), incomplete });
+
+    if (format === "csv") {
+      const block = one as ExportBlock;
+      const bytes = new TextEncoder().encode(
+        writeCsv(block.table as NonNullable<ExportBlock["table"]>),
+      );
+      if (bytes.byteLength > maxBytes) throw tooLarge(maxBytes);
+      return {
+        bytes,
+        fileName: name(block.notices.length > 0),
+        mediaType: MEDIA_TYPES.csv,
+        notices,
+      };
+    }
+    if (format === "xlsx") {
+      const out = await writeXlsx(doc, { maxBytes, signal: ctx.signal });
+      return {
+        bytes: out.bytes,
+        fileName: name(),
+        mediaType: MEDIA_TYPES.xlsx,
+        notices: [...notices, ...out.notices],
+      };
+    }
+    const pdfNotices: ExportNotice[] = withData.flatMap((b) => {
+      const rows = (b.table?.rows.length ?? 0) - (b.table?.footerRows ?? 0);
+      if (b.type === "chart" || rows <= this.config.pdfMaxRows) return [];
+      return [
+        {
+          code: "pdf_row_limit" as const,
+          blockId: b.id,
+          message: `"${b.title}" shows the first ${this.config.pdfMaxRows.toLocaleString("en-US")} of ${rows.toLocaleString("en-US")} rows in the PDF`,
+        },
+      ];
+    });
+    const payload: RenderPayload = {
+      title: doc.title,
+      source: doc.source,
+      producedAt: doc.producedAt,
+      facts: doc.facts,
+      periods: doc.periods,
+      notices: [...notices, ...pdfNotices],
+      ...(doc.rowScope ? { rowScope: doc.rowScope } : {}),
+      definition: ctx.definition,
+      blocks: Object.fromEntries(
+        [...ctx.inputs].map(([id, input]) => [
+          id,
+          input.status === "ok"
+            ? { status: "ok" as const, results: forRenderer(input.results) }
+            : { status: "unavailable" as const, message: input.message },
+        ]),
+      ),
+      labels: ctx.labels.fields,
+      maxRows: this.config.pdfMaxRows,
+      assets: {},
+    };
+    if (Buffer.byteLength(JSON.stringify(payload)) > MAX_RENDER_PAYLOAD_BYTES)
+      throw new HttpError(413, "export_too_large", "The report is too large to draw as a PDF");
+    ctx.signal.throwIfAborted();
+    const started = performance.now();
+    const bytes = await this.render(payload, {
+      signal: ctx.signal,
+      timeoutMs: Math.max(1000, ctx.remainingMs()),
+    });
+    log.debug("pdf rendered", { ms: Math.round(performance.now() - started), bytes: bytes.length });
+    return {
+      bytes,
+      fileName: name(),
+      mediaType: MEDIA_TYPES.pdf,
+      notices: [...notices, ...pdfNotices],
+    };
+  }
+}

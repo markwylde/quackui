@@ -94,7 +94,7 @@ const SELECT = (sql: SQL) => sql`
  * written before any query, so once the payload is read, re-read the key: still null means the
  * payload predates execution; otherwise decide again with the key it now has.
  */
-async function stillReadable(
+export async function stillReadable(
   sql: SQL,
   check: (run: RunAccessRow) => Promise<boolean>,
   run: RunAccessRow,
