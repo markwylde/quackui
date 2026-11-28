@@ -928,6 +928,45 @@ describe.skipIf(!hasDb)("row-level security", () => {
       ).toEqual([]);
     });
 
+    test("a run answers 404 once the user loses use of its model", async () => {
+      const m = await createModel("Run gated");
+      const grant = (groupIds: string[]) =>
+        acked((ack) =>
+          req(`/api/models/${m}/grants`, {
+            method: "PUT",
+            json: { groupIds, ...(ack ? { acknowledgeOverlap: ack } : {}) },
+            cookie: admin(),
+          }),
+        );
+      expect((await grant([everyone])).status).toBe(200);
+      const rep = await body(
+        req("/api/reports", {
+          json: {
+            name: "Gated",
+            modelId: m,
+            folderId: folder,
+            definition: {
+              filters: [],
+              blocks: [{ id: "t", type: "table", columns: [country, qty] }],
+            },
+          },
+          cookie: admin(),
+        }),
+      );
+      const started = await body(
+        req(`/api/reports/${rep.report.id}/runs`, { json: { answers: {} }, cookie: admin() }),
+      );
+      const runId = started.run.id as string;
+      expect((await req(`/api/runs/${runId}`, { cookie: uk.cookie })).status).toBe(200);
+      expect((await grant([])).status).toBe(200);
+      expect((await req(`/api/runs/${runId}`, { cookie: uk.cookie })).status).toBe(404);
+      expect((await req(`/api/runs/${runId}/results`, { cookie: uk.cookie })).status).toBe(404);
+      await until(async () => {
+        const [x] = await app.sql`SELECT status FROM report_runs WHERE id = ${runId}`;
+        return x.status !== "queued" && x.status !== "running";
+      });
+    });
+
     test("a confirmed rebind to another kind needs values of that kind", async () => {
       const m = await createModel("Rekind");
       const g = await group("Rekind group", []);

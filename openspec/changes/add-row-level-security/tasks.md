@@ -32,4 +32,4 @@ Requires change 1, `add-folders-and-permissions`.
 ## 5. Integration
 
 - [x] 5.1 Add a sentinel-row test over every data-returning route and browser data command as restricted and ruleless users; verify no sentinel appears
-- [ ] 5.2 Run `scripts/test.sh`, typecheck, lint, `scripts/smoke.sh` and `scripts/e2e.sh`; verify all pass
+- [x] 5.2 Run `scripts/test.sh`, typecheck, lint, `scripts/smoke.sh` and `scripts/e2e.sh`; verify all pass
