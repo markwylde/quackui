@@ -4,11 +4,13 @@ import type {
   FolderGrantsResponse,
   GrantLevel,
   Group,
+  Overlap,
   ReportSummary,
 } from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useId, useState } from "react";
+import { OverlapAlert, overlapsOf } from "@/components/access/RowSecurityDialog";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -491,7 +493,7 @@ function ModelGrantsForm({
   const qc = useQueryClient();
   const [picked, setPicked] = useState(() => new Set(initial));
   const save = useMutation({
-    mutationFn: () => api.setModelGrants(modelId, [...picked]),
+    mutationFn: (ack?: Overlap[]) => api.setModelGrants(modelId, [...picked], ack),
     onSuccess: async () => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: modelGrantsKey(modelId) }),
@@ -507,7 +509,7 @@ function ModelGrantsForm({
       className="flex flex-col gap-3.5"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate();
+        save.mutate(undefined);
       }}
     >
       <fieldset className="flex flex-col gap-1.5">
@@ -533,7 +535,16 @@ function ModelGrantsForm({
       {picked.size === 0 && (
         <Alert tone="info">Only admins can use this model until a group is granted use.</Alert>
       )}
-      {save.error && <Alert>{message(save.error, "Couldn’t save permissions")}</Alert>}
+      {save.error && overlapsOf(save.error) ? (
+        <OverlapAlert
+          overlaps={overlapsOf(save.error) ?? []}
+          action="save"
+          busy={save.isPending}
+          onAcknowledge={() => save.mutate(overlapsOf(save.error) ?? [])}
+        />
+      ) : (
+        save.error && <Alert>{message(save.error, "Couldn’t save permissions")}</Alert>
+      )}
       <DialogActions>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancel

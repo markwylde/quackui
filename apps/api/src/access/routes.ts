@@ -35,6 +35,7 @@ import {
   subtree,
   tooDeep,
 } from "./index.ts";
+import { bumpRevision, guardOverlaps, lockRowSecurity } from "./rowsecurity.ts";
 
 const pgCode = (err: unknown) => {
   const e = err as { errno?: string; code?: string };
@@ -56,6 +57,7 @@ type GroupRow = {
   name: string;
   builtin: boolean;
   member_count: number;
+  rule_count: number;
   created_at: Date;
 };
 
@@ -64,12 +66,14 @@ const groupDto = (g: GroupRow): Group => ({
   name: g.name,
   builtin: g.builtin,
   memberCount: g.member_count,
+  rowRuleCount: g.rule_count,
   createdAt: g.created_at.toISOString(),
 });
 
 const GROUP_SELECT = (sql: SQL) => sql`
   SELECT g.id, g.name::text AS name, g.builtin, g.created_at,
-    (SELECT count(*)::int FROM group_members m WHERE m.group_id = g.id) AS member_count
+    (SELECT count(*)::int FROM group_members m WHERE m.group_id = g.id) AS member_count,
+    (SELECT count(*)::int FROM model_row_rules r WHERE r.group_id = g.id) AS rule_count
   FROM groups g`;
 
 const groupNameTaken = () =>
@@ -294,8 +298,14 @@ export function accessRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         const g = await loadGroup(sql, id);
         if (g.builtin) throw builtinGroup();
-        // Memberships and grants go with it (ON DELETE CASCADE).
-        await sql`DELETE FROM groups WHERE id = ${id} AND NOT builtin`;
+        // Memberships, grants and row rules go with it (ON DELETE CASCADE). Losing a rule only
+        // narrows a union, so no one gains rows; the revision still changes for each model.
+        await sql.begin(async (tx) => {
+          const models: { model_id: string }[] = await tx`
+            SELECT model_id FROM model_row_rules WHERE group_id = ${id}`;
+          await tx`DELETE FROM groups WHERE id = ${id} AND NOT builtin`;
+          for (const m of models) await bumpRevision(tx, m.model_id, ctx.user?.id ?? null);
+        });
       }),
     },
 
@@ -542,6 +552,7 @@ export function accessRoutes(handler: Handler) {
         const id = uuidParam(ctx.params, "id", "Model");
         const { sql } = ctx.deps;
         await sql.begin(async (tx) => {
+          await lockRowSecurity(tx);
           const [m] = await tx`SELECT 1 FROM models WHERE id = ${id} FOR UPDATE`;
           if (!m) throw errors.notFound("Model not found");
           const ids = body.groupIds.map((g) => g.toLowerCase());
@@ -549,6 +560,8 @@ export function accessRoutes(handler: Handler) {
           await tx`DELETE FROM model_grants WHERE model_id = ${id}`;
           for (const g of ids)
             await tx`INSERT INTO model_grants (model_id, group_id) VALUES (${id}, ${g})`;
+          // A grant can make an unsecured model share tables with a secured one (D11).
+          await guardOverlaps(tx, id, body.acknowledgeOverlap, ctx.user?.id ?? null);
         });
         return modelGrantsOf(sql, id);
       }),

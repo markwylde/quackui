@@ -26,6 +26,7 @@ import { BlockResultView, blockTitle } from "@/components/report/BlockView";
 import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { PeriodDates } from "@/components/report/periods";
 import { formatValue } from "@/components/report/results";
+import { RunDataWithheld } from "@/components/rows/notices";
 import {
   dateTime,
   formatDuration,
@@ -395,6 +396,9 @@ export function RunDocument() {
           </Alert>
         )}
         {r.error && r.status !== "succeeded" && <Alert>{r.error}</Alert>}
+        {r.dataWithheld && (
+          <RunDataWithheld onRunNow={again.isPending ? undefined : () => again.mutate()} />
+        )}
         {answers.length > 0 && (
           <dl aria-label="Prompt answers" className="flex flex-wrap gap-2">
             {answers.map(([pid, v]) => (
@@ -421,7 +425,7 @@ export function RunDocument() {
         {r.resolvedPeriods && r.resolvedPeriods.length > 0 && (
           <PeriodDates dates={r.resolvedPeriods} label={(id) => r.labels?.fields[id] ?? id} />
         )}
-        {r.status !== "skipped" && r.definition.blocks.length > 0 && (
+        {r.status !== "skipped" && !r.dataWithheld && r.definition.blocks.length > 0 && (
           <section aria-label="Results">
             <ReportLayoutView
               blocks={r.definition.blocks}

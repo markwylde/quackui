@@ -162,7 +162,11 @@ function GroupPreview({ group }: { group: Group }) {
       decisions.ask,
       `group:${group.id}`,
       `Delete ${group.name}?`,
-      "Members keep their accounts but lose any access they had only through this group. Its folder and model grants are removed.",
+      `Members keep their accounts but lose any access they had only through this group. Its folder and model grants are removed.${
+        group.rowRuleCount
+          ? ` It has row rules on ${group.rowRuleCount === 1 ? "1 model" : `${group.rowRuleCount} models`}; they are removed too, so members see no rows of those models through this group.`
+          : ""
+      }`,
       "Delete group",
       () => del.mutateAsync(),
     ).catch(() => {});

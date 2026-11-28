@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { hasDuckDBHeader } from "@quackui/catalog";
-import { UPLOAD_NAME_MAX } from "@quackui/shared";
-import { type Actor, requireSource, usableSources } from "../access/index.ts";
+import { tableKey, UPLOAD_NAME_MAX } from "@quackui/shared";
+import { type Actor, isAdmin, requireSource, usableSources } from "../access/index.ts";
+import { securedTablesOf } from "../access/rows.ts";
 import { LOCKS } from "../db.ts";
 import { errors, type Handler, json } from "../http.ts";
 import { log } from "../log.ts";
@@ -131,7 +132,31 @@ export function sourceRoutes(handler: Handler) {
           SELECT s.*, c.catalog, c.stats FROM sources s
           LEFT JOIN source_catalogs c ON c.source_id = s.id WHERE s.id = ${id}`;
         if (!row) throw errors.notFound("Source not found");
-        return { source: toSource(row), ...catalogOf(row) };
+        const { catalog, stats } = catalogOf(row);
+        const user = ctx.user as Actor;
+        if (isAdmin(user) || !catalog) return { source: toSource(row), catalog, stats };
+        // Statistics of tables a row-secured model reads are withheld from non-admins (D10).
+        const secured = await securedTablesOf(ctx.deps.sql, id);
+        if (!secured.size) return { source: toSource(row), catalog, stats };
+        const keyOf = (t: { schema: string; name: string }) => tableKey(t.schema, t.name);
+        return {
+          source: toSource(row),
+          catalog: {
+            tables: catalog.tables.map((t) => {
+              if (!secured.has(keyOf(t))) return t;
+              const { rowCount: _, ...rest } = t;
+              return rest;
+            }),
+          },
+          stats: stats && {
+            ...stats,
+            columns: Object.fromEntries(
+              Object.entries(stats.columns).filter(([k]) => !secured.has(k)),
+            ),
+            dependencies: stats.dependencies.filter((d) => !secured.has(d.table)),
+          },
+          withheldStats: [...secured].sort(),
+        };
       }),
       DELETE: handler({ access: "admin" }, async (ctx) => {
         const id = sourceId(ctx.params);

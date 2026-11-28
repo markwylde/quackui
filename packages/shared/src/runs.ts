@@ -44,6 +44,11 @@ export const RunSummarySchema = z.object({
   startedAt: z.string().nullable(),
   finishedAt: z.string().nullable(),
   durationMs: z.number().nullable(),
+  /**
+   * The caller may not read this run's data (row-level security): error text, block outcomes,
+   * SQL, results and the log are left out of every response.
+   */
+  dataWithheld: z.boolean().optional(),
 });
 export type RunSummary = z.infer<typeof RunSummarySchema>;
 
@@ -113,6 +118,7 @@ export const RunResultsResponseSchema = z.object({
       result: QueryResultSchema,
     }),
   ),
+  dataWithheld: z.boolean().optional(),
 });
 export type RunResultsResponse = z.infer<typeof RunResultsResponseSchema>;
 

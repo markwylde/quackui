@@ -1,4 +1,4 @@
-import { type CatalogTable, type ColumnStats, tableKey } from "@quackui/shared";
+import { type WireCatalogTable as CatalogTable, type ColumnStats, tableKey } from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Boxes, KeyRound, Link2, PanelLeft, RefreshCw, Table2 } from "lucide-react";
 import { useState } from "react";
@@ -127,6 +127,11 @@ export function SourceDocument() {
         {scan.error && (
           <Alert>{scan.error instanceof ApiError ? scan.error.message : "Rescan failed"}</Alert>
         )}
+        {!!q.data?.withheldStats?.length && (
+          <p className="text-xs text-fg-3">
+            Row counts and column statistics are hidden for tables that a row-secured model reads.
+          </p>
+        )}
         {!q.data?.catalog && !source.error && (
           <p className="text-fg-3">This file hasn’t been read yet.</p>
         )}
@@ -135,7 +140,10 @@ export function SourceDocument() {
             title={<span className="font-mono text-[13px]">{tableName(current)}</span>}
             action={
               <span className="text-xs text-fg-3">
-                {formatCount(current.rowCount)} rows · {current.columns.length} columns
+                {current.rowCount === undefined
+                  ? "Row count hidden"
+                  : `${formatCount(current.rowCount)} rows`}{" "}
+                · {current.columns.length} columns
               </span>
             }
           >
@@ -243,7 +251,7 @@ export function SourceDocument() {
                     onClick={() => setSelected(key(t))}
                     icon={<Table2 />}
                     label={<span className="font-mono">{tableName(t)}</span>}
-                    trail={formatCount(t.rowCount)}
+                    trail={t.rowCount === undefined ? "—" : formatCount(t.rowCount)}
                   />
                 ))}
               </div>

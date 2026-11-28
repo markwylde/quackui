@@ -106,10 +106,22 @@ export const SourceListResponseSchema = z.object({
 });
 export type SourceListResponse = z.infer<typeof SourceListResponseSchema>;
 
+/**
+ * On the wire a table's row count may be withheld: non-admins don't get statistics of tables a
+ * row-secured model uses (add-row-level-security D10). `packages/catalog` keeps it required.
+ */
+export const WireCatalogTableSchema = CatalogTableSchema.extend({
+  rowCount: z.number().int().nonnegative().optional(),
+});
+export type WireCatalogTable = z.infer<typeof WireCatalogTableSchema>;
+export const WireCatalogSchema = z.object({ tables: z.array(WireCatalogTableSchema) });
+
 export const SourceDetailResponseSchema = z.object({
   source: SourceSchema,
-  catalog: CatalogSchema.nullable(),
+  catalog: WireCatalogSchema.nullable(),
   stats: CatalogStatsSchema.nullable(),
+  /** Tables ("schema.table") whose statistics were withheld from the caller. */
+  withheldStats: z.array(z.string()).optional(),
 });
 export type SourceDetailResponse = z.infer<typeof SourceDetailResponseSchema>;
 
