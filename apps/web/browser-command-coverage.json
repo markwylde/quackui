@@ -121,6 +121,7 @@
   "Report filters, prompts and results": [
     "reports.setFilters",
     "reports.setPrompts",
+    "reports.setTimeZone",
     "reports.setAnswers",
     "reports.drill",
     "reports.refresh",

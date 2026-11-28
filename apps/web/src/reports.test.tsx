@@ -290,6 +290,13 @@ describe("Reports list", () => {
       name: "Sales overview",
       modelId: MODEL,
       chartWriteVersion: 1,
+      writeFeatures: ["relativeDates"],
+      definition: {
+        filters: [],
+        layout: { mode: "free", snap: true },
+        blocks: [],
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
     });
     expect(
       within(await screen.findByTestId("report-page")).getByText(/Drag a field from the left/),

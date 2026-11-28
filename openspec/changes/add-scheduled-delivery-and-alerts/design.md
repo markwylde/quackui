@@ -83,6 +83,12 @@ Five attempts, waiting about 1 min, 5 min, 30 min and 2 h, via pg-boss delayed j
 - `/api/runs/:id/deliveries` (list, send), `/api/deliveries/:id/retry`. All three need the editor role (otherwise 403 before any lookup), then a run the caller can see (otherwise 404), folder edit and `canViewRunData` (otherwise 403).
 - Alert results, in the run detail and as the Schedules tab's last outcome, are returned only to callers passing `canViewRunData` for that run.
 
+
+### D9. Period dates (from add-relative-date-filters)
+Moved here from `add-relative-date-filters` (D7), which shipped before this change. It already provides `in_period`, `QuerySpec.timeZone`, the internal `asOf`, `resultMeta.resolvedPeriods` and the run columns `period_zone`, `as_of` and `resolved_periods`.
+
+A live export takes one `asOf` for all its queries. The request may include the dates the screen shows, only for comparison: if they differ the export carries a notice. Client dates are never used to query. XLSX's information sheet and the PDF header list periods, zone and dates. Run export and run PDF use recorded dates (passed in the renderer payload), and Print uses the dates on screen. Delivered files come from the run. Data-carrying messages state the dates; link-only messages don't, because periods can be prompt answers. A moving period doesn't reset an `on_change` alert's last known outcome.
+
 ## Risks / Trade-offs
 
 - [Editors can send data to any address on an unrestricted model] → optional recipient domain list; history records who configured and sent.

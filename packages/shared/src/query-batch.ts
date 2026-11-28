@@ -8,7 +8,13 @@ export const MAX_QUERY_BATCH_SPECS = MAX_REPORT_BLOCKS * 4;
 
 export const QueryBatchRequestSchema = z.object({
   expectedModelVersion: z.number().int().positive(),
-  specs: z.array(QuerySpecSchema).min(1).max(MAX_QUERY_BATCH_SPECS),
+  specs: z
+    .array(QuerySpecSchema)
+    .min(1)
+    .max(MAX_QUERY_BATCH_SPECS)
+    .refine((specs) => new Set(specs.map((s) => s.timeZone ?? "UTC")).size === 1, {
+      message: "Every query of a batch must name the same time zone",
+    }),
 });
 export type QueryBatchRequest = z.infer<typeof QueryBatchRequestSchema>;
 

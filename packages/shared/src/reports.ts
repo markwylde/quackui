@@ -12,7 +12,14 @@ import {
 type LegacyWidth = keyof typeof LEGACY_WIDTHS;
 
 import { ProblemSchema } from "./models.ts";
-import { FILTER_OPS, FilterSchema, FilterValueSchema, SortSchema } from "./query.ts";
+import { WRITE_FEATURES } from "./periods.ts";
+import {
+  FILTER_OPS,
+  FilterSchema,
+  FilterValueSchema,
+  SortSchema,
+  TimeZoneSchema,
+} from "./query.ts";
 
 export const MAX_REPORT_BLOCKS = 20;
 export const MAX_REPORT_FILTERS = 20;
@@ -151,6 +158,8 @@ const ReportDefinitionObject = z
     filters: z.array(ReportFilterSchema).max(MAX_REPORT_FILTERS).default([]),
     layout: ReportLayoutSchema.default({ mode: "free", snap: true }),
     blocks: z.array(BlockSchema).max(MAX_REPORT_BLOCKS),
+    /** IANA zone that decides period dates for every viewer; absent means UTC. */
+    timeZone: TimeZoneSchema.optional(),
   })
   .superRefine(({ blocks }, ctx) => {
     let bytes = 0;
@@ -256,6 +265,25 @@ export type ReportProblem = z.infer<typeof ReportProblemSchema>;
 const Name = z.string().trim().min(1).max(200);
 const Description = z.string().trim().max(2000).nullable().optional();
 
+/**
+ * Report features the saving client can round-trip (design D6). Unknown names are kept so a
+ * newer client's declaration passes through; the server only checks the ones it knows.
+ */
+const WriteFeaturesSchema = z.array(z.string().min(1).max(64)).max(64).optional();
+export const CLIENT_WRITE_FEATURES: string[] = [...WRITE_FEATURES];
+
+/** Write features a stored or submitted definition uses, read from raw JSON. */
+export function writeFeaturesUsed(definition: unknown): string[] {
+  const def = record(definition);
+  if (!def) return [];
+  const filters = (v: unknown) => (Array.isArray(v) ? v : []);
+  const blocks = filters(def.blocks);
+  const usesPeriod =
+    filters(def.filters).some((f) => record(f)?.op === "in_period") ||
+    blocks.some((b) => filters(record(b)?.filters).some((f) => record(f)?.op === "in_period"));
+  return usesPeriod || def.timeZone !== undefined ? ["relativeDates"] : [];
+}
+
 export const CreateReportRequestSchema = z.object({
   name: Name,
   description: Description,
@@ -263,6 +291,7 @@ export const CreateReportRequestSchema = z.object({
   /** The folder to create it in; the creator's My reports when left out. */
   folderId: z.uuid().optional(),
   chartWriteVersion: z.number().int().optional(),
+  writeFeatures: WriteFeaturesSchema,
   definition: ReportDefinitionSchema.optional(),
 });
 export type CreateReportRequest = z.input<typeof CreateReportRequestSchema>;
@@ -273,6 +302,7 @@ export const UpdateReportRequestSchema = z.object({
   definition: ReportDefinitionSchema,
   revision: z.number().int().min(1),
   chartWriteVersion: z.number().int().optional(),
+  writeFeatures: WriteFeaturesSchema,
 });
 export type UpdateReportRequest = z.input<typeof UpdateReportRequestSchema>;
 

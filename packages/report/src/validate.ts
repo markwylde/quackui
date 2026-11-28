@@ -7,6 +7,7 @@ import {
   type ModelDefinition,
   OP_ARITY,
   PROMPT_OPS,
+  parsePeriod,
   type ReportDefinition,
   type ReportFilter,
   type ReportProblem,
@@ -56,6 +57,21 @@ export function checkFilter(
 ): { code: string; message: string } | null {
   // A Min or Max of a column whose kind isn't known here: only the value count is checked.
   const kindKnown = field.role !== "measure" || field.kindKnown;
+  if (f.op === "in_period") {
+    if (field.role !== "dimension" || field.kind !== "date")
+      return {
+        code: "filter_op",
+        message: `"In period" only works on date dimensions; ${field.label} isn't one`,
+      };
+    const values = f.values ?? [];
+    if (allowEmpty && values.length === 0) return null;
+    if (values.length !== 1 || !parsePeriod(values[0]))
+      return {
+        code: "filter_values",
+        message: `${field.label}: ${JSON.stringify(values[0] ?? null)} isn't a valid period`,
+      };
+    return null;
+  }
   if (kindKnown && TEXT_OPS.has(f.op) && field.kind !== "text")
     return {
       code: "filter_op",

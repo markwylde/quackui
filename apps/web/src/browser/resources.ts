@@ -260,7 +260,11 @@ define(
 );
 define(
   "reports.create",
-  CreateReportRequestSchema.omit({ definition: true, chartWriteVersion: true }).extend({
+  CreateReportRequestSchema.omit({
+    definition: true,
+    chartWriteVersion: true,
+    writeFeatures: true,
+  }).extend({
     folderId: id.optional().describe("Folder to create it in; My reports when left out"),
   }),
   "Create a report",

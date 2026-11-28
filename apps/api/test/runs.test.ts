@@ -707,6 +707,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
         prepare: (_loaded, spec) => ({
           sql: "SELECT stub",
           params: [],
+          resolvedPeriods: [],
           run: (signal) => (opts.run ? opts.run(spec, signal) : Promise.resolve(fakeResult(2))),
         }),
       };
@@ -788,6 +789,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
         prepare: (loaded) => ({
           sql: "x",
           params: [],
+          resolvedPeriods: [],
           run: async () => {
             seen.push(loaded.version);
             return fakeResult(1);
@@ -1120,6 +1122,161 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       ).toBe(0);
       expect((await keys()).map((k) => k[0])).not.toContain(s.id);
       expect((await app.req(`/api/runs/${run.id}`, { cookie: viewer })).status).toBe(404);
+    });
+  });
+
+  describe("relative date periods", () => {
+    const orderDate = D("dim_date", "full_date");
+    const periodDefinition = (zone?: string) => ({
+      ...(zone ? { timeZone: zone } : {}),
+      filters: [
+        {
+          id: "when",
+          field: orderDate,
+          op: "in_period",
+          values: ["today"],
+          prompt: { label: "When", required: false },
+        },
+      ],
+      blocks: [
+        {
+          id: "t",
+          type: "table",
+          columns: [category, qty],
+          filters: [{ field: orderDate, op: "in_period", values: ["last:7:day"] }],
+          layout: { x: 0, y: 0, w: 400, h: 300 },
+        },
+        {
+          id: "x",
+          type: "crosstab",
+          rows: [category],
+          columns: [year],
+          measures: [qty],
+          totals: { rows: true, columns: true, grand: true },
+          layout: { x: 0, y: 400, w: 400, h: 300 },
+        },
+      ],
+    });
+    const mkPeriodReport = async (name: string, zone?: string) => {
+      const r = await app.req("/api/reports", {
+        json: {
+          name,
+          modelId,
+          folderId: team,
+          writeFeatures: ["relativeDates"],
+          definition: periodDefinition(zone),
+        },
+        cookie: editor,
+      });
+      expect(r.status).toBe(201);
+      return (await readJson(r)).report.id as string;
+    };
+    const todayIn = (at: string, zone: string) =>
+      new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date(at));
+
+    test("a manual run fixes one instant in the report's zone for every query, across midnight", async () => {
+      const id = await mkPeriodReport("Periods manual", "Pacific/Kiritimati");
+      const asOfs: number[] = [];
+      let calls = 0;
+      // Each query takes long enough that, without a fixed instant, later ones would see a new day.
+      const runner: QueryRunner = {
+        load: (m) => app.queries.load(m),
+        prepare: (loaded, spec, asOf) => {
+          asOfs.push(asOf?.getTime() ?? Number.NaN);
+          calls++;
+          return app.queries.prepare(loaded, spec, asOf);
+        },
+      };
+      const runs = new RunService(app.sql, app.config.runs, runner);
+      runs.boss = {
+        ...(app.boss as NonNullable<typeof app.boss>),
+        send: async () => crypto.randomUUID(),
+      } as unknown as RunService["boss"];
+      const runId = await runs.start(
+        id,
+        { when: ["previous:month"] },
+        // A manual run needs a requester who can still view the report.
+        {
+          kind: "manual",
+          userId: (await app.sql`SELECT id FROM users WHERE role = 'admin' LIMIT 1`)[0].id,
+        },
+      );
+      await runs.execute(runId);
+      expect(calls).toBeGreaterThan(2);
+      expect(new Set(asOfs).size).toBe(1);
+      const run = await runOf(runId);
+      expect(run.status).toBe("succeeded");
+      expect(run.periodZone).toBe("Pacific/Kiritimati");
+      expect(new Date(run.asOf).getTime()).toBe(asOfs[0] as number);
+      const today = todayIn(run.asOf, "Pacific/Kiritimati");
+      const byPeriod = Object.fromEntries(
+        run.resolvedPeriods.map((p: { period: string }) => [p.period, p]),
+      );
+      expect(Object.keys(byPeriod).sort()).toEqual(["last:7:day", "previous:month"]);
+      expect(byPeriod["last:7:day"]).toMatchObject({ timeZone: "Pacific/Kiritimati", end: today });
+      expect(byPeriod["previous:month"].start).toMatch(/-01$/);
+      // Queries ran on the recorded dates.
+      for (const q of run.queries) {
+        expect(q.params).toContain(byPeriod["previous:month"].start);
+        if (q.blockId === "t") expect(q.params).toContain(byPeriod["last:7:day"].start);
+      }
+    });
+
+    test("a scheduled run uses the schedule's zone and resolves relative answers afresh", async () => {
+      const id = await mkPeriodReport("Periods scheduled");
+      const s = (
+        await readJson(
+          await app.req(`/api/reports/${id}/schedules`, {
+            json: {
+              name: "NY",
+              cron: "0 21 * * *",
+              timezone: "America/New_York",
+              answers: { when: ["yesterday"] },
+            },
+            cookie: editor,
+          }),
+        )
+      ).schedule;
+      expect(await app.schedules.fire(`job-periods-${s.id}`, s.id)).toBe("started");
+      const [r] = await app.sql`SELECT id FROM report_runs WHERE schedule_id = ${s.id}`;
+      const run = await finished(r.id);
+      expect(run.status).toBe("succeeded");
+      expect(run.answers).toEqual({ when: ["yesterday"] });
+      expect(run.periodZone).toBe("America/New_York");
+      const today = todayIn(run.asOf, "America/New_York");
+      const yesterday = run.resolvedPeriods.find(
+        (p: { period: string }) => p.period === "yesterday",
+      );
+      expect(yesterday.timeZone).toBe("America/New_York");
+      expect(yesterday.end < today).toBe(true);
+      // Opening the run later shows the recorded dates without resolving again.
+      expect((await runOf(r.id)).resolvedPeriods).toEqual(run.resolvedPeriods);
+    });
+
+    test("period answers are checked; old runs show no period dates", async () => {
+      const id = await mkPeriodReport("Periods answers");
+      const bad = await app.req(`/api/reports/${id}/runs`, {
+        json: { answers: { when: ["2024-01-01"] } },
+        cookie: viewer,
+      });
+      expect(bad.status).toBe(400);
+      expect((await readJson(bad)).error.code).toBe("invalid_answer");
+      const range = await app.req(`/api/reports/${id}/runs`, {
+        json: { answers: { when: ["range:2024-01-01:2024-01-31"] } },
+        cookie: viewer,
+      });
+      expect(range.status).toBe(202);
+      const ranged = await finished((await readJson(range)).run.id);
+      expect(
+        ranged.resolvedPeriods.find((p: { period: string }) => p.period.startsWith("range")),
+      ).toMatchObject({ start: "2024-01-01", end: "2024-01-31" });
+
+      const [old] = await app.sql`
+        INSERT INTO report_runs (report_id, report_name, trigger, status, definition, report_revision, model_id, answers, finished_at)
+        SELECT id, name, 'manual', 'succeeded', definition, revision, model_id, '{}'::jsonb, now()
+        FROM reports WHERE id = ${reportId} RETURNING id`;
+      const legacy = await runOf(old.id);
+      expect(legacy).toMatchObject({ periodZone: null, asOf: null, resolvedPeriods: null });
     });
   });
 });

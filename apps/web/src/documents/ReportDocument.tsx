@@ -33,6 +33,14 @@ import { ReportLayoutView } from "@/components/report/canvas/ReportLayout";
 import { ValuesInput } from "@/components/report/filters";
 import { REPORTS_KEY, reportKey, useLabels, useReportWithModel } from "@/components/report/hooks";
 import {
+  activePeriodKeys,
+  PeriodDates,
+  periodKey,
+  publishedPeriods,
+  useViewPeriods,
+  ViewPeriodsProvider,
+} from "@/components/report/periods";
+import {
   type RefreshPublication,
   ReportRefreshView,
   useReportRefresh,
@@ -426,125 +434,137 @@ function ReportReading({
     },
   ];
 
+  // Periods in effect now, so a changed answer's old dates aren't listed.
+  const activePeriods = useMemo(() => activePeriodKeys(def, answers), [def, answers]);
+  const published = useMemo(() => publishedPeriods(publication), [publication]);
   return (
     <ReportRefreshView.Provider value={refresh.view}>
-      <DocRibbon tabs={tabs} mode={mode} />
-      <Status
-        items={[
-          { text: plural(def.blocks.length, "block") },
-          { text: def.layout.mode === "free" ? "Free-form" : "Grid" },
-          { text: `${r.model.name} · revision ${r.revision}` },
-          {
-            text: `Saved ${timeAgo(r.updatedAt)}${r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}`,
-          },
-          { text: r.folder.name },
-          !canEdit && { text: "View only" },
-          refresh.status,
-        ]}
-        zoom={
-          def.layout.mode === "free"
-            ? {
-                actual,
-                pct: Math.round((actual ? 1 : Math.min(fit, 1)) * 100),
-                onChange: setActual,
-              }
-            : null
-        }
-      />
-      {prompts.length > 0 && (
-        <PromptBar
-          key={params.toString()}
-          prompts={prompts}
-          answers={answers}
-          model={model}
-          modelId={r.model.id}
-          onApply={apply}
-        />
-      )}
-      <DocBody>
-        <DocHeader
-          title={r.name}
-          meta={
-            <>
-              {r.description ? `${r.description} · ` : ""}
-              {r.folder.name} · {r.model.name} · revision {r.revision} · saved{" "}
-              {timeAgo(r.updatedAt)}
-              {r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}
-            </>
+      <ViewPeriodsProvider
+        generation={publication?.generation ?? null}
+        published={published}
+        active={activePeriods}
+        recalculate={refresh.run}
+      >
+        <DocRibbon tabs={tabs} mode={mode} />
+        <Status
+          items={[
+            { text: plural(def.blocks.length, "block") },
+            { text: def.layout.mode === "free" ? "Free-form" : "Grid" },
+            { text: `${r.model.name} · revision ${r.revision}` },
+            {
+              text: `Saved ${timeAgo(r.updatedAt)}${r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}`,
+            },
+            { text: r.folder.name },
+            !canEdit && { text: "View only" },
+            refresh.status,
+          ]}
+          zoom={
+            def.layout.mode === "free"
+              ? {
+                  actual,
+                  pct: Math.round((actual ? 1 : Math.min(fit, 1)) * 100),
+                  onChange: setActual,
+                }
+              : null
           }
         />
-        {runNow.error && (
-          <Alert>
-            {runNow.error instanceof ApiError ? runNow.error.message : "Couldn’t start a run"}
-          </Alert>
+        {prompts.length > 0 && (
+          <PromptBar
+            key={params.toString()}
+            prompts={prompts}
+            answers={answers}
+            model={model}
+            modelId={r.model.id}
+            onApply={apply}
+            timeZone={def.timeZone}
+          />
         )}
-        {refresh.error && <Alert>{refresh.error}</Alert>}
-        {ignored.length > 0 && (
-          <p role="status" className="text-xs text-warn-fg">
-            Ignored answers that don’t fit: {ignored.join(", ")}.
-          </p>
-        )}
-        {def.blocks.length === 0 ? (
-          <p className="py-14 text-center text-fg-3">
-            This report has no blocks yet.{canEdit ? " Switch to Editing to add some." : ""}
-          </p>
-        ) : (
-          <ReportLayoutView
-            blocks={def.blocks}
-            layout={def.layout}
-            actual={actual}
-            onFit={setFit}
-            render={(b) => {
-              const drill = drills[b.id] ?? null;
-              return (
-                <section
-                  ref={(element) => {
-                    if (element) renderedBlocks.current.set(b.id, element);
-                    else renderedBlocks.current.delete(b.id);
-                  }}
-                  aria-label={blockTitle(b, label)}
-                  className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
-                >
-                  <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
-                    {blockTitle(b, label)}
-                  </h2>
-                  {drill && (
-                    <Breadcrumb
-                      drill={drill}
-                      onUp={(depth) => setDrills({ ...drills, [b.id]: drillUp(drill, depth) })}
-                    />
-                  )}
-                  <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
-                    <BlockBody
-                      modelId={r.model.id}
-                      model={model}
-                      report={def}
-                      block={b}
-                      answers={answers}
-                      drill={drill}
-                      onDrill={(next) => setDrills({ ...drills, [b.id]: next })}
-                      mode="viewer"
-                      label={label}
-                      promptLabel={promptLabel}
-                    />
-                  </div>
-                </section>
-              );
+        <DocBody>
+          <DocHeader
+            title={r.name}
+            meta={
+              <>
+                {r.description ? `${r.description} · ` : ""}
+                {r.folder.name} · {r.model.name} · revision {r.revision} · saved{" "}
+                {timeAgo(r.updatedAt)}
+                {r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}
+              </>
+            }
+          />
+          {runNow.error && (
+            <Alert>
+              {runNow.error instanceof ApiError ? runNow.error.message : "Couldn’t start a run"}
+            </Alert>
+          )}
+          {refresh.error && <Alert>{refresh.error}</Alert>}
+          <ViewDates label={label} active={activePeriods} />
+          {ignored.length > 0 && (
+            <p role="status" className="text-xs text-warn-fg">
+              Ignored answers that don’t fit: {ignored.join(", ")}.
+            </p>
+          )}
+          {def.blocks.length === 0 ? (
+            <p className="py-14 text-center text-fg-3">
+              This report has no blocks yet.{canEdit ? " Switch to Editing to add some." : ""}
+            </p>
+          ) : (
+            <ReportLayoutView
+              blocks={def.blocks}
+              layout={def.layout}
+              actual={actual}
+              onFit={setFit}
+              render={(b) => {
+                const drill = drills[b.id] ?? null;
+                return (
+                  <section
+                    ref={(element) => {
+                      if (element) renderedBlocks.current.set(b.id, element);
+                      else renderedBlocks.current.delete(b.id);
+                    }}
+                    aria-label={blockTitle(b, label)}
+                    className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
+                  >
+                    <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
+                      {blockTitle(b, label)}
+                    </h2>
+                    {drill && (
+                      <Breadcrumb
+                        drill={drill}
+                        onUp={(depth) => setDrills({ ...drills, [b.id]: drillUp(drill, depth) })}
+                      />
+                    )}
+                    <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
+                      <BlockBody
+                        modelId={r.model.id}
+                        model={model}
+                        report={def}
+                        block={b}
+                        answers={answers}
+                        drill={drill}
+                        onDrill={(next) => setDrills({ ...drills, [b.id]: next })}
+                        mode="viewer"
+                        label={label}
+                        promptLabel={promptLabel}
+                      />
+                    </div>
+                  </section>
+                );
+              }}
+            />
+          )}
+        </DocBody>
+        {remove.error && <Alert>{"Couldn’t delete the report"}</Alert>}
+        {placing && (
+          <ReportFolderDialog
+            report={r}
+            action={placing}
+            onClose={() => setPlacing(null)}
+            onDone={(copy) => {
+              if (placing === "duplicate") shell.openDoc({ kind: "report", ref: copy.id }, "edit");
             }}
           />
         )}
-      </DocBody>
-      {remove.error && <Alert>{"Couldn’t delete the report"}</Alert>}
-      {placing && (
-        <ReportFolderDialog
-          report={r}
-          action={placing}
-          onClose={() => setPlacing(null)}
-          onDone={(copy) => {
-            if (placing === "duplicate") shell.openDoc({ kind: "report", ref: copy.id }, "edit");
-          }}
-        />
-      )}
+      </ViewPeriodsProvider>
     </ReportRefreshView.Provider>
   );
 }
@@ -556,7 +576,9 @@ function PromptBar({
   model,
   modelId,
   onApply,
+  timeZone,
 }: {
+  timeZone?: string;
   prompts: ReportFilter[];
   answers: Record<string, PromptAnswer | undefined>;
   model: ModelDefinition;
@@ -599,6 +621,7 @@ function PromptBar({
                 field={{ ...field, label: f.prompt?.label ?? field.label }}
                 op={f.op}
                 values={current(f)}
+                timeZone={timeZone}
                 onChange={(v) => setDraft({ ...draft, [f.id]: v.length ? v : undefined })}
               />
               {!f.prompt?.required && (
@@ -634,6 +657,24 @@ function PromptBar({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The resolved dates and zone of the data on screen. */
+function ViewDates({ label, active }: { label: (id: string) => string; active: Set<string> }) {
+  const view = useViewPeriods();
+  if (!view) return null;
+  const dates = view.dates.filter((p) => active.has(periodKey(p)));
+  return (
+    <>
+      <PeriodDates dates={dates} label={label} />
+      {view.failed && (
+        <p role="status" className="text-xs text-warn-fg">
+          The day has changed, but the report couldn’t be recalculated for the new dates. Showing
+          the earlier dates; use Refresh Data to try again.
+        </p>
+      )}
+    </>
   );
 }
 

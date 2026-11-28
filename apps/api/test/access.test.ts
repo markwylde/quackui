@@ -22,7 +22,7 @@ describe.skipIf(!hasDb)("upgrade migration", () => {
     const { sql } = db;
     try {
       const all = loadMigrations();
-      const before = all.filter((m) => m.name < "0008");
+      const before = all.filter((m) => m.name < "0009");
       await migrate(sql, before);
       const [admin] = await sql`
         INSERT INTO users (email, display_name, role, password_hash)
@@ -62,7 +62,7 @@ describe.skipIf(!hasDb)("upgrade migration", () => {
         VALUES (${reports[0]}, 'Sales', 'schedule', ${sched.id}, 'Daily', 'succeeded', '{}', 1, ${model.id}) RETURNING id`;
 
       expect(await migrate(sql, all)).toEqual(
-        all.filter((m) => m.name >= "0008").map((m) => m.name),
+        all.filter((m) => m.name >= "0009").map((m) => m.name),
       );
 
       const [everyone] = await sql`SELECT id, name::text AS name FROM groups WHERE builtin`;

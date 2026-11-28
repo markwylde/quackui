@@ -7,6 +7,7 @@ import {
   type QuerySpec,
   type ReportDefinition,
   ReportDefinitionSchema,
+  type ResolvedPeriod,
   RUN_PARTS,
   type RunAnswers,
   type RunLabels,
@@ -38,7 +39,13 @@ export type QueryRunner = {
   prepare(
     loaded: Loaded,
     spec: QuerySpec,
-  ): { sql: string; params: FilterValue[]; run: (signal?: AbortSignal) => Promise<QueryResult> };
+    asOf?: Date,
+  ): {
+    sql: string;
+    params: FilterValue[];
+    resolvedPeriods: ResolvedPeriod[];
+    run: (signal?: AbortSignal) => Promise<QueryResult>;
+  };
 };
 
 type ReportRow = {
@@ -59,6 +66,8 @@ export type Trigger =
       jobId: string;
       /** The schedule's owner when the turn fired: the run executes as them. */
       ownerId: string | null;
+      /** The schedule's zone, which also decides period dates (design D4). */
+      timeZone: string;
     };
 
 const pgCode = (err: unknown) => {
@@ -189,12 +198,13 @@ export class RunService {
       const [run]: { id: string }[] = await t`
         INSERT INTO report_runs (report_id, report_name, trigger, schedule_id, schedule_name,
           scheduled_for, trigger_job_id, requested_by, run_as, status, answers, definition,
-          report_revision, model_id)
+          report_revision, model_id, period_zone)
         VALUES (${r.id}, ${r.name}, ${trigger.kind}, ${s?.scheduleId ?? null}, ${s?.scheduleName ?? null},
           ${s?.scheduledFor ?? null}, ${s?.jobId ?? null},
           ${trigger.kind === "manual" ? trigger.userId : null},
           ${trigger.kind === "manual" ? trigger.userId : trigger.ownerId}, 'queued',
-          ${JSON.stringify(answers)}::jsonb, ${JSON.stringify(def)}::jsonb, ${r.revision}, ${r.model_id})
+          ${JSON.stringify(answers)}::jsonb, ${JSON.stringify(def)}::jsonb, ${r.revision}, ${r.model_id},
+          ${s ? s.timeZone : (def.timeZone ?? "UTC")})
         RETURNING id`;
       const id = (run as { id: string }).id;
       const jobId = await boss.send(
@@ -228,10 +238,12 @@ export class RunService {
       started_at: Date;
       trigger: "manual" | "schedule";
       run_as: string | null;
+      period_zone: string | null;
+      as_of: Date;
     }[] = await this.sql`
-      UPDATE report_runs SET status = 'running', started_at = now()
+      UPDATE report_runs SET status = 'running', started_at = now(), as_of = now()
       WHERE id = ${runId} AND status = 'queued'
-      RETURNING report_id, model_id, definition, answers, started_at, trigger, run_as`;
+      RETURNING report_id, model_id, definition, answers, started_at, trigger, run_as, period_zone, as_of`;
     if (!run) return; // cancelled, or already handled
 
     const ctrl = new AbortController();
@@ -289,9 +301,32 @@ export class RunService {
 
   private async runBlocks(
     runId: string,
-    run: { model_id: string; definition: unknown; answers: unknown },
+    run: {
+      model_id: string;
+      definition: unknown;
+      answers: unknown;
+      period_zone: string | null;
+      as_of: Date;
+    },
     signal: AbortSignal,
   ): Promise<Outcome> {
+    // One instant and one zone for every query of the run, however long it takes.
+    const clock = { asOf: run.as_of, timeZone: run.period_zone ?? "UTC" };
+    const periods = new Map<string, ResolvedPeriod>();
+    const record = async (found: ResolvedPeriod[]) => {
+      let added = false;
+      for (const p of found) {
+        const key = JSON.stringify([p.field, p.period]);
+        if (!periods.has(key)) {
+          periods.set(key, p);
+          added = true;
+        }
+      }
+      if (added)
+        await this.sql`UPDATE report_runs SET resolved_periods = ${JSON.stringify([
+          ...periods.values(),
+        ])}::jsonb WHERE id = ${runId}`;
+    };
     let loaded: Loaded;
     try {
       loaded = await this.queries.load(run.model_id);
@@ -313,7 +348,10 @@ export class RunService {
     let stored = 0;
     for (const block of readingOrder(def.blocks)) {
       if (signal.aborted) break;
-      const q = blockQueries(block, def, loaded.definition, { answers });
+      const q = blockQueries(block, def, loaded.definition, {
+        answers,
+        timeZone: clock.timeZone,
+      });
       const name = block.title || `${block.type} ${block.id}`;
       if (q.kind === "incomplete") {
         await this.log(runId, "info", `Skipped "${name}": not set up`, block.id);
@@ -340,7 +378,18 @@ export class RunService {
           break;
         }
         seq++;
-        const r = await this.runQuery(runId, seq, block.id, part, loaded, spec, signal, stored);
+        const r = await this.runQuery(
+          runId,
+          seq,
+          block.id,
+          part,
+          loaded,
+          spec,
+          signal,
+          stored,
+          clock.asOf,
+          record,
+        );
         stored += r.bytes;
         if (r.omitted)
           await this.log(
@@ -381,6 +430,8 @@ export class RunService {
     spec: QuerySpec,
     signal: AbortSignal,
     stored: number,
+    asOf: Date,
+    record: (periods: ResolvedPeriod[]) => Promise<void>,
   ): Promise<{
     status: "ok" | "error" | "cancelled";
     bytes: number;
@@ -389,7 +440,7 @@ export class RunService {
   }> {
     let prepared: ReturnType<QueryRunner["prepare"]>;
     try {
-      prepared = this.queries.prepare(loaded, spec);
+      prepared = this.queries.prepare(loaded, spec, asOf);
     } catch (err) {
       const e = err instanceof HttpError ? err : null;
       const message = e?.message ?? String(err);
@@ -406,6 +457,7 @@ export class RunService {
       );
       return { status: "error", bytes: 0, omitted: false, error: message };
     }
+    await record(prepared.resolvedPeriods);
     await this.insertQuery(runId, seq, blockId, part, prepared.sql, prepared.params, "running");
     const t0 = performance.now();
     try {

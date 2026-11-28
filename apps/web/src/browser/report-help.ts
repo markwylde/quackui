@@ -60,6 +60,10 @@ export const layoutNotes = [
 export const documentNotes = [
   "Use document.docId from reports.create or docId from workspace.open. An open document ID identifies a tab. reports.inspect takes the persisted report.id.",
 ];
+export const periodNotes = [
+  'Date dimensions take op "in_period" with one value: "today", "yesterday", "this:<unit>", "previous:<unit>", "todate:<unit>" (unit week, month, quarter or year), "last:<n>:<unit>" (n 1-1000, unit day, week, month, quarter or year) or "range:<YYYY-MM-DD>:<YYYY-MM-DD>". Weeks start on Monday; both end days are included.',
+  "Periods resolve when queries run, in the report time zone (reports.setTimeZone), or the schedule's zone for scheduled runs. Results and runs state resolvedPeriods: field, period, timeZone, start and end.",
+];
 export const fieldNotes = [
   "Use the id returned by reports.fields for filters, sorts, columns and chart zones. Use the blockId returned by an add command or def.blocks[].id from reports.inspectDraft for an existing block.",
 ];

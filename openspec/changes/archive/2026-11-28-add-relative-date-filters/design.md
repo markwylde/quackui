@@ -30,8 +30,8 @@ An `in_period` prompt's answer is one token. Other operators cannot take tokens.
 ### D6. Named write features
 Older clients' schemas strip unknown keys, so a save could silently change a report. Create and update requests gain `writeFeatures: string[]`, the features the client can round-trip. The API derives the features used by the stored and the submitted definitions; any one not declared gives 409 `unsupported_write_features` with `missing`. The stored definition is inspected as raw JSON, before schema parsing. Names don't depend on apply order. This change adds `relativeDates` (an `in_period` filter or `definition.timeZone`); later changes add names. `chartWriteVersion` stays and is checked separately. Alternative considered: one increasing integer, which can't say which features a client knows. Bump `ENGINE_VERSION`. This change replaces the `query-engine` Filters requirement in full.
 
-### D7. Export, delivery and alerts
-A live export takes one `asOf` for all its queries. The request may include the dates the screen shows, only for comparison: if they differ the export carries a notice. Client dates are never used to query. XLSX's information sheet and the PDF header list periods, zone and dates. Run export and run PDF use recorded dates (passed in the renderer payload), and Print uses the dates on screen. Delivered files come from the run. Data-carrying messages state the dates; link-only messages don't, because periods can be prompt answers. A moving period doesn't reset an `on_change` alert's last known outcome.
+### D7. Export, delivery and alerts (moved)
+Export, delivery and alerts did not exist when this change was implemented, so their period requirements and D7 moved into `export-report-data` (D8) and `add-scheduled-delivery-and-alerts` (D9). This change records everything they need on runs and results.
 
 ## Risks / Trade-offs
 

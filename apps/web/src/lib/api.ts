@@ -1,12 +1,14 @@
 import {
   CHART_WRITE_VERSION,
   type ChangePasswordRequest,
+  CLIENT_WRITE_FEATURES,
   type CreateFolderRequest,
   type CreateModelRequest,
   type CreateReportRequest,
   type CreateUserRequest,
   type DraftRequest,
   DraftResponseSchema,
+  defaultDefinition,
   FolderGrantsResponseSchema,
   FolderListResponseSchema,
   FolderResponseSchema,
@@ -56,6 +58,7 @@ import {
   VersionListResponseSchema,
 } from "@quackui/shared";
 import type { z } from "zod";
+import { browserTimeZone } from "@/components/report/periods";
 
 export class ApiError extends Error {
   constructor(
@@ -180,14 +183,24 @@ export const api = {
   createReport: async (body: CreateReportRequest) =>
     (
       await request("/api/reports", ReportResponseSchema, {
-        body: { ...body, chartWriteVersion: CHART_WRITE_VERSION },
+        body: {
+          // A new report resolves periods in the editor's own zone until they change it.
+          definition: { ...defaultDefinition(), timeZone: browserTimeZone() },
+          ...body,
+          chartWriteVersion: CHART_WRITE_VERSION,
+          writeFeatures: CLIENT_WRITE_FEATURES,
+        },
       })
     ).report,
   updateReport: async (id: string, body: UpdateReportRequest) =>
     (
       await request(`/api/reports/${id}`, ReportResponseSchema, {
         method: "PUT",
-        body: { ...body, chartWriteVersion: CHART_WRITE_VERSION },
+        body: {
+          ...body,
+          chartWriteVersion: CHART_WRITE_VERSION,
+          writeFeatures: CLIENT_WRITE_FEATURES,
+        },
       })
     ).report,
   deleteReport: (id: string) => request(`/api/reports/${id}`, null, { method: "DELETE" }),

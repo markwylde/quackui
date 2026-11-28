@@ -370,6 +370,126 @@ describe.skipIf(!hasDb)("query engine API", () => {
     expect(refreshed.cached).toBe(false);
   });
 
+  const orderDate = D("dim_date", "full_date");
+  const period = (token: string) => ({
+    field: orderDate,
+    op: "in_period" as const,
+    values: [token],
+  });
+
+  test("periods resolve per request; the cache follows the dates, never their description", async () => {
+    await app.sql`DELETE FROM query_cache`;
+    const svc = service();
+    const spec = S({ measures: [salesQty], filters: [period("previous:month")] });
+    const day1 = new Date("2024-06-15T12:00:00Z");
+    const first = await svc.run(SYSTEM, retailModel, spec, { asOf: day1 });
+    expect(first.cached).toBe(false);
+    expect(first.resolvedPeriods).toEqual([
+      {
+        field: orderDate,
+        period: "previous:month",
+        timeZone: "UTC",
+        start: "2024-05-01",
+        end: "2024-05-31",
+      },
+    ]);
+    const again = await svc.run(SYSTEM, retailModel, spec, {
+      asOf: new Date("2024-06-30T23:59:00Z"),
+    });
+    expect(again.cached).toBe(true);
+    expect(again.resolvedPeriods?.[0]?.end).toBe("2024-05-31");
+    // The next month rolls over: a new key, so no stale rows.
+    const rolled = await svc.run(SYSTEM, retailModel, spec, {
+      asOf: new Date("2024-07-01T00:00:00Z"),
+    });
+    expect(rolled.cached).toBe(false);
+    expect(rolled.resolvedPeriods?.[0]).toMatchObject({ start: "2024-06-01", end: "2024-06-30" });
+    // A plain between on those dates shares the rows but not the period description.
+    const plain = await svc.run(
+      SYSTEM,
+      retailModel,
+      S({
+        measures: [salesQty],
+        filters: [{ field: orderDate, op: "between", values: ["2024-06-01", "2024-06-30"] }],
+      }),
+    );
+    expect(plain.cached).toBe(true);
+    expect(plain.resolvedPeriods).toBeUndefined();
+    expect(plain.rows).toEqual(rolled.rows);
+    const [stored] = await app.sql`SELECT result FROM query_cache LIMIT 1`;
+    expect(JSON.stringify(stored.result)).not.toContain("resolvedPeriods");
+  });
+
+  test("the zone decides today; unknown zones and text fields are refused", async () => {
+    const svc = service();
+    const at = new Date("2024-06-15T20:00:00Z");
+    const sydney = await svc.run(
+      SYSTEM,
+      retailModel,
+      S({ measures: [salesQty], filters: [period("today")], timeZone: "Australia/Sydney" }),
+      { asOf: at },
+    );
+    expect(sydney.resolvedPeriods?.[0]).toMatchObject({
+      timeZone: "Australia/Sydney",
+      start: "2024-06-16",
+    });
+    const zone = await run(retailModel, {
+      spec: { measures: [salesQty], filters: [period("today")], timeZone: "Mars/Olympus" },
+    });
+    expect(zone.status).toBe(400);
+    const text = await run(retailModel, {
+      spec: {
+        measures: [salesQty],
+        filters: [{ field: category, op: "in_period", values: ["today"] }],
+      },
+    });
+    expect(text.status).toBe(400);
+    const err = (await readJson(text)).error;
+    expect(err.code).toBe("invalid_query");
+    expect(err.details.problems[0].itemId).toBe(category);
+  });
+
+  test("preview states the dates it would use now", async () => {
+    const r = await app.req(`/api/models/${retailModel}/query/sql`, {
+      json: { spec: { measures: [salesQty], filters: [period("today")] } },
+      cookie: viewer,
+    });
+    expect(r.status).toBe(200);
+    const body = await readJson(r);
+    const today = new Date().toISOString().slice(0, 10);
+    expect(body.resolvedPeriods).toEqual([
+      { field: orderDate, period: "today", timeZone: "UTC", start: today, end: today },
+    ]);
+    expect(body.params).toContain(today);
+  });
+
+  test("a batch resolves every query from one instant and one zone", async () => {
+    const specs = [
+      S({ measures: [salesQty], filters: [period("today")] }),
+      S({ dimensions: [category], measures: [salesQty], filters: [period("last:7:day")] }),
+    ];
+    const body = JSON.parse(
+      await service().runBatch(
+        SYSTEM,
+        retailModel,
+        batchBody(specs),
+        undefined,
+        new Date("2024-06-15T23:59:59.900Z"),
+      ),
+    );
+    const ends = body.outcomes.map(
+      (o: { result: QueryResult }) => o.result.resolvedPeriods?.[0]?.end,
+    );
+    expect(ends).toEqual(["2024-06-15", "2024-06-15"]);
+    const mixed = await batch(
+      batchBody([
+        S({ measures: [salesQty], filters: [period("today")], timeZone: "Europe/London" }),
+        S({ measures: [salesQty], filters: [period("today")] }),
+      ]),
+    );
+    expect(mixed.status).toBe(400);
+  });
+
   test("access: anonymous 401, foreign origin 403, unknown model 404", async () => {
     const body = { spec: { measures: [salesQty] } };
     expect((await app.req(`/api/models/${retailModel}/query`, { json: body })).status).toBe(401);

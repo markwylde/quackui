@@ -312,6 +312,7 @@ export class ScheduleService {
           name: string;
           enabled: boolean;
           answers: unknown;
+          timezone: string;
           report_id: string;
           report_name: string;
           model_id: string;
@@ -319,7 +320,7 @@ export class ScheduleService {
           revision: number;
           owner_id: string | null;
         }[] = await tx`
-          SELECT s.name::text AS name, s.enabled, s.answers, s.owner_id, r.id AS report_id,
+          SELECT s.name::text AS name, s.enabled, s.answers, s.owner_id, s.timezone, r.id AS report_id,
             r.name::text AS report_name, r.model_id, r.definition, r.revision
           FROM report_schedules s JOIN reports r ON r.id = s.report_id
           WHERE s.id = ${scheduleId} FOR UPDATE OF s`;
@@ -376,6 +377,7 @@ export class ScheduleService {
             scheduledFor: new Date(Math.floor(Date.now() / 60_000) * 60_000),
             jobId,
             ownerId: s.owner_id,
+            timeZone: s.timezone,
           },
           tx,
         );

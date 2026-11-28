@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FilterValueSchema, QueryResultSchema } from "./query.ts";
+import { FilterValueSchema, QueryResultSchema, ResolvedPeriodSchema } from "./query.ts";
 import { PromptAnswerSchema, ReportDefinitionReadSchema } from "./reports.ts";
 
 export const RUN_STATUSES = [
@@ -88,6 +88,10 @@ export const RunDetailSchema = RunSummarySchema.extend({
   reportRevision: z.number().int(),
   modelId: z.string(),
   modelVersion: z.number().int().nullable(),
+  /** The zone and instant periods resolved from, and each period's dates; null on older runs. */
+  periodZone: z.string().nullable(),
+  asOf: z.string().nullable(),
+  resolvedPeriods: z.array(ResolvedPeriodSchema).nullable(),
   queries: z.array(RunQueryInfoSchema),
   logs: z.array(RunLogSchema),
 });

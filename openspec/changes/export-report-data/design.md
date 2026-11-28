@@ -70,6 +70,12 @@ A new `apps/renderer` service (headless Chromium, one internal HTTP endpoint) lo
 ### D7. Print
 Print mounts the same print layout in the current tab from results the view already holds, then calls `window.print()`. It does not use the renderer.
 
+
+### D8. Period dates (from add-relative-date-filters)
+Moved here from `add-relative-date-filters` (D7), which shipped before this change. It already provides `in_period`, `QuerySpec.timeZone`, the internal `asOf`, `resultMeta.resolvedPeriods` and the run columns `period_zone`, `as_of` and `resolved_periods`.
+
+A live export takes one `asOf` for all its queries. The request may include the dates the screen shows, only for comparison: if they differ the export carries a notice. Client dates are never used to query. XLSX's information sheet and the PDF header list periods, zone and dates. Run export and run PDF use recorded dates (passed in the renderer payload), and Print uses the dates on screen. Delivered files come from the run. Data-carrying messages state the dates; link-only messages don't, because periods can be prompt answers. A moving period doesn't reset an `on_change` alert's last known outcome.
+
 ## Risks / Trade-offs
 
 - [Chromium adds image size and memory] → separate service, bounded jobs, memory limit, restart on crash.
