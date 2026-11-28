@@ -80,15 +80,19 @@ function draftOf(token: string | undefined): Draft {
   }
 }
 
-function tokenOf(d: Draft): string | null {
+/**
+ * The draft as a token. An unfinished draft (no N, a missing date) gives an invalid token rather
+ * than none, so forms flag it instead of silently dropping the answer.
+ */
+function tokenOf(d: Draft): string {
   switch (d.kind) {
     case "today":
     case "yesterday":
       return d.kind;
     case "last":
-      return /^\d+$/.test(d.n) ? `last:${Number(d.n)}:${d.unit}` : null;
+      return `last:${/^\d+$/.test(d.n) ? Number(d.n) : d.n}:${d.unit}`;
     case "range":
-      return d.start && d.end ? `range:${d.start}:${d.end}` : null;
+      return `range:${d.start}:${d.end}`;
     default: {
       const unit: PeriodUnit = d.unit === "day" ? "month" : d.unit;
       return formatPeriod({ kind: d.kind, unit });
@@ -108,7 +112,7 @@ export function PeriodInput({
 }: {
   label: string;
   value: string | undefined;
-  onChange: (token: string | undefined) => void;
+  onChange: (token: string) => void;
   timeZone?: string;
 }) {
   const [draft, setDraft] = useState(() => draftOf(value));
@@ -120,13 +124,10 @@ export function PeriodInput({
   const update = (next: Draft) => {
     setDraft(next);
     const token = tokenOf(next);
-    const valid = token !== null && parsePeriod(token) !== null;
-    const out = valid ? token : undefined;
-    lastValue.current = out;
-    onChange(out);
+    lastValue.current = token;
+    onChange(token);
   };
-  const token = tokenOf(draft);
-  const dates = token ? resolvePeriod(token, new Date(), timeZone) : null;
+  const dates = resolvePeriod(tokenOf(draft), new Date(), timeZone);
   const units = draft.kind === "last" ? LAST_UNITS : PERIOD_UNITS;
   const unit = draft.kind !== "last" && draft.unit === "day" ? "month" : draft.unit;
   return (
@@ -202,6 +203,18 @@ export function PeriodInput({
 
 const periodKey = (p: Pick<ResolvedPeriod, "field" | "period">) =>
   JSON.stringify([p.field, p.period]);
+
+/** Whether one block's parts (cells and totals) resolved each period to the same dates. */
+export function selfConsistent(periods: ResolvedPeriod[]): boolean {
+  const seen = new Map<string, string>();
+  for (const p of periods) {
+    const k = periodKey(p);
+    const d = `${p.start}:${p.end}`;
+    if ((seen.get(k) ?? d) !== d) return false;
+    seen.set(k, d);
+  }
+  return true;
+}
 
 export function resultPeriods(results: Partial<Record<string, QueryResult>>): ResolvedPeriod[] {
   return Object.values(results).flatMap((r) => r?.resolvedPeriods ?? []);

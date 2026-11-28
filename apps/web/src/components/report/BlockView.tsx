@@ -26,7 +26,7 @@ import { CrosstabView } from "./CrosstabView";
 import { Chart } from "./charts/Chart";
 import type { ChartSlotMemory } from "./charts/chartPalette";
 import { TemplateChart } from "./charts/TemplateChart";
-import { resultPeriods, useViewPeriods } from "./periods";
+import { resultPeriods, selfConsistent, useViewPeriods } from "./periods";
 import { ReportRefreshView } from "./refresh";
 import { describeError, type SpecName, useBlockResults } from "./results";
 import { type DrillHandler, TableView } from "./TableView";
@@ -93,7 +93,8 @@ export const BlockBody = memo(function BlockBody({
   // whole view is recalculated, so blocks never show different dates side by side.
   const periods = useViewPeriods();
   const found = useMemo(() => resultPeriods(loaded.results), [loaded.results]);
-  const agrees = !periods || loaded.status !== "success" || periods.agrees(found);
+  const agrees =
+    !periods || loaded.status !== "success" || (selfConsistent(found) && periods.agrees(found));
   useEffect(() => {
     if (!periods || loaded.status !== "success") return;
     if (agrees) periods.adopt(found);

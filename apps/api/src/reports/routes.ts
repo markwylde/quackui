@@ -247,6 +247,8 @@ export function reportRoutes(handler: Handler) {
             const [r]: { model_id: string; revision: number; definition: unknown }[] = await tx`
               SELECT model_id, revision, definition FROM reports WHERE id = ${id} FOR UPDATE`;
             if (!r) throw errors.notFound("Report not found");
+            // An editor that can't round-trip a feature is told so before anything else.
+            checkWriteFeatures(body.writeFeatures, body.definition, parseJson(r.definition));
             if (r.revision !== body.revision) {
               throw new HttpError(
                 409,
@@ -258,7 +260,6 @@ export function reportRoutes(handler: Handler) {
             const previous = parseJson(r.definition);
             checkStoredChartCompatibility(previous);
             checkChartWriteVersion(body.chartWriteVersion, body.definition, previous);
-            checkWriteFeatures(body.writeFeatures, body.definition, previous);
             const definition = withChartDefaults(body.definition, body.chartWriteVersion, previous);
             await checkAgainstModel(tx, r.model_id, definition);
             await tx`

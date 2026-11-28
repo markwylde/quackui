@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   type ModelDefinition,
+  parsePeriod,
   type QueryBatchRequest,
   type QuerySpec,
   type ReportDefinitionInput,
@@ -13,7 +14,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { browserCommands } from "./browser/commands";
 import { describeFilter, FilterDialog } from "./components/report/filters";
-import { browserTimeZone, PeriodInput } from "./components/report/periods";
+import { browserTimeZone, PeriodInput, selfConsistent } from "./components/report/periods";
 import { api as client } from "./lib/api";
 import { healthReady, mockApi, renderApp, viewer } from "./test/utils";
 
@@ -201,10 +202,10 @@ describe("PeriodInput", () => {
     await user.selectOptions(kind, "last");
     const count = screen.getByRole("spinbutton", { name: "Order date count" });
     await user.clear(count);
-    expect(tokens.at(-1)).toBeUndefined();
+    expect(parsePeriod(tokens.at(-1))).toBeNull();
     expect(screen.getByText(/Choose a valid period/)).toBeTruthy();
     await user.type(count, "1001");
-    expect(tokens.at(-1)).toBeUndefined();
+    expect(parsePeriod(tokens.at(-1))).toBeNull();
     await user.clear(count);
     await user.type(count, "3");
     await user.selectOptions(screen.getByRole("combobox", { name: "Order date unit" }), "week");
@@ -458,4 +459,20 @@ describe("Browser commands", () => {
       notes: expect.arrayContaining([expect.stringContaining('"in_period"')]),
     });
   });
+});
+
+test("a block whose parts resolved a period to different dates is not consistent", () => {
+  const p = { field: "d:day", period: "today", timeZone: "UTC" };
+  expect(
+    selfConsistent([
+      { ...p, start: "2026-11-28", end: "2026-11-28" },
+      { ...p, start: "2026-11-28", end: "2026-11-28" },
+    ]),
+  ).toBe(true);
+  expect(
+    selfConsistent([
+      { ...p, start: "2026-11-28", end: "2026-11-28" },
+      { ...p, start: "2026-11-29", end: "2026-11-29" },
+    ]),
+  ).toBe(false);
 });

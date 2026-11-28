@@ -130,7 +130,7 @@ export function ValuesInput({
         label={field.label}
         value={typeof values[0] === "string" ? values[0] : undefined}
         timeZone={timeZone}
-        onChange={(token) => onChange(token ? [token] : [])}
+        onChange={(token) => onChange([token])}
       />
     );
   if (fromList) {

@@ -332,6 +332,13 @@ describe.skipIf(!hasDb)("reports API", () => {
     });
     expect(old.status).toBe(409);
     expect((await readJson(old)).error.code).toBe("unsupported_write_features");
+    // Even with an older revision, the editor learns it can't save this report at all.
+    const older = await put(report.id, {
+      name: report.name,
+      revision: report.revision - 1 || 99,
+      definition: { filters: [], blocks: [] },
+    });
+    expect((await readJson(older)).error.code).toBe("unsupported_write_features");
     const read = await readJson(await app.req(`/api/reports/${report.id}`, { cookie: viewer }));
     expect(read.report.revision).toBe(report.revision);
     expect(read.report.definition.filters).toHaveLength(1);

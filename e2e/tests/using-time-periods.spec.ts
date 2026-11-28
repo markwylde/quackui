@@ -13,7 +13,6 @@ import {
 } from "./helpers";
 
 // Runs after using-reports.spec.ts: the Retail model and the editor and viewer accounts exist.
-// Sample sales run from 2023 to 2025, so "previous year" has rows only while it means 2025.
 test.describe.configure({ mode: "serial" });
 
 const tree = (page: Page, name: string) =>
@@ -28,10 +27,10 @@ test("an editor adds a period prompt in the report's time zone", async ({ page }
   await tree(page, "Category").dragTo(canvas, { targetPosition: { x: 40, y: 40 } });
   await expect(page.locator("[data-block-id]").last()).toBeVisible();
 
-  // Report time zone, from Properties with no block selected.
-  await page.keyboard.press("Escape");
-  await canvas.click({ position: { x: 700, y: 500 } });
-  await page.getByLabel("Report time zone").selectOption("Europe/London");
+  // Report time zone, from the report's own Properties.
+  const properties = page.getByRole("region", { name: "Properties", exact: true });
+  await properties.getByRole("button", { name: "Report", exact: true }).click();
+  await properties.getByLabel("Report time zone").selectOption("Europe/London");
 
   const filters = page.getByRole("region", { name: "Report filters" });
   await pick(page, filters, "Add filter to Report filters", "full", /^Full date/);
@@ -74,7 +73,6 @@ test("a viewer answers with a period, reads its dates, and a run records them", 
   await expect(dates).toContainText(
     `Full date: Previous year, ${lastYear}-01-01 to ${lastYear}-12-31 (Europe/London)`,
   );
-  await expect(page.getByRole("cell").first()).toBeVisible();
   await shot(page, "21-period-reading");
 
   await command(page, "Home", "Run now");
