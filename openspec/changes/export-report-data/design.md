@@ -39,6 +39,7 @@ It takes an `ExportDocument` (title, metadata and, per block: kind, title, grid 
 CSV is written in-house (RFC 4180, CRLF, UTF-8 with BOM so Excel reads non-ASCII text). The formula guard skips a cell only when its column kind is `number` and the value is a finite JS number or a string matching `^-?\d+(\.\d+)?$` (large integers and precise decimals arrive as strings). Every other string, including headers, non-finite numbers and file metadata, is guarded. XLSX uses a maintained library with streaming writes; task 1.3 confirms it runs on Bun, writes typed cells and never infers formulas from strings.
 - Alternative: hand-written OOXML. More code to own for little gain.
 - `apps/api/src/query/convert.ts` decides how large integers and decimals arrive. Where a JS number would lose digits, keep exact text.
+- Library (task 1.3): **exceljs 4.4.0**, using `stream.xlsx.WorkbookWriter` (rows are committed as they are written; the output stream is collected under the size limit). Checked on Bun 1.4: it writes number, date, boolean and string cells by JS type, a string is always a string cell (`=1+1` stays text; formulas are only written from `{ formula }` objects, which QuackUI never builds), and `useSharedStrings: false` keeps text inline. Tests read the workbook back with exceljs and check the unzipped parts hold no `<f>` element or external link.
 
 ### D3. PDF: an internal Chromium renderer
 A new `apps/renderer` service (headless Chromium, one internal HTTP endpoint) loads a render-only page built from `apps/web`, hands it the report definition, results, notices and any assets, waits for a ready signal (fonts loaded, charts drawn with animation off) and prints to PDF.
@@ -49,6 +50,7 @@ A new `apps/renderer` service (headless Chromium, one internal HTTP endpoint) lo
   - Browser print only: can't serve scheduled delivery.
 - Isolation: no published port; no database or `/data` access; request interception allows only the bundled page assets and inline data; each job uses a fresh browser context; non-root with Chromium's sandbox on (task 3.1 finds the container settings this needs).
 - Assets: the job payload has an `assets` map (id to media type and bytes, shown as `data:` URLs). `ExportService` loads each asset only after checking access, so the renderer never calls the API. Payload size is bounded.
+- Sandbox (task 3.1): Chromium's sandbox stays on and the renderer runs as UID/GID 10001 with all capabilities dropped, `no-new-privileges`, a read-only root and an `internal` network. The sandbox needs unprivileged user namespaces, which Docker's default seccomp profile and the `docker-default` AppArmor profile both refuse. `docker/renderer-seccomp.json` is Docker's default profile plus `clone`, `unshare` and `chroot`, and the service runs with `apparmor=unconfined` (`QUACKUI_RENDERER_APPARMOR` names a host profile that allows user namespaces instead). Decision: we accept losing AppArmor's generic confinement for this one container, which holds no credentials or data, to keep Chromium's own namespace and seccomp-BPF sandbox around untrusted page content; running with `--no-sandbox` under AppArmor would be weaker. Verified with `chrome://sandbox` in `scripts/renderer-test.sh`.
 - Token: `QUACKUI_RENDERER_TOKEN` if set. Otherwise `api-entrypoint.sh`, while still root, creates a random token file in a volume mounted only into `api` (read-write) and `renderer` (read-only), owned by the API's run UID, with the renderer's fixed GID and mode 0440. The renderer reads it per request and refuses every job while it is missing, so start order doesn't matter.
 - Layout: the 1120px page is scaled to A4 landscape width. Blocks are placed in reading order; side-by-side blocks stay side by side while they fit on a page. A table or crosstab taller than its box flows full width after its row of blocks.
 
@@ -83,7 +85,7 @@ A live export takes one `asOf` for all its queries. The request may include the 
 - [Large XLSX files use API memory] → streaming writer and the size limit.
 - [The apostrophe guard changes CSV text on re-import] → only risky text changes; XLSX keeps text exactly.
 - [A fresh live batch can differ from the screen] → the file states its data time.
-- [A large report hits batch time or size limits] → the existing batch error is shown.
+- [A large report hits batch time or size limits] → reported as `export_timeout` or `export_too_large`, saying to add filters or export one block.
 - [Later report features] → changes 6–9 each add their own export requirements and tasks, including image assets for the renderer.
 
 ## Migration Plan

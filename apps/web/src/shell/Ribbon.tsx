@@ -1,4 +1,4 @@
-import { Eye, type LucideIcon, Pencil, Square, SquareCheck } from "lucide-react";
+import { ChevronDown, Eye, type LucideIcon, Pencil, Square, SquareCheck } from "lucide-react";
 import {
   createContext,
   type KeyboardEvent,
@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { Link } from "react-router";
+import { ContextMenu, type MenuState } from "@/components/report/canvas/ContextMenu";
 import { cn } from "@/lib/utils";
 import { DocSlot } from "./slots";
 import type { DocMode } from "./workspace";
@@ -41,6 +42,8 @@ export type Command = {
   shortcut?: string;
   /** Extra words the search palette matches. */
   keywords?: string;
+  /** A menu of commands opened from this one (Export ▸ …); search lists each of them. */
+  menu?: Command[];
 };
 
 export type RibbonGroup = {
@@ -66,7 +69,19 @@ export type RibbonHost = {
 export const RibbonHostContext = createContext<RibbonHost | null>(null);
 
 export const flatten = (tabs: RibbonTab[]) =>
-  tabs.flatMap((t) => t.groups.flatMap((g) => g.commands));
+  tabs.flatMap((t) =>
+    t.groups.flatMap((g) =>
+      g.commands.flatMap((c) =>
+        c.menu
+          ? c.menu.map((m) => ({
+              ...m,
+              label: `${c.label}: ${m.label}`,
+              disabled: c.disabled || m.disabled,
+            }))
+          : [c],
+      ),
+    ),
+  );
 
 export function Ribbon({
   tabs,
@@ -244,6 +259,7 @@ export function CommandButton({
     />
   );
   const label = c.label;
+  if (c.menu) return <MenuButton command={c} cls={cls} icon={icon} tip={tip} disabled={disabled} />;
   if (c.href && !disabled)
     return (
       <Link to={c.href} title={tip} className={cls}>
@@ -264,6 +280,69 @@ export function CommandButton({
       {icon}
       {label}
     </button>
+  );
+}
+
+/** A ribbon command that opens a menu of commands below it. */
+function MenuButton({
+  command: c,
+  cls,
+  icon,
+  tip,
+  disabled,
+}: {
+  command: Command;
+  cls: string;
+  icon: React.ReactNode;
+  tip: string;
+  disabled: boolean;
+}) {
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const ref = useRef<HTMLButtonElement>(null);
+  const open = () => {
+    const r = ref.current?.getBoundingClientRect();
+    setMenu({
+      x: r?.left ?? 0,
+      y: r?.bottom ?? 0,
+      label: c.label,
+      sections: [
+        {
+          items: (c.menu ?? []).map((m) => ({
+            label: m.label,
+            disabled: !!m.disabled,
+            hint: m.disabled || undefined,
+            onSelect: () => m.run?.(),
+          })),
+        },
+      ],
+    });
+  };
+  return (
+    <>
+      <button
+        ref={ref}
+        type="button"
+        title={tip}
+        aria-disabled={disabled || undefined}
+        aria-haspopup="menu"
+        aria-expanded={!!menu}
+        onClick={() => !disabled && (menu ? setMenu(null) : open())}
+        className={cls}
+      >
+        {icon}
+        {c.label}
+        <ChevronDown aria-hidden className="size-3 text-fg-4" />
+      </button>
+      {menu && (
+        <ContextMenu
+          menu={menu}
+          onClose={() => {
+            setMenu(null);
+            ref.current?.focus();
+          }}
+        />
+      )}
+    </>
   );
 }
 

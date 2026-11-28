@@ -1,5 +1,6 @@
 import type { ChartJson, ChartPreset } from "@quackui/shared";
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { usePrinting } from "@/components/print/context";
 
 const palettes = {
   harbour: {
@@ -47,7 +48,9 @@ function subscribeSurface(listener: () => void) {
   return () => observer.disconnect();
 }
 export function useChartPalette(preset: ChartPreset) {
-  const mode = useSyncExternalStore(subscribeSurface, activeSurface, (): "light" => "light");
+  const surface = useSyncExternalStore(subscribeSurface, activeSurface, (): "light" => "light");
+  // Paper is always light.
+  const mode = usePrinting() ? "light" : surface;
   return useMemo(() => chartPalette(preset, mode), [preset, mode]);
 }
 

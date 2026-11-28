@@ -4,6 +4,8 @@ import { ensureBootstrapAdmin } from "../src/auth/bootstrap.ts";
 import { type OidcFetch, OidcService } from "../src/auth/oidc.ts";
 import { purgeEndedSessions, sessionPolicy } from "../src/auth/session.ts";
 import { type Config, loadConfig } from "../src/config.ts";
+import type { PdfRenderer } from "../src/export/renderer.ts";
+import { ExportService } from "../src/export/service.ts";
 import type { SampleState } from "../src/http.ts";
 import { startJobs } from "../src/jobs.ts";
 import { migrate } from "../src/migrate.ts";
@@ -50,6 +52,7 @@ export type TestApp = {
   queries: QueryService;
   runs: RunService;
   schedules: ScheduleService;
+  exports: ExportService;
   /** pg-boss, when started with `jobs: true`. */
   boss: Awaited<ReturnType<typeof startJobs>> | null;
   /** fetch against the app with a same-origin Origin header on mutating requests. */
@@ -73,6 +76,8 @@ export async function startApp(
     oidcFetch?: OidcFetch;
     /** Run against an existing database (e.g. to restart with other settings). */
     db?: Awaited<ReturnType<typeof freshDatabase>>;
+    /** Stands in for the PDF renderer service. */
+    renderer?: PdfRenderer;
   } = {},
 ): Promise<TestApp & { db: Awaited<ReturnType<typeof freshDatabase>>; oidc: OidcService | null }> {
   const db = opts.db ?? (await freshDatabase());
@@ -96,6 +101,7 @@ export async function startApp(
   const queries = new QueryService(db.sql, config.query, sources);
   const runs = new RunService(db.sql, config.runs, queries);
   const schedules = new ScheduleService(db.sql, runs);
+  const exports = new ExportService(db.sql, config.exports, queries, opts.renderer);
   const boss = opts.jobs ? await startJobs(db.sql, sources, queries, runs, schedules) : null;
   server.reload({
     routes: createRoutes({
@@ -106,6 +112,7 @@ export async function startApp(
       queries,
       runs,
       schedules,
+      exports,
       oidc,
     }),
     fetch: () => notFound(),
@@ -144,6 +151,7 @@ export async function startApp(
     queries,
     runs,
     schedules,
+    exports,
     boss,
     req,
     login,

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createWebServer, maxBodyFromEnv } from "../server.ts";
+import { createWebServer, longRouteTimeout, maxBodyFromEnv, secondsFromEnv } from "../server.ts";
 
 let dir: string;
 let api: ReturnType<typeof Bun.serve>;
@@ -176,4 +176,57 @@ describe("api proxy", () => {
     expect(maxBodyFromEnv({})).toBe((2048 + 1) * 1024 * 1024);
     expect(maxBodyFromEnv({ QUACKUI_MAX_UPLOAD_MB: "10" })).toBe(11 * 1024 * 1024);
   });
+
+  test("export routes get the export time limit plus a margin", () => {
+    const opts = { queryBatchTimeoutS: 30, exportTimeoutS: 300 };
+    expect(longRouteTimeout("POST", "/api/reports/r1/export", opts)).toBe(310_000);
+    expect(longRouteTimeout("POST", "/api/runs/r1/export/", opts)).toBe(310_000);
+    expect(longRouteTimeout("POST", "/api/models/m1/query/batch", opts)).toBe(40_000);
+    expect(longRouteTimeout("POST", "/api/reports/r1/export")).toBe(130_000);
+    expect(longRouteTimeout("GET", "/api/reports/r1/export", opts)).toBeNull();
+    expect(longRouteTimeout("POST", "/api/reports/r1/runs", opts)).toBeNull();
+    expect(longRouteTimeout("POST", "/api/reports/r1/export/x", opts)).toBeNull();
+    expect(secondsFromEnv(undefined, 120)).toBe(120);
+    expect(secondsFromEnv("45", 120)).toBe(45);
+    expect(secondsFromEnv("nope", 120)).toBe(120);
+  });
+
+  test("an export quiet for longer than Bun's idle timeout still arrives with its headers", async () => {
+    const slow = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      idleTimeout: 0,
+      async fetch() {
+        await Bun.sleep(11_000);
+        return new Response("a,b\r\n", {
+          headers: {
+            "content-type": "text/csv",
+            "content-disposition": "attachment; filename=\"t.csv\"; filename*=UTF-8''t.csv",
+            "x-quackui-export-notices": "%5B%5D",
+          },
+        });
+      },
+    });
+    const proxy = createWebServer({
+      apiUrl: `http://127.0.0.1:${slow.port}`,
+      staticDir: dir,
+      port: 0,
+      hostname: "127.0.0.1",
+      exportTimeoutS: 30,
+    });
+    try {
+      const r = await fetch(`http://127.0.0.1:${proxy.port}/api/reports/r1/export`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ format: "csv", blockId: "b1" }),
+      });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-disposition")).toContain("filename*=UTF-8''t.csv");
+      expect(r.headers.get("x-quackui-export-notices")).toBe("%5B%5D");
+      expect(await r.text()).toBe("a,b\r\n");
+    } finally {
+      proxy.stop(true);
+      slow.stop(true);
+    }
+  }, 30_000);
 });

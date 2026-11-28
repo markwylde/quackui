@@ -30,8 +30,6 @@ Automatic ends use returned rows; the existing truncation note already says the 
 Older schemas strip the new keys, so add `conditionalFormatting` to `writeFeatures` (introduced by `add-relative-date-filters`). `consistent-block-row-options` and `add-echarts-report-charts` also modify Turn into; this change only adds behaviour. Calculated fields need no special handling.
 
 ### D5. Export and delivery
-Implemented by `export-report-data` (its task 8.1), which lands separately.
-
 The XLSX builder reuses the evaluator and maps tones and scale steps to light-theme static cell styles (not Excel conditional formatting), keeping bold. Excel has no equivalent of the icon, so each rule-matched cell also gets a cell comment with the rule's note or condition; the cell value is untouched, and comment text is plain text. This supersedes `export-report-data`'s non-goal of no styling beyond number formats and bold headers. PDF and Print inherit the viewer's rendering. CSV holds values only. Run exports use the run's definition, and delivered files follow. Alerts ignore formatting. The XLSX library chosen in `export-report-data` must support fills, font colour and comments; check before building.
 
 ## Risks / Trade-offs

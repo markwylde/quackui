@@ -170,7 +170,7 @@ export const CONDITIONAL_PALETTE: Record<"light" | "dark", ConditionalPalette> =
   },
 };
 
-/** The theme tokens as CSS, so the stylesheet can be checked against the palette. */
+/** The theme tokens as CSS (paper is always light), so the stylesheet can be checked against the palette. */
 export function conditionalCss(): string {
   const vars = (p: ConditionalPalette) => [
     ...TONES.flatMap((t) => [
@@ -183,5 +183,10 @@ export function conditionalCss(): string {
   ];
   const block = (selector: string, lines: string[]) =>
     `${selector} {\n${lines.map((l) => `  ${l}`).join("\n")}\n}\n`;
-  return `${block(":root", vars(CONDITIONAL_PALETTE.light))}\n${block(".dark", vars(CONDITIONAL_PALETTE.dark))}`;
+  // Paper is inside the dark window when printing from it, so its own light values win.
+  return [
+    block(":root", vars(CONDITIONAL_PALETTE.light)),
+    block(".dark", vars(CONDITIONAL_PALETTE.dark)),
+    block(".quackui-print-root", vars(CONDITIONAL_PALETTE.light)),
+  ].join("\n");
 }

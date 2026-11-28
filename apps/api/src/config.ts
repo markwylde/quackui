@@ -43,6 +43,14 @@ const ConfigSchema = z.object({
   QUACKUI_RUN_RETENTION: z.coerce.number().int().min(1).max(100_000).default(100),
   QUACKUI_RUN_TIMEOUT_S: z.coerce.number().int().min(10).max(86_400).default(3600),
   QUACKUI_RUN_MAX_MB: z.coerce.number().int().min(1).max(4096).default(25),
+  QUACKUI_EXPORT_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
+  QUACKUI_EXPORT_QUEUE: z.coerce.number().int().min(0).max(1000).default(16),
+  QUACKUI_EXPORT_TIMEOUT_S: z.coerce.number().int().min(5).max(3600).default(120),
+  QUACKUI_EXPORT_MAX_MB: z.coerce.number().int().min(1).max(1024).default(50),
+  QUACKUI_EXPORT_PDF_MAX_ROWS: z.coerce.number().int().min(1).max(100_000).default(2000),
+  QUACKUI_RENDERER_URL: z.url().default("http://renderer:3100"),
+  QUACKUI_RENDERER_TOKEN: z.string().min(16).optional(),
+  QUACKUI_RENDERER_TOKEN_FILE: z.string().min(1).default("/run/quackui-renderer/token"),
   QUACKUI_OIDC_ISSUER: z.url().optional(),
   QUACKUI_OIDC_CLIENT_ID: z.string().min(1).optional(),
   QUACKUI_OIDC_CLIENT_SECRET: z.string().min(1).optional(),
@@ -86,6 +94,18 @@ export type RunConfig = {
   maxBytes: number;
 };
 
+export type ExportConfig = {
+  concurrency: number;
+  queue: number;
+  timeoutMs: number;
+  maxBytes: number;
+  pdfMaxRows: number;
+  rendererUrl: string;
+  /** A fixed token, or null to read `rendererTokenFile` per request. */
+  rendererToken: string | null;
+  rendererTokenFile: string;
+};
+
 export type QueryConfig = {
   timeoutMs: number;
   batchTimeoutMs: number;
@@ -115,6 +135,7 @@ export type Config = {
   maxUploadBytes: number;
   query: QueryConfig;
   runs: RunConfig;
+  exports: ExportConfig;
   /** Single sign-on, or null when not configured. */
   oidc: OidcConfig | null;
   passwordLogin: "all" | "admins";
@@ -170,6 +191,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       retention: c.QUACKUI_RUN_RETENTION,
       timeoutMs: c.QUACKUI_RUN_TIMEOUT_S * 1000,
       maxBytes: c.QUACKUI_RUN_MAX_MB * 1024 * 1024,
+    },
+    exports: {
+      concurrency: c.QUACKUI_EXPORT_CONCURRENCY,
+      queue: c.QUACKUI_EXPORT_QUEUE,
+      timeoutMs: c.QUACKUI_EXPORT_TIMEOUT_S * 1000,
+      maxBytes: c.QUACKUI_EXPORT_MAX_MB * 1024 * 1024,
+      pdfMaxRows: c.QUACKUI_EXPORT_PDF_MAX_ROWS,
+      rendererUrl: c.QUACKUI_RENDERER_URL.replace(/\/+$/, ""),
+      rendererToken: c.QUACKUI_RENDERER_TOKEN ?? null,
+      rendererTokenFile: c.QUACKUI_RENDERER_TOKEN_FILE,
     },
     oidc,
     passwordLogin: c.QUACKUI_PASSWORD_LOGIN,

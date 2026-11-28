@@ -146,3 +146,47 @@ describe("single sign-on settings", () => {
     );
   });
 });
+
+describe("export settings", () => {
+  test("defaults", () => {
+    expect(loadConfig({}).exports).toEqual({
+      concurrency: 2,
+      queue: 16,
+      timeoutMs: 120_000,
+      maxBytes: 50 * 1024 * 1024,
+      pdfMaxRows: 2000,
+      rendererUrl: "http://renderer:3100",
+      rendererToken: null,
+      rendererTokenFile: "/run/quackui-renderer/token",
+    });
+  });
+
+  test("overrides", () => {
+    const c = loadConfig({
+      QUACKUI_EXPORT_CONCURRENCY: "4",
+      QUACKUI_EXPORT_QUEUE: "0",
+      QUACKUI_EXPORT_TIMEOUT_S: "30",
+      QUACKUI_EXPORT_MAX_MB: "5",
+      QUACKUI_EXPORT_PDF_MAX_ROWS: "100",
+      QUACKUI_RENDERER_URL: "http://pdf:9000/",
+      QUACKUI_RENDERER_TOKEN: "t".repeat(32),
+    }).exports;
+    expect(c).toMatchObject({
+      concurrency: 4,
+      queue: 0,
+      timeoutMs: 30_000,
+      maxBytes: 5 * 1024 * 1024,
+      pdfMaxRows: 100,
+      rendererUrl: "http://pdf:9000",
+      rendererToken: "t".repeat(32),
+    });
+  });
+
+  test("invalid values fail fast", () => {
+    expect(() => loadConfig({ QUACKUI_EXPORT_CONCURRENCY: "0" })).toThrow(
+      /QUACKUI_EXPORT_CONCURRENCY/,
+    );
+    expect(() => loadConfig({ QUACKUI_EXPORT_TIMEOUT_S: "1" })).toThrow(/QUACKUI_EXPORT_TIMEOUT_S/);
+    expect(() => loadConfig({ QUACKUI_RENDERER_TOKEN: "short" })).toThrow(/QUACKUI_RENDERER_TOKEN/);
+  });
+});

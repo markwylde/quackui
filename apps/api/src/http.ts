@@ -3,6 +3,7 @@ import type { Server, SQL } from "bun";
 import type { z } from "zod";
 import type { OidcService } from "./auth/oidc.ts";
 import type { Config } from "./config.ts";
+import type { ExportService } from "./export/service.ts";
 import { log } from "./log.ts";
 import type { QueryService } from "./query/service.ts";
 import type { ScheduleService } from "./runs/schedules.ts";
@@ -69,6 +70,7 @@ export type AppDeps = {
   queries: QueryService;
   runs: RunService;
   schedules: ScheduleService;
+  exports: ExportService;
   /** Single sign-on, when configured. */
   oidc?: OidcService | null;
 };

@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import { PRINT_PENDING, usePrinting } from "@/components/print/context";
 import { chartRuntimeOptions, type TooltipItem } from "./chartRuntime";
 
 const motionQuery = "(prefers-reduced-motion: reduce)";
@@ -63,7 +64,9 @@ export function ChartPlot({
   editing?: boolean;
   compactValueAxis?: boolean;
 }) {
-  const reduce = useSyncExternalStore(watchMotion, motion, () => false);
+  // On paper nothing moves: animation is off, as with reduced motion.
+  const printing = usePrinting();
+  const reduce = useSyncExternalStore(watchMotion, motion, () => false) || printing;
   const safe = useMemo(
     () => chartRuntimeOptions(option, tooltip, reduce, editing, compactValueAxis),
     [option, tooltip, reduce, editing, compactValueAxis],
@@ -91,12 +94,18 @@ export function ChartPlot({
   );
   return (
     <PlotBoundary resetKey={resetKey}>
-      <Suspense fallback={<p className="px-3 py-4 text-sm text-stone-500">Loading chart…</p>}>
+      <Suspense
+        fallback={
+          <p {...PRINT_PENDING} className="px-3 py-4 text-sm text-stone-500">
+            Loading chart…
+          </p>
+        }
+      >
         <EChartsPlot
           {...props}
           option={safe}
           resolveAt={resolveSafe}
-          keyboardInteractions={!editing}
+          keyboardInteractions={!editing && !printing}
         />
       </Suspense>
     </PlotBoundary>

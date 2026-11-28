@@ -4,6 +4,7 @@ import { OidcService } from "./auth/oidc.ts";
 import { authRoutes } from "./auth/routes.ts";
 import { sessionResolver } from "./auth/session.ts";
 import { ssoRoutes } from "./auth/sso-routes.ts";
+import { exportRoutes } from "./export/routes.ts";
 import { healthRoutes } from "./health.ts";
 import { type AppDeps, errorResponse, errors, makeHandler } from "./http.ts";
 import { modelRoutes } from "./models/routes.ts";
@@ -32,6 +33,7 @@ export function createRoutes(input: AppDeps) {
     ...accessRoutes(handler),
     ...rowSecurityRoutes(handler),
     ...runRoutes(handler),
+    ...exportRoutes(handler),
   };
 }
 

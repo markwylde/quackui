@@ -6,6 +6,8 @@ export type MenuItem = {
   label: string;
   onSelect: () => void;
   disabled?: boolean;
+  /** Why the item can't be used now, shown under it while disabled. */
+  hint?: string;
   danger?: boolean;
   checked?: boolean;
 };
@@ -84,6 +86,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
               type="button"
               role="menuitem"
               disabled={it.disabled}
+              title={it.disabled ? it.hint : undefined}
               onClick={() => {
                 onClose();
                 it.onSelect();
@@ -93,7 +96,14 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
                 it.danger && "text-red-700",
               )}
             >
-              {it.label}
+              {it.disabled && it.hint ? (
+                <span className="flex min-w-0 flex-col">
+                  {it.label}
+                  <span className="text-[11px] text-fg-muted">{it.hint}</span>
+                </span>
+              ) : (
+                it.label
+              )}
               {it.checked && <span aria-hidden>✓</span>}
             </button>
           ))}

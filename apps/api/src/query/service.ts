@@ -197,8 +197,11 @@ const BLOCK_ERRORS = new Set([
 ]);
 
 /** Errors that fail only their own query of a batch; any other aborts the whole batch. */
-function blockQueryError(error: unknown): QueryBatchOutcome | undefined {
-  if (error instanceof HttpError && BLOCK_ERRORS.has(error.code)) {
+function blockQueryError(error: unknown, engineFailures = false): QueryBatchOutcome | undefined {
+  if (
+    error instanceof HttpError &&
+    (BLOCK_ERRORS.has(error.code) || (engineFailures && error.code === "query_failed"))
+  ) {
     return {
       error: {
         code: error.code as "invalid_query",
@@ -419,24 +422,61 @@ export class QueryService {
     asOf: Date = new Date(),
   ): Promise<string> {
     await requireModel(this.sql, actor, modelId);
+    const { parts, completedAt } = await this.batch(
+      (signal) => this.load(actor, modelId, request.expectedModelVersion, signal),
+      () => request.specs,
+      { client, asOf },
+    );
+    return `{"outcomes":[${parts.join(",")}],"completedAt":${JSON.stringify(completedAt)}}`;
+  }
+
+  /**
+   * One pinned model version, one row access and one source state for every query, never the
+   * result cache (design D4 of export-report-data). `plan` turns the loaded version into specs.
+   */
+  async pinnedBatch(
+    actor: Actor,
+    modelId: string,
+    plan: (loaded: Loaded) => QuerySpec[],
+    opts: { client?: AbortSignal; asOf?: Date; timeoutMs?: number } = {},
+  ): Promise<{ loaded: Loaded; outcomes: QueryBatchOutcome[]; completedAt: string }> {
+    await requireModel(this.sql, actor, modelId);
+    const out = await this.batch((signal) => this.load(actor, modelId, undefined, signal), plan, {
+      ...opts,
+      keepOutcomes: true,
+    });
+    return { loaded: out.loaded, outcomes: out.outcomes, completedAt: out.completedAt };
+  }
+
+  private async batch(
+    load: (signal: AbortSignal) => Promise<Loaded>,
+    plan: (loaded: Loaded) => QuerySpec[],
+    opts: { client?: AbortSignal; asOf?: Date; timeoutMs?: number; keepOutcomes?: boolean },
+  ): Promise<{
+    loaded: Loaded;
+    parts: string[];
+    outcomes: QueryBatchOutcome[];
+    completedAt: string;
+  }> {
+    const { client } = opts;
     // One instant for every query of the batch, so periods agree across blocks.
+    const asOf = opts.asOf ?? new Date();
+    const timeoutMs = opts.timeoutMs ?? this.config.batchTimeoutMs;
     const started = performance.now();
     const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(), this.config.batchTimeoutMs);
+    const timer = setTimeout(() => deadline.abort(), timeoutMs);
     const signal = client ? AbortSignal.any([client, deadline.signal]) : deadline.signal;
     const checkDeadline = () => {
       if (client?.aborted) throw new HttpError(499, "cancelled", "The request was cancelled");
-      if (deadline.signal.aborted || performance.now() - started >= this.config.batchTimeoutMs) {
+      if (deadline.signal.aborted || performance.now() - started >= timeoutMs) {
         throw new HttpError(504, "query_timeout", "The report refresh timed out");
       }
     };
     try {
       checkDeadline();
-      const loaded = await untilAborted(
-        this.load(actor, modelId, request.expectedModelVersion, signal),
-        signal,
-      );
+      const loaded = await untilAborted(load(signal), signal);
       checkDeadline();
+      const specs = plan(loaded);
       const baseline = await untilAborted(batchSourceState(loaded), signal).catch(() => {
         throw new HttpError(409, "source_not_ready", "A connected source file can't be read");
       });
@@ -448,7 +488,7 @@ export class QueryService {
           throw new HttpError(409, "source_changed", "A connected source changed during refresh");
         }
       };
-      const queries = request.specs.map((spec) => {
+      const queries = specs.map((spec) => {
         checkDeadline();
         try {
           return this.prepare(loaded, spec, asOf);
@@ -459,11 +499,12 @@ export class QueryService {
         }
       });
       const parts: string[] = [];
+      const outcomes: QueryBatchOutcome[] = [];
       const sizes: { index: number; bytes: number }[] = [];
       const limitBytes = this.config.batchMaxResultBytes;
-      const prefix = '{"outcomes":[';
-      const suffix = (completedAt: string) => `],"completedAt":${JSON.stringify(completedAt)}}`;
-      let bytes = Buffer.byteLength(prefix + suffix(new Date().toISOString()));
+      let bytes = Buffer.byteLength(
+        `{"outcomes":[],"completedAt":${JSON.stringify(new Date().toISOString())}}`,
+      );
       await assertStable();
       for (const [index, query] of queries.entries()) {
         let outcome: QueryBatchOutcome;
@@ -472,7 +513,8 @@ export class QueryService {
             outcome = { result: await query.run(signal) };
           } catch (error) {
             await assertStable();
-            const localError = blockQueryError(error);
+            // An export keeps the blocks that worked when one block's query fails in DuckDB.
+            const localError = blockQueryError(error, opts.keepOutcomes);
             if (!localError) {
               if (!(error instanceof HttpError)) throw error;
               throw new HttpError(error.status, error.code, error.message, {
@@ -497,12 +539,13 @@ export class QueryService {
             largest,
           });
         }
-        parts.push(part);
+        if (opts.keepOutcomes) outcomes.push(outcome);
+        else parts.push(part);
       }
       await assertStable();
-      const body = prefix + parts.join(",") + suffix(new Date().toISOString());
+      const completedAt = new Date().toISOString();
       checkDeadline();
-      return body;
+      return { loaded, parts, outcomes, completedAt };
     } catch (error) {
       checkDeadline();
       throw error;

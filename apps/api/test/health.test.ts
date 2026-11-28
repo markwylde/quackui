@@ -5,6 +5,7 @@ import { createRoutes, notFound } from "../src/app.ts";
 import { cleanupSessions } from "../src/auth/session.ts";
 import { loadConfig } from "../src/config.ts";
 import { holdAdvisoryLock, LOCKS } from "../src/db.ts";
+import { ExportService } from "../src/export/service.ts";
 import { CLEANUP_QUEUE, SCAN_QUEUE, startJobs } from "../src/jobs.ts";
 import { QueryService } from "../src/query/service.ts";
 import { ScheduleService } from "../src/runs/schedules.ts";
@@ -42,7 +43,8 @@ function depsFor(sql: SQL) {
   const sources = new SourcesService(sql, config);
   const queries = new QueryService(sql, config.query, sources);
   const runs = new RunService(sql, config.runs, queries);
-  return { sources, queries, runs, schedules: new ScheduleService(sql, runs) };
+  const exports = new ExportService(sql, config.exports, queries);
+  return { sources, queries, runs, schedules: new ScheduleService(sql, runs), exports };
 }
 
 test("health is 503 when the database is unreachable", async () => {

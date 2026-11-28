@@ -118,7 +118,7 @@ function publish(plan: Plan, response: QueryBatchResponse): RefreshPublication {
   };
 }
 
-type RefreshView = {
+export type RefreshView = {
   scope?: PreviewScope;
   blockState: (specs: BlockSpecs) => BlockState | undefined;
 };

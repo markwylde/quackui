@@ -5,6 +5,10 @@ then drag fields onto a page to make tables, crosstabs and charts.
 
 ![The report builder](docs/report-builder.png)
 
+QuackUI is early but usable: sources, semantic models, the report builder (tables, crosstabs and
+charts with prompts, drill and relative dates), runs and schedules, folders and permissions, row
+security, single sign-on, and export to CSV, Excel and PDF all work today.
+
 ## Run it
 
 You only need Docker.
@@ -91,7 +95,8 @@ Select a table column or a crosstab value and open **Conditional formatting** in
   author includes them.
 
 Colours follow the light and dark themes and can't be customised. Runs keep the formatting they ran
-with.
+with. Excel files show highlights as cell styles, with a comment on each cell a rule matched; PDF and
+Print show them as on screen, in light colours; CSV holds values only.
 
 ## Calculated fields
 
@@ -169,6 +174,30 @@ admin to set one first.
 **Turning SSO off.** Unset the `QUACKUI_OIDC_*` variables and `QUACKUI_PASSWORD_LOGIN`, then
 restart. SSO sessions end, and mapped group memberships stay as they were (admins can remove them).
 Users created by SSO have no password until an admin sets one in File › Users.
+
+## Export and print
+
+Every table, crosstab and chart can be downloaded as **CSV** or **Excel** from its menu, and a
+whole report as **Excel** (one sheet per block, plus an Information sheet) or **PDF** from the
+Home ribbon. A finished run exports the same way, from the results it stored, without running a
+query. **Print** prints what is on screen with the browser's print dialog.
+
+- Exports hold what you may see: your row security applies, and the file says when your rows are
+  limited.
+- A live export runs the report's queries again, so it can be newer than the screen; the file
+  states when its data was computed. Export uses your unsaved changes, prompt answers and drill.
+- Every row the query returns is exported, not only the visible page. A file that holds less (the
+  query row cap, Excel's sheet limits, the PDF row limit) says so when it downloads; a CSV that is
+  cut is named `…-incomplete.csv`.
+- Text that a spreadsheet could run as a formula (`=`, `+`, `-`, `@`, …) starts with an apostrophe
+  in CSV; Excel files store it as plain text and hold no formulas.
+- PDFs are drawn by the internal `renderer` service (headless Chromium). It has no published port
+  and no access to the database or your data folder, and loads nothing from the network. If it is
+  down, PDF export says so and Excel and CSV keep working. Chromium's sandbox stays on; it needs
+  user namespaces, so the renderer container runs without Docker's default AppArmor profile
+  unless `QUACKUI_RENDERER_APPARMOR` names a host profile that allows them.
+
+Limits are set with `QUACKUI_EXPORT_*` in [`.env.example`](.env.example).
 
 ## Development
 

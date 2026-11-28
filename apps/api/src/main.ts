@@ -5,6 +5,7 @@ import { purgeEndedSessions, sessionPolicy } from "./auth/session.ts";
 import { reconcileManagedMemberships, warnIfNoPasswordAdmin } from "./auth/sso.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { createSql, holdAdvisoryLock, LOCKS, waitForDatabase } from "./db.ts";
+import { ExportService } from "./export/service.ts";
 import { startJobs } from "./jobs.ts";
 import { log, setLogLevel } from "./log.ts";
 import { migrate } from "./migrate.ts";
@@ -47,6 +48,7 @@ async function main() {
   const queries = new QueryService(sql, config.query, sources);
   const runs = new RunService(sql, config.runs, queries);
   const schedules = new ScheduleService(sql, runs);
+  const exports = new ExportService(sql, config.exports, queries);
   const boss = await startJobs(sql, sources, queries, runs, schedules);
 
   let samples = { state: () => ({ status: "pending" as const }) } as ReturnType<
@@ -64,6 +66,7 @@ async function main() {
       queries,
       runs,
       schedules,
+      exports,
     }),
     fetch: () => notFound(),
     error: (err) => {

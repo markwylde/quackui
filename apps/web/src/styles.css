@@ -304,3 +304,139 @@ a {
     animation-duration: 0.01ms !important;
   }
 }
+
+/*
+ * Print layout (Print and the PDF render page). Paper is always light: the tokens the dark theme
+ * changes are set back to their light values here, so a printout from a dark window matches the
+ * PDF. Keep this list in step with `.dark` above.
+ */
+.quackui-print-root {
+  color-scheme: light;
+  --color-white: #fff;
+  --color-ink: #1c1b18;
+  --color-stone-50: oklch(98.5% 0.001 106.423);
+  --color-stone-100: oklch(97% 0.001 106.424);
+  --color-stone-200: oklch(92.3% 0.003 48.717);
+  --color-stone-300: oklch(86.9% 0.005 56.366);
+  --color-stone-400: oklch(70.9% 0.01 56.259);
+  --color-stone-500: oklch(55.3% 0.013 58.071);
+  --color-stone-600: oklch(44.4% 0.011 73.639);
+  --color-stone-700: oklch(37.4% 0.01 67.558);
+  --color-stone-800: oklch(26.8% 0.007 34.298);
+  --color-stone-900: oklch(21.6% 0.006 56.043);
+  --color-stone-950: oklch(14.7% 0.004 49.25);
+  --color-duck-50: #fffbea;
+  --color-duck-100: #fff3c4;
+  --color-duck-300: #ffd84d;
+  --color-duck-400: #f5c518;
+  --color-duck-500: #e2b21a;
+  --color-duck-600: #a87a00;
+  --color-canvas: #faf9f5;
+  --color-snap-dot: #d6d3d1;
+  --color-surface: #ffffff;
+  --color-chrome: #f3f1ea;
+  --color-strip: #f2f0ea;
+  --color-hover: #f3f1ea;
+  --color-selected: #fffbea;
+  --color-line: #dad6cb;
+  --color-line-soft: #ece9e1;
+  --color-line-strip: #e2ded3;
+  --color-field: #cfcabd;
+  --color-fg: #1c1b18;
+  --color-fg-2: #3a3832;
+  --color-fg-3: #4a473f;
+  --color-fg-4: #5f5b52;
+  --color-fg-muted: #8c877b;
+  --color-fg-faint: #b5b1a6;
+  --color-accent-ink: #a87a00;
+  --color-accent-deep: #5c4300;
+  --color-tint: #fbf1cc;
+  --color-title: #1f1e1b;
+  --color-menu: #2b2a26;
+  --color-menu-active: #3d3b35;
+  --color-menu-line: #45433d;
+  --color-warn-bg: #fdf3cf;
+  --color-warn-line: #ebd88e;
+  --color-warn-fg: #4d3900;
+  --color-warn-icon: #7a5a00;
+  --color-ok: #1e7a4c;
+  --color-ok-bg: #e6f3ea;
+  --color-bad: #a3261c;
+  --color-bad-bg: #fbeae7;
+  --color-info-bg: #e9f2f8;
+  --color-info: #1d5a85;
+  --color-red-50: oklch(97.1% 0.013 17.38);
+  --color-red-200: oklch(88.5% 0.062 18.334);
+  --color-red-300: oklch(80.8% 0.114 19.571);
+  --color-red-500: oklch(63.7% 0.237 25.331);
+  --color-red-600: oklch(57.7% 0.245 27.325);
+  --color-red-700: oklch(50.5% 0.213 27.518);
+  --color-red-800: oklch(44.4% 0.177 26.899);
+  --color-emerald-50: oklch(97.9% 0.021 166.113);
+  --color-emerald-200: oklch(90.5% 0.093 164.15);
+  --color-emerald-700: oklch(50.8% 0.118 165.612);
+  --color-amber-50: oklch(98.7% 0.022 95.277);
+  --color-amber-200: oklch(92.4% 0.12 95.746);
+  --color-amber-600: oklch(66.6% 0.179 58.318);
+  --color-amber-800: oklch(47.3% 0.137 46.201);
+  --color-sky-50: oklch(97.7% 0.013 236.62);
+  --color-sky-200: oklch(90.1% 0.058 230.902);
+  --color-sky-700: oklch(50% 0.134 242.749);
+  --color-sky-900: oklch(39.1% 0.09 240.876);
+  background: #fff;
+  color: var(--color-fg);
+  font-size: 12px;
+}
+
+.quackui-print-root .print-hide {
+  display: none;
+}
+
+.quackui-print-root .print-table thead {
+  display: table-header-group;
+}
+
+.quackui-print-root .print-table tr,
+.quackui-print-root .print-notes,
+.quackui-print-root .print-band {
+  break-inside: avoid;
+}
+
+.quackui-print-root .print-table caption {
+  break-after: avoid;
+}
+
+/* In-tab Print draws the layout off screen at full width until the print dialog shows it. */
+@media screen {
+  body > .quackui-print-root.quackui-print-offscreen {
+    position: fixed;
+    top: 0;
+    left: -20000px;
+    pointer-events: none;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto;
+    background: #fff;
+  }
+
+  /* While a print layout is mounted, it is the only thing printed: no ribbon, panes or tabs. */
+  body:has(> .quackui-print-root) > :not(.quackui-print-root) {
+    /* biome-ignore lint/complexity/noImportantStyles: the app's own layout must not print */
+    display: none !important;
+  }
+
+  body > .quackui-print-root {
+    /* biome-ignore lint/complexity/noImportantStyles: beats the off-screen placement */
+    position: static !important;
+  }
+}

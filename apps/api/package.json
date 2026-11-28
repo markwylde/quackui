@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@quackui/catalog": "workspace:*",
+    "@quackui/export": "workspace:*",
     "@quackui/formula": "workspace:*",
     "@quackui/query": "workspace:*",
     "@quackui/report": "workspace:*",
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@duckdb/node-api": "2.0.1-r.1",
-    "@quackui/config": "workspace:*"
+    "@quackui/config": "workspace:*",
+    "exceljs": "4.4.0"
   }
 }

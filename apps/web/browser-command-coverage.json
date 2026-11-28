@@ -173,5 +173,6 @@
     "groups.addMember",
     "groups.removeMember",
     "users.list"
-  ]
+  ],
+  "Export and print": ["reports.export", "reports.print", "runs.export", "runs.print"]
 }
