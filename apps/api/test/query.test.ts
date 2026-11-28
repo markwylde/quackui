@@ -208,12 +208,17 @@ describe.skipIf(!hasDb)("query engine API", () => {
     const sample = JSON.parse(await service().runBatch(SYSTEM, retailModel, batchBody([spec])));
     const limit = Buffer.byteLength(JSON.stringify(sample)) + 20;
     const svc = service({ batchMaxResultBytes: limit });
-    expect(
-      await svc.runBatch(SYSTEM, retailModel, batchBody([spec, spec])).catch((error) => error),
-    ).toMatchObject({
+    const error = await svc
+      .runBatch(SYSTEM, retailModel, batchBody([spec, spec]))
+      .catch((error) => error);
+    expect(error).toMatchObject({
       code: "batch_result_too_large",
-      details: { limitBytes: limit, largest: [{ index: 0 }, { index: 1 }] },
+      details: { limitBytes: limit },
     });
+    // Largest first; a result holds its duration, so either query may be a byte larger.
+    const largest = error.details.largest as { index: number; bytes: number }[];
+    expect(largest.map((l) => l.index).sort()).toEqual([0, 1]);
+    expect(largest[0]?.bytes).toBeGreaterThanOrEqual(largest[1]?.bytes as number);
   });
 
   test("report batch rejects a source replacement or changed WAL between queries", async () => {
