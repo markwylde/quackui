@@ -13,11 +13,13 @@
     "test": "bun run --filter '*' test",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "e2e": "scripts/e2e.sh"
+    "e2e": "scripts/e2e.sh",
+    "prepare": "husky || true"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.0.0",
     "@types/bun": "latest",
+    "husky": "^9.1.7",
     "typescript": "^5.8.0"
   }
 }

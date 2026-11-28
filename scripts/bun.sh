@@ -2,6 +2,10 @@
 # Run Bun inside Docker with the repo mounted at /w, as the calling user.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The container has no git, so husky cannot install itself there: point git at the tracked hooks.
+if [ "${1:-}" = install ]; then
+  git -C "$ROOT" config core.hooksPath .husky || true
+fi
 TTY=""; [ -t 0 ] && TTY="-it"
 exec docker run --rm $TTY \
   -u "$(id -u):$(id -g)" \
