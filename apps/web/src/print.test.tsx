@@ -557,3 +557,20 @@ describe("Print in the tab", () => {
     app.remove();
   });
 });
+
+test("paper puts every colour the dark theme changes back to its light value", () => {
+  const tokens = (selector: string) => {
+    const body = styles.split(`\n${selector} {`)[1]?.split("\n}")[0] ?? "";
+    return new Map([...body.matchAll(/(--color-[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
+  };
+  const light = tokens("@theme");
+  const paper = tokens(".quackui-print-root");
+  const dark = [...tokens(".dark").keys()];
+  expect(dark).toContain("--color-grid-column");
+  expect([...paper.keys()]).toEqual(expect.arrayContaining(dark));
+  // The rest of the dark list is Tailwind's own scales, whose light values aren't in this file.
+  for (const name of dark.filter((n) => light.has(n))) {
+    expect([name, paper.get(name)]).toEqual([name, light.get(name)]);
+  }
+  expect(light.has("--color-grid-column")).toBe(true);
+});

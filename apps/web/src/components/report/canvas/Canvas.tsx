@@ -234,7 +234,7 @@ export function Canvas({ api }: { api: CanvasApi }) {
           transformOrigin: "0 0",
           backgroundImage:
             mode === "grid"
-              ? `repeating-linear-gradient(to right, rgb(250 250 249) 0, rgb(250 250 249) ${(PAGE_WIDTH - (GRID_COLUMNS - 1) * GUTTER) / GRID_COLUMNS}px, transparent ${(PAGE_WIDTH - (GRID_COLUMNS - 1) * GUTTER) / GRID_COLUMNS}px, transparent ${GRID_PITCH}px)`
+              ? `repeating-linear-gradient(to right, var(--color-grid-column) 0, var(--color-grid-column) ${(PAGE_WIDTH - (GRID_COLUMNS - 1) * GUTTER) / GRID_COLUMNS}px, transparent ${(PAGE_WIDTH - (GRID_COLUMNS - 1) * GUTTER) / GRID_COLUMNS}px, transparent ${GRID_PITCH}px)`
               : def.layout.snap
                 ? "radial-gradient(circle, var(--color-snap-dot) 1px, transparent 1px)"
                 : undefined,
