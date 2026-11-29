@@ -39,8 +39,8 @@ export function userRoutes(handler: Handler) {
         const hash = await hashPassword(body.password);
         try {
           const [row]: UserRow[] = await ctx.deps.sql`
-            INSERT INTO users (email, display_name, role, password_hash)
-            VALUES (${body.email}, ${body.displayName}, ${body.role}, ${hash}) RETURNING *`;
+            INSERT INTO users (email, display_name, role, password_hash, must_change_password)
+            VALUES (${body.email}, ${body.displayName}, ${body.role}, ${hash}, true) RETURNING *`;
           return json({ user: await one(ctx, row as UserRow) }, { status: 201 });
         } catch (err) {
           if (isUniqueViolation(err))
@@ -106,7 +106,7 @@ export function userRoutes(handler: Handler) {
         const hash = await hashPassword(body.password);
         const row = await ctx.deps.sql.begin(async (tx) => {
           const [u]: UserRow[] = await tx`
-            UPDATE users SET password_hash = ${hash}, must_change_password = false,
+            UPDATE users SET password_hash = ${hash}, must_change_password = true,
                    auth_epoch = auth_epoch + 1, updated_at = now()
             WHERE id = ${id} RETURNING *`;
           if (!u) throw errors.notFound("User not found");

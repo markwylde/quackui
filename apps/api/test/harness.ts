@@ -46,6 +46,11 @@ export async function freshDatabase(): Promise<{
   };
 }
 
+/** Act as if every user has already chosen their own password. */
+export async function settlePasswords(sql: SQL) {
+  await sql`UPDATE users SET must_change_password = false`;
+}
+
 export type TestApp = {
   sql: SQL;
   base: string;
@@ -85,6 +90,8 @@ export async function startApp(
     renderer?: PdfRenderer;
     /** Stands in for DNS and the outside world (test/fake-network.ts). */
     network?: Network;
+    /** Leave the default admin password needing a change, as on a real first boot. */
+    keepPasswordChange?: boolean;
   } = {},
 ): Promise<TestApp & { db: Awaited<ReturnType<typeof freshDatabase>>; oidc: OidcService | null }> {
   const db = opts.db ?? (await freshDatabase());
@@ -102,6 +109,7 @@ export async function startApp(
   const oidc = config.oidc ? new OidcService(config.oidc, opts.oidcFetch) : null;
   await migrate(db.sql);
   await ensureBootstrapAdmin(db.sql, config);
+  if (!opts.keepPasswordChange) await settlePasswords(db.sql);
   await purgeEndedSessions(db.sql, sessionPolicy(config));
   const samples = { state: { status: "ready" } as SampleState };
   const sources = new SourcesService(db.sql, config, { introspectTimeoutMs: 60_000 });

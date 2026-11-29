@@ -189,7 +189,7 @@ function UserPreview({
       )}
       {user.mustChangePassword && (
         <Alert tone="warning">
-          They’ll be asked to choose a new password when they next sign in.
+          They’ll have to choose a new password when they next sign in with one.
         </Alert>
       )}
       <PreviewActions>
@@ -272,7 +272,7 @@ function AddUserDialog({
         }
       }}
       title="Add user"
-      description="They can sign in straight away with the password you set."
+      description="They sign in with the password you set, then choose their own."
     >
       <form onSubmit={onSubmit} className="flex flex-col gap-3.5">
         {create.error && <Alert>{message(create.error)}</Alert>}
@@ -379,11 +379,13 @@ function RoleDialog({ user, onClose }: { user: User; onClose: () => void }) {
 }
 
 function ResetPasswordDialog({ user, onClose }: { user: User | null; onClose: () => void }) {
+  const qc = useQueryClient();
   const [password, setPassword] = useState("");
   const reset = useMutation({
     mutationFn: () => api.resetPassword((user as User).id, password),
     onSuccess: () => {
       setPassword("");
+      qc.invalidateQueries({ queryKey: USERS_KEY });
       onClose();
     },
   });
@@ -397,7 +399,7 @@ function ResetPasswordDialog({ user, onClose }: { user: User | null; onClose: ()
         }
       }}
       title="Reset password"
-      description={`${user?.email ?? ""} will be signed out everywhere and asked to choose a new password.`}
+      description={`${user?.email ?? ""} will be signed out everywhere, and must choose a new password when they next sign in with one.`}
     >
       <form
         onSubmit={(e) => {

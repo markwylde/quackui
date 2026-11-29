@@ -6,11 +6,13 @@ export const ADMIN_NEW_PASSWORD = "a-better-password";
 export const EDITOR = {
   name: "Rita Reporter",
   email: "rita@example.com",
+  initialPassword: "rita-initial",
   password: "rita-password",
 };
 export const VIEWER = {
   name: "Victor Viewer",
   email: "victor@example.com",
+  initialPassword: "victor-initial",
   password: "victor-password",
 };
 
@@ -25,6 +27,15 @@ export async function signIn(page: Page, email: string, password: string) {
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("button", { name: /^Search reports/ })).toBeVisible();
+}
+
+/** Fills the change-password page shown until a required change is made. */
+export async function choosePassword(page: Page, current: string, next: string) {
+  await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
+  await page.getByLabel("Current password").fill(current);
+  await page.getByLabel("New password", { exact: true }).fill(next);
+  await page.getByLabel("Confirm new password").fill(next);
+  await page.getByRole("button", { name: "Change password" }).click();
 }
 
 export const fileMenu = (page: Page) => page.getByRole("navigation", { name: "File" });

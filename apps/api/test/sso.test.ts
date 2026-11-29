@@ -5,7 +5,7 @@ import { reconcileManagedMemberships, warnIfNoPasswordAdmin } from "../src/auth/
 import { FLOW_TTL_MINUTES, START_LIMIT } from "../src/auth/sso-routes.ts";
 import { loadMigrations, migrate } from "../src/migrate.ts";
 import { type FakeIdentity, type FakeProvider, fakeProvider } from "./fake-oidc.ts";
-import { ADMIN, freshDatabase, hasDb, readJson, startApp } from "./harness.ts";
+import { ADMIN, freshDatabase, hasDb, readJson, settlePasswords, startApp } from "./harness.ts";
 
 type App = Awaited<ReturnType<typeof startApp>>;
 
@@ -74,6 +74,7 @@ async function createUser(app: App, email: string, role: "viewer" | "editor" | "
     json: { email, displayName: email, role, password: "password-123" },
   });
   expect(res.status).toBe(201);
+  await settlePasswords(app.sql);
   return (await readJson(res)).user.id as string;
 }
 
@@ -582,6 +583,32 @@ describe.skipIf(!hasDb)("single sign-on", () => {
       expect(n).toBe(0);
     });
 
+    test("a link completed by a session that must change its password links nothing", async () => {
+      const id = await createUser(app, "pending-link@example.com", "viewer");
+      const { cookie } = await app.login("pending-link@example.com", "password-123");
+      const res = await link(cookie ?? "", "password-123");
+      const state = cookieValue(res, "quackui_oidc");
+      const path = fake.authorize((await readJson(res)).url, person("pending-sub", "p@corp.test"));
+      await app.sql`UPDATE users SET must_change_password = true WHERE id = ${id}`;
+      expect((await link(cookie ?? "", "password-123")).status).toBe(403);
+      const cb = await app.req(path, {
+        redirect: "manual",
+        cookie: `quackui_oidc=${state}; ${cookie}`,
+      });
+      expect(cb.headers.get("location")).toContain("sso=failed");
+      const [{ n }] =
+        await app.sql`SELECT count(*)::int AS n FROM user_identities WHERE subject = 'pending-sub'`;
+      expect(n).toBe(0);
+
+      // Changed, the same session can link.
+      const change = await app.req("/api/auth/password", {
+        cookie: cookie ?? "",
+        json: { currentPassword: "password-123", newPassword: "my-own-password" },
+      });
+      expect(change.status).toBe(200);
+      expect((await link(cookie ?? "", "my-own-password")).status).toBe(200);
+    });
+
     test("a link completed without the session that started it links nothing", async () => {
       await createUser(app, "linker@example.com", "viewer");
       const { cookie } = await app.login("linker@example.com", "password-123");
@@ -891,7 +918,15 @@ describe.skipIf(!hasDb)("single sign-on", () => {
         json: { password: "set-by-admin" },
       });
       expect((await readJson(reset)).user.hasPassword).toBe(true);
-      expect((await app.login("nopw@example.com", "set-by-admin")).res.status).toBe(200);
+
+      // Single sign-on never used the admin's password, so only a password session must change it.
+      const again = await sso(app, fake, person("nopw", "nopw@example.com"));
+      const ssoMe = await readJson(await me(app, again.cookie));
+      expect(ssoMe.user.mustChangePassword).toBe(false);
+      expect((await app.req("/api/reports", { cookie: again.cookie ?? "" })).status).toBe(200);
+      const pw = await app.login("nopw@example.com", "set-by-admin");
+      expect((await readJson(pw.res)).user.mustChangePassword).toBe(true);
+      expect((await app.req("/api/reports", { cookie: pw.cookie ?? "" })).status).toBe(403);
     });
 
     test("startup warns when admins-only and no active admin has a password", async () => {

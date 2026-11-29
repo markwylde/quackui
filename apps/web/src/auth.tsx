@@ -2,7 +2,7 @@ import type { Role, User } from "@quackui/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect } from "react";
 import { Navigate, useLocation } from "react-router";
-import { api, UNAUTHORIZED_EVENT } from "./lib/api";
+import { api, PASSWORD_CHANGE_EVENT, UNAUTHORIZED_EVENT } from "./lib/api";
 import { NotAuthorized } from "./pages/NotAuthorized";
 
 export const ME_KEY = ["me"] as const;
@@ -16,8 +16,14 @@ export function useUnauthorizedRedirect() {
   const qc = useQueryClient();
   useEffect(() => {
     const onUnauthorized = () => qc.setQueryData(ME_KEY, null);
+    // The session became restricted, or another account signed in from another window.
+    const onPasswordChange = () => void qc.invalidateQueries({ queryKey: ME_KEY });
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    window.addEventListener(PASSWORD_CHANGE_EVENT, onPasswordChange);
+    return () => {
+      window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+      window.removeEventListener(PASSWORD_CHANGE_EVENT, onPasswordChange);
+    };
   }, [qc]);
 }
 

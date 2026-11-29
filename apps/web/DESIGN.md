@@ -289,7 +289,7 @@ Warm stone paper and ink, with a single duck yellow held in reserve.
 - **Foreground steps** (fg to fg-faint): fg for titles and selected text, fg-2 for secondary controls and headers, fg-3 for meta and sub lines, fg-4 for labels and quiet icons, fg-muted for placeholders and disabled, fg-faint for disabled icons.
 - **Title Bar** (title, title-fg, title-muted, title-field, title-line, title-badge, title-badge-fg): the 40px dark frame and its search field and role badge. Dark title #0f0e0d.
 - **File Menu** (menu, menu-active, menu-line, menu-fg): the 230px dark backstage. Dark menu #1a1917.
-- **Messages** (warn-*, ok, bad, info and their -bg): tinted ground plus its own ink, for the message bar, alerts and badges.
+- **Messages** (warn-*, ok, bad, info and their -bg): tinted ground plus its own ink, for alerts and badges.
 
 The stone, red, emerald, amber and sky Tailwind scales are remapped under `.dark` so older report components follow the theme; new work uses the semantic tokens above.
 
@@ -317,7 +317,7 @@ The stone, red, emerald, amber and sky Tailwind scales are remapped under `.dark
 - **Panel title** (600, 14px): DocPanel 40px heading rows.
 - **Body** (400, 13px): File pages, dialogs, inputs, buttons, the File menu, alerts.
 - **Meta** (400, 12.5px): preview rows, Start card descriptions.
-- **Workspace** (400, 12px; 600 when active): ribbon, tabs, panes, status bar, grid headers, message bar, small buttons.
+- **Workspace** (400, 12px; 600 when active): ribbon, tabs, panes, status bar, grid headers, small buttons.
 - **Section label** (600, 11px, 0.04em, uppercase, fg-4): PaneSection, PreviewSection and Properties section headings. Also 11px (no caps) for ribbon group labels, counts, badges and pane item trails.
 
 ### Named Rules
@@ -328,7 +328,7 @@ The stone, red, emerald, amber and sky Tailwind scales are remapped under `.dark
 
 ## Layout
 
-**Window.** Top to bottom: message bar (36px min, when present), title bar (40px), ribbon (32px tab row + 40px command band, workspace only), the workspace or File view, status bar (26px, workspace only). The title bar is a three-column grid `1fr minmax(0,520px) 1fr` so search stays at the window's centre; under 640px it becomes `auto 1fr auto` and search collapses to a 26px icon.
+**Window.** Top to bottom: title bar (40px), ribbon (32px tab row + 40px command band, workspace only), the workspace or File view, status bar (26px, workspace only). The title bar is a three-column grid `1fr minmax(0,520px) 1fr` so search stays at the window's centre; under 640px it becomes `auto 1fr auto` and search collapses to a 26px icon.
 
 **Workspace.** Dockview manages desktop document and tool tabs in one grid. The default widths are 248px on the left and 280px on the right, with a 180px tray below the documents. Dragging a tool tab onto another pane adds it to that tab strip and selects it. The header menu also moves the active tool, including to an empty region. Dropping at an edge creates a new group. Initial sidebar widths are capped at a quarter of the workspace width; the user can resize each split. Every tab strip is 30px. Under 768px the dockview gives way to a static layout: side panes become drawers `min(300px, 85%)` wide over the document with a 25% black scrim, closed by default; the bottom pane is 30vh.
 
@@ -418,9 +418,9 @@ A bordered surface table with a chrome header row (12px 600 fg-2, 8px by 14px) a
 
 26px on chrome with a top line rule, 12px fg-2, 16px gaps; facts carry 7px tone dots (ok, duck-rule for warn and busy, bad, fg-4 for info). Pages add the Fit | Actual size toggle and a right-aligned tabular zoom percentage.
 
-### Message bar and Alerts
+### Alerts
 
-The message bar is a 36px warn strip at the top of the window with a 15px warning icon, a bold lead word and a 24px outline action. Alerts are bordered tint blocks (error, warning, info) with a 16px icon and an optional bold first line.
+Alerts are bordered tint blocks (error, warning, info) with a 16px icon and an optional bold first line.
 
 ### Dialogs
 

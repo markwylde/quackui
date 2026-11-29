@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { ADMIN, hasDb, readJson, startApp, type TestApp } from "./harness.ts";
+import { ADMIN, hasDb, readJson, settlePasswords, startApp, type TestApp } from "./harness.ts";
 
 describe.skipIf(!hasDb)("admin user management", () => {
   let app: TestApp;
@@ -145,6 +145,7 @@ describe.skipIf(!hasDb)("last admin protection", () => {
       cookie: admin,
     });
     const second = (await readJson(r)).user;
+    await settlePasswords(app.sql);
     let secondCookie = (await app.login("second@x.io", "password-123")).cookie ?? "";
     for (let round = 0; round < 3; round++) {
       const [a, b] = await Promise.all([
