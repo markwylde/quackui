@@ -61,6 +61,7 @@ test("an admin lands on File › Home with every File page", async ({ page }) =>
     "Runs",
     "Users",
     "Groups",
+    "Attributes",
     "Destinations",
     "Audit log",
     "Account",

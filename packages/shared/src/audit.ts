@@ -20,6 +20,10 @@ export const AUDIT_ACTIONS = {
     "model.row_rule_save",
     "model.row_rule_delete",
     "source.column_security",
+    "attribute.create",
+    "attribute.update",
+    "attribute.delete",
+    "user.attributes",
   ],
   edit: [
     "report.create",

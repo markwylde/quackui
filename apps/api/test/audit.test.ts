@@ -123,6 +123,10 @@ const RECORDED = [
   "DELETE /api/groups/:id",
   "POST /api/groups/:id/members",
   "DELETE /api/groups/:id/members/:userId",
+  "POST /api/attributes",
+  "PATCH /api/attributes/:id",
+  "DELETE /api/attributes/:id",
+  "PUT /api/users/:id/attributes/:attributeId",
   "POST /api/folders",
   "PATCH /api/folders/:id",
   "DELETE /api/folders/:id",
@@ -497,6 +501,47 @@ describe.skipIf(!hasDb)("audit log", () => {
         action: "group.delete",
         target_name: `${name} 2`,
         details: { members: 1, folderGrants: 0, modelGrants: 0, rowRules: 1, columnGrants: 0 },
+      });
+    });
+
+    test("attributes created, changed, set and deleted; saving the same records nothing", async () => {
+      const name = `A ${uid()}`;
+      await clear(app);
+      const { attribute } = await readJson(
+        await send("POST", "/api/attributes", { name, kind: "text" }),
+      );
+      expect(await only()).toMatchObject({
+        action: "attribute.create",
+        target_name: name,
+        details: { kind: "text", claim: null },
+      });
+      await clear(app);
+      const path = `/api/attributes/${attribute.id}`;
+      await ok(send("PATCH", path, { name, claim: null }));
+      expect(await entriesOf(app)).toEqual([]);
+      await ok(send("PATCH", path, { name: `${name} 2` }));
+      expect(await only()).toMatchObject({
+        action: "attribute.update",
+        details: { changes: { name: { from: name, to: `${name} 2` } } },
+      });
+      await clear(app);
+      await ok(
+        send("PUT", `/api/users/${viewer.id}/attributes/${attribute.id}`, { values: ["UK"] }),
+      );
+      await ok(
+        send("PUT", `/api/users/${viewer.id}/attributes/${attribute.id}`, { values: ["UK"] }),
+      );
+      expect(await only()).toMatchObject({
+        action: "user.attributes",
+        target_name: viewer.email,
+        details: { attribute: `${name} 2`, attributeId: attribute.id },
+      });
+      await clear(app);
+      await send("DELETE", path);
+      expect(await only()).toMatchObject({
+        action: "attribute.delete",
+        target_name: `${name} 2`,
+        details: { kind: "text", usersCleared: 1 },
       });
     });
 

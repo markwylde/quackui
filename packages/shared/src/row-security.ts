@@ -43,6 +43,16 @@ export const RowConditionSchema = z.object({
 export type RowCondition = z.infer<typeof RowConditionSchema>;
 
 /**
+ * A condition as a rule stores it: fixed values, or an attribute whose values are the user's.
+ * Only resolved conditions (`RowCondition`) reach a row filter or the compiler.
+ */
+export const RowRuleConditionSchema = z.union([
+  RowConditionSchema,
+  RowConditionSchema.omit({ values: true }).extend({ attribute: z.uuid() }),
+]);
+export type RowRuleCondition = z.infer<typeof RowRuleConditionSchema>;
+
+/**
  * The effective row filter: a required input of the query compiler (D3), never part of a spec.
  * `anyOf` rows match any rule; a rule matches when every condition matches. `openTables` are
  * the refKeys of tables marked open reference data (D5).
@@ -61,14 +71,21 @@ export type RowFilter = z.infer<typeof RowFilterSchema>;
 export const UNRESTRICTED: RowFilter = { kind: "unrestricted" };
 
 /** A condition as an admin sends it: the binding is taken from the current model version. */
-export const RowConditionInputSchema = z.object({
-  dimension: z.string().min(1).max(300),
-  values: z.array(FilterValueSchema).min(1).max(ROW_RULE_MAX_VALUES),
-});
+export const RowConditionInputSchema = z.union([
+  z.strictObject({
+    dimension: z.string().min(1).max(300),
+    values: z.array(FilterValueSchema).min(1).max(ROW_RULE_MAX_VALUES),
+  }),
+  z.strictObject({
+    dimension: z.string().min(1).max(300),
+    /** The id of a user attribute of the dimension's kind. */
+    attribute: z.uuid(),
+  }),
+]);
 
 export const PutRowRuleRequestSchema = z.union([
-  z.object({ unrestricted: z.literal(true) }),
-  z.object({
+  z.strictObject({ unrestricted: z.literal(true) }),
+  z.strictObject({
     conditions: z.array(RowConditionInputSchema).min(1).max(ROW_RULE_MAX_CONDITIONS),
   }),
 ]);
@@ -78,7 +95,7 @@ export const RowRuleSchema = z.object({
   groupId: z.uuid(),
   groupName: z.string(),
   unrestricted: z.boolean(),
-  conditions: z.array(RowConditionSchema),
+  conditions: z.array(RowRuleConditionSchema),
   /** Condition dimensions missing or rebound in the current version: limited users are refused. */
   invalidDimensions: z.array(z.string()),
 });
@@ -133,5 +150,7 @@ export const RowPreviewResponseSchema = z.object({
   userId: z.uuid(),
   scope: RowScopeSchema,
   filter: RowFilterSchema,
+  /** Attributes without usable values, which make one of the user's rules not apply to them. */
+  missingAttributes: z.array(z.object({ id: z.uuid(), name: z.string() })),
 });
 export type RowPreviewResponse = z.infer<typeof RowPreviewResponseSchema>;

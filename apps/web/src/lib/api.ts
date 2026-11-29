@@ -1,5 +1,7 @@
 import {
   type AcknowledgeOverlap,
+  AttributeListResponseSchema,
+  AttributeResponseSchema,
   type AuditFilter,
   AuditListResponseSchema,
   AuditSettingsSchema,
@@ -10,6 +12,7 @@ import {
   CLIENT_WRITE_FEATURES,
   ColumnPreviewResponseSchema,
   ColumnSecurityResponseSchema,
+  type CreateAttributeRequest,
   type CreateFolderRequest,
   type CreateModelRequest,
   type CreateReportRequest,
@@ -45,6 +48,7 @@ import {
   PASSWORD_CHANGE_REQUIRED,
   PrivateFolderListResponseSchema,
   type Problem,
+  type PutAttributeValuesRequest,
   type PutAuditSettingsRequest,
   type PutColumnSecurityRequest,
   type PutFolderGrantsRequest,
@@ -80,6 +84,7 @@ import {
   type TestDestinationRequest,
   TestDestinationResponseSchema,
   TokenListResponseSchema,
+  type UpdateAttributeRequest,
   type UpdateFolderRequest,
   type UpdateModelRequest,
   type UpdateReportRequest,
@@ -87,6 +92,7 @@ import {
   type UploadSourceResponse,
   UploadSourceResponseSchema,
   type User,
+  UserAttributesResponseSchema,
   UserListResponseSchema,
   UserResponseSchema,
   VersionListResponseSchema,
@@ -406,6 +412,28 @@ export const api = {
     request(`/api/groups/${id}/members/${userId}`, GroupDetailResponseSchema, {
       method: "DELETE",
     }),
+
+  listAttributes: async () =>
+    (await request("/api/attributes", AttributeListResponseSchema)).attributes,
+  createAttribute: async (body: CreateAttributeRequest) =>
+    (await request("/api/attributes", AttributeResponseSchema, { body })).attribute,
+  updateAttribute: async (id: string, body: UpdateAttributeRequest) =>
+    (await request(`/api/attributes/${id}`, AttributeResponseSchema, { method: "PATCH", body }))
+      .attribute,
+  deleteAttribute: (id: string) => request(`/api/attributes/${id}`, null, { method: "DELETE" }),
+  userAttributes: async (userId: string) =>
+    (await request(`/api/users/${userId}/attributes`, UserAttributesResponseSchema)).attributes,
+  setUserAttribute: async (userId: string, attributeId: string, body: PutAttributeValuesRequest) =>
+    (
+      await request(
+        `/api/users/${userId}/attributes/${attributeId}`,
+        UserAttributesResponseSchema,
+        {
+          method: "PUT",
+          body,
+        },
+      )
+    ).attributes,
 
   previewQuery: (modelId: string, spec: QuerySpecInput) =>
     request(`/api/models/${modelId}/query/sql`, SqlPreviewSchema, { body: { spec } }),

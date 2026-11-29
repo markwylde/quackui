@@ -1,5 +1,6 @@
 import { OidcLinkRequestSchema, type SsoErrorCode } from "@quackui/shared";
 import type { SQL } from "bun";
+import { databaseTime, mappedClaims } from "../access/attributes.ts";
 import { recordAudit, recordAuditQuietly } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError } from "../http.ts";
 import { log } from "../log.ts";
@@ -253,13 +254,16 @@ export function ssoRoutes(handler: Handler) {
           return fail(ctx, "failed", await hasLiveSession(ctx));
         }
         const isLink = flow.link_user_id !== null;
+        // Before the claims are read, so a newer change of them is recognised.
+        const claimsAt = await databaseTime(sql);
+        const attributeClaims = await mappedClaims(sql);
         let claims: Awaited<ReturnType<OidcService["complete"]>>;
         try {
-          claims = await oidc.complete(url.search, {
-            state,
-            nonce: flow.nonce,
-            codeVerifier: flow.code_verifier,
-          });
+          claims = await oidc.complete(
+            url.search,
+            { state, nonce: flow.nonce, codeVerifier: flow.code_verifier },
+            attributeClaims,
+          );
         } catch (err) {
           log.warn("oidc callback rejected", { err: describe(err) });
           await refused(ctx, flow, isUnreachable(err) ? "unavailable" : "failed", null);
@@ -281,6 +285,7 @@ export function ssoRoutes(handler: Handler) {
           const result = await completeSignIn(sql, {
             settings: config.oidc,
             claims,
+            claimsAt,
             flow,
             incomingSessionId,
             linkSessionValid,

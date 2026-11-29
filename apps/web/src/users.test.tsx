@@ -91,6 +91,7 @@ describe("File › Users", () => {
       "GET /api/health": healthReady,
       "GET /api/users": { body: { users: [admin, admin2] } },
       [`GET /api/users/${admin2.id}/tokens`]: { body: { tokens: [] } },
+      [`GET /api/users/${admin2.id}/attributes`]: { body: { attributes: [] } },
       [`PATCH /api/users/${admin2.id}`]: lastAdminError,
     });
     renderApp("/admin/users");

@@ -1203,6 +1203,16 @@ describe.skipIf(!hasDb)("access control", () => {
       "DELETE /api/schedules/:id": { kind: "item", role: "editor" },
       "GET /api/groups": { kind: "open" },
       "POST /api/groups": { kind: "open" },
+      "GET /api/attributes": { kind: "open" },
+      "POST /api/attributes": { kind: "open" },
+      "PATCH /api/attributes/:id": { kind: "item", role: "admin", body: { name: "x" } },
+      "DELETE /api/attributes/:id": { kind: "item", role: "admin" },
+      "GET /api/users/:id/attributes": { kind: "item", role: "admin" },
+      "PUT /api/users/:id/attributes/:attributeId": {
+        kind: "item",
+        role: "admin",
+        body: { values: ["x"] },
+      },
       "GET /api/groups/:id": { kind: "item", role: "admin" },
       "PATCH /api/groups/:id": { kind: "item", role: "admin", body: { name: "x" } },
       "DELETE /api/groups/:id": { kind: "item", role: "admin" },
@@ -1255,6 +1265,7 @@ describe.skipIf(!hasDb)("access control", () => {
         "/api/sources/": src.id,
         "/api/folders/": hf,
         "/api/groups/": g,
+        "/api/attributes/": crypto.randomUUID(),
         "/api/users/": viewer.id,
         "/api/tokens/": (
           await body(
@@ -1271,6 +1282,7 @@ describe.skipIf(!hasDb)("access control", () => {
           .replace(":id", id === "HIDDEN" ? (hidden[prefix] as string) : id)
           .replace(":imageId", crypto.randomUUID())
           .replace(":tokenId", crypto.randomUUID())
+          .replace(":attributeId", crypto.randomUUID())
           .replace(":n", "1")
           .replace(":userId", viewer.id);
       };

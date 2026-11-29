@@ -4,6 +4,7 @@ import {
   type ModelDefinition,
   type Overlap,
   type RowSecurityResponse,
+  type UserAttribute,
   WireCatalogSchema,
 } from "@quackui/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -74,6 +75,17 @@ const overlap: Overlap = {
   acknowledgedBy: null,
   acknowledgedAt: null,
 };
+const A_REGION = "00000000-2222-4222-8222-000000000001";
+const A_SIZE = "00000000-2222-4222-8222-000000000002";
+const attr = (id: string, name: string, kind: UserAttribute["kind"]): UserAttribute => ({
+  id,
+  name,
+  kind,
+  claim: null,
+  userCount: 1,
+  models: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+});
 const state = (over: Partial<RowSecurityResponse> = {}): RowSecurityResponse => ({
   enabled: false,
   openTables: [],
@@ -98,6 +110,9 @@ const base = (rs: RowSecurityResponse) => ({
     body: { groups: [group(G_ALL, "Everyone", true), group(G_UK, "UK Sales")] },
   },
   "GET /api/users": { body: { users: [admin, viewer] } },
+  "GET /api/attributes": {
+    body: { attributes: [attr(A_REGION, "Region", "text"), attr(A_SIZE, "Shop size", "number")] },
+  },
 });
 
 describe("Row security helpers", () => {
@@ -238,6 +253,61 @@ describe("Row security editor", () => {
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
   });
 
+  test("a condition can take the user's attribute, of the dimension's kind", async () => {
+    const saved = state({
+      enabled: true,
+      rules: [
+        {
+          groupId: G_UK,
+          groupName: "UK Sales",
+          unrestricted: false,
+          conditions: [
+            {
+              dimension: COUNTRY,
+              table: ref("dim_store"),
+              column: "country",
+              kind: "text",
+              attribute: A_REGION,
+            },
+          ],
+          invalidDimensions: [],
+        },
+      ],
+    });
+    const calls = mockApi({
+      ...base(state({ enabled: true })),
+      [`PUT /api/models/${MODEL}/row-rules/${G_UK}`]: { body: saved },
+    });
+    dialog();
+    await userEvent.click(await screen.findByRole("button", { name: "Edit rule for UK Sales" }));
+    const form = screen.getByRole("form", { name: "Row rule for UK Sales" });
+    await userEvent.click(within(form).getByLabelText("Allowed values"));
+    await userEvent.selectOptions(within(form).getByLabelText("Condition 1 source"), "attribute");
+    const pick = () => within(form).getByLabelText("Condition 1 attribute") as HTMLSelectElement;
+    const options = () => Array.from(pick().options, (o) => o.text);
+    expect(options()).toEqual(["Pick an attribute…", "Region"]);
+    expect(pick().value).toBe(A_REGION);
+    // Another kind of dimension: the choice no longer fits and must be made again.
+    const dim = within(form).getByLabelText("Condition 1 dimension");
+    await userEvent.selectOptions(dim, "Size");
+    expect(options()).toEqual(["Pick an attribute…", "Shop size"]);
+    expect(pick().value).toBe("");
+    await userEvent.click(within(form).getByRole("button", { name: "Save rule" }));
+    await within(form).findByText("Size: pick a user attribute");
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+    await userEvent.selectOptions(dim, "Country");
+    await userEvent.click(within(form).getByRole("button", { name: "Save rule" }));
+    await screen.findByText("Country is the user’s Region");
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
+      conditions: [{ dimension: COUNTRY, attribute: A_REGION }],
+    });
+    // Opening it again shows the attribute.
+    await userEvent.click(screen.getByRole("button", { name: "Edit rule for UK Sales" }));
+    expect(
+      ((await screen.findByLabelText("Condition 1 attribute")) as HTMLSelectElement).value,
+    ).toBe(A_REGION);
+  });
+
   test("open tables, pending overlaps and rules that no longer match show", async () => {
     mockApi(
       base(
@@ -313,12 +383,21 @@ describe("Row security editor", () => {
     mockApi({
       ...base(state({ enabled: true })),
       [`GET /api/models/${MODEL}/row-security/preview`]: {
-        body: { userId: viewer.id, scope: "none", filter: { kind: "none" } },
+        body: {
+          userId: viewer.id,
+          scope: "none",
+          filter: { kind: "none" },
+          missingAttributes: [{ id: A_REGION, name: "Region" }],
+        },
       },
     });
     dialog();
     await userEvent.selectOptions(await screen.findByLabelText("User to preview"), viewer.id);
-    await waitFor(() => expect(screen.getByTestId("row-preview").textContent).toBe("none No rows"));
+    await waitFor(() =>
+      expect(screen.getByTestId("row-preview").textContent).toBe(
+        "none No rows · No value for Region, so rules using it don’t apply.",
+      ),
+    );
   });
 });
 

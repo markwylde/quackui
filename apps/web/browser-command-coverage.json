@@ -16,7 +16,9 @@
     "users.update",
     "users.resetPassword",
     "users.tokens",
-    "users.revokeToken"
+    "users.revokeToken",
+    "users.attributes",
+    "users.setAttribute"
   ],
   "Home and workspace chrome": [
     "workspace.inspect",
@@ -198,6 +200,13 @@
     "groups.addMember",
     "groups.removeMember",
     "users.list"
+  ],
+  "File / Attributes": [
+    "attributes.list",
+    "attributes.create",
+    "attributes.update",
+    "attributes.delete",
+    "workspace.openFile"
   ],
   "Export and print": ["reports.export", "reports.print", "runs.export", "runs.print"],
   "File / Destinations": [

@@ -1,5 +1,6 @@
 import type { SsoErrorCode } from "@quackui/shared";
 import type { SQL } from "bun";
+import { syncAttributes } from "../access/attributes.ts";
 import { type AuditActor, recordAudit } from "../audit/record.ts";
 import type { OidcConfig } from "../config.ts";
 import { log } from "../log.ts";
@@ -29,6 +30,8 @@ export type FlowRow = {
 export type SignInInput = {
   settings: OidcConfig;
   claims: ResolvedClaims;
+  /** The database's time before the claims were read. */
+  claimsAt: string;
   flow: FlowRow;
   /** sha256 of the session cookie the browser sent, if any; it is replaced. */
   incomingSessionId: string | null;
@@ -161,6 +164,17 @@ async function signInTx(tx: SQL, input: SignInInput): Promise<SignInResult> {
     WHERE issuer = ${issuer} AND subject = ${subject}`;
 
   await syncGroups(tx, user, claims.groups, settings, input.meta.ip);
+  const synced = await syncAttributes(tx, {
+    user,
+    issuer,
+    subject,
+    clientId: settings.clientId,
+    claims: claims.attributes,
+    claimsAt: input.claimsAt,
+    actor: SSO,
+    ip: input.meta.ip,
+  });
+  if (!synced) throw new SsoRefusal("failed", "claims superseded by a newer change");
 
   if (input.incomingSessionId) await tx`DELETE FROM sessions WHERE id = ${input.incomingSessionId}`;
   const token = await createSession(tx, user.id, user.auth_epoch, {

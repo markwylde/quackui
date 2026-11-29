@@ -30,8 +30,8 @@ const SCOPE_LABEL: Record<TokenScope, string> = {
   "runs:write": "Start runs, change schedules and send",
   "models:read": "Read models and sources",
   "models:write": "Change models and sources",
-  "admin:read": "Read users, groups and permissions",
-  "admin:write": "Change groups, permissions and destinations",
+  "admin:read": "Read users, groups, attributes and permissions",
+  "admin:write": "Change groups, attributes, permissions and destinations",
 };
 const EXPIRY_DAYS = [7, 30, TOKEN_DEFAULT_DAYS, 180, TOKEN_MAX_DAYS];
 

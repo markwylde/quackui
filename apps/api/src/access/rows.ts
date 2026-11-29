@@ -5,11 +5,16 @@
 import { canonicalColumnAccess, canonicalRowFilter } from "@quackui/query";
 import {
   ALL_COLUMNS,
+  ATTRIBUTE_MAX_VALUES,
+  type AttributeKind,
+  attributeValueFits,
   type ColumnAccess,
   type ColumnRef,
+  type FilterValue,
   type ModelDefinition,
   type RowCondition,
   type RowFilter,
+  type RowRuleCondition,
   type RowScope,
   refKey,
   tableKey,
@@ -28,6 +33,8 @@ export type RowAccess = {
   /** The columns of this version the user doesn't have in full (canonical). */
   columns: ColumnAccess;
   accessKey: string;
+  /** Ids of attributes without usable values that make a rule of the user not apply. */
+  missingAttributes: string[];
 };
 
 /** The model version a filter and key are computed against: its definition and bindings. */
@@ -58,7 +65,48 @@ export async function rowSettings(sql: SQL, modelId: string): Promise<RowSecurit
 }
 
 export const conditionsOf = (raw: unknown) =>
-  (parseJson<RowCondition[]>(raw) ?? []) as RowCondition[];
+  (parseJson<RowRuleCondition[]>(raw) ?? []) as RowRuleCondition[];
+
+/** A user's values of an attribute, as read from the database. */
+type AttributeRow = { id: string; kind: AttributeKind; vals: unknown };
+
+/**
+ * A rule's conditions with the user's attribute values in place. A condition on an attribute the
+ * user has no usable values of matches no row, so the whole rule gives them none: null.
+ */
+function resolveRule(
+  conditions: RowRuleCondition[],
+  attributes: ReadonlyMap<string, AttributeRow>,
+  missing: Set<string>,
+): RowCondition[] | null {
+  const out: RowCondition[] = [];
+  let usable = true;
+  for (const c of conditions) {
+    if (!("attribute" in c)) {
+      out.push(c);
+      continue;
+    }
+    const { attribute, ...bound } = c;
+    const id = attribute.toLowerCase();
+    const row = attributes.get(id);
+    const values = parseJson<unknown[]>(row?.vals);
+    const kind = row?.kind;
+    if (
+      kind === undefined ||
+      kind !== c.kind ||
+      !Array.isArray(values) ||
+      !values.length ||
+      values.length > ATTRIBUTE_MAX_VALUES ||
+      !values.every((v) => attributeValueFits(kind, v))
+    ) {
+      missing.add(id);
+      usable = false;
+      continue;
+    }
+    out.push({ ...bound, values: values as FilterValue[] });
+  }
+  return usable ? out : null;
+}
 
 /** The key every user holds while a model's row security has never been changed. */
 export const unsecuredKey = (modelId: string) => sha256(JSON.stringify(["unsecured", modelId]));
@@ -133,7 +181,7 @@ export async function rowAccessFor(
 ): Promise<RowAccess> {
   // Runs may hold data of a source the model no longer has, so every version's sources count.
   const everBound = sql`SELECT source_id FROM model_version_sources WHERE model_id = ${modelId}`;
-  // Settings, rules and memberships come from one statement, so one snapshot: a rule change and
+  // Settings, rules, attributes and memberships come from one statement, so one snapshot: a rule change and
   // a membership change between separate reads can't combine into a scope the user never held.
   const [row]: {
     settings: unknown;
@@ -141,6 +189,7 @@ export async function rowAccessFor(
     groups: unknown;
     levels: unknown;
     revisions: unknown;
+    attributes: unknown;
   }[] = await sql`
     SELECT
       (SELECT json_build_object('enabled', s.enabled, 'open_tables', s.open_tables,
@@ -156,7 +205,12 @@ export async function rowAccessFor(
         AS levels,
       (SELECT coalesce(json_agg(json_build_array(s.id, s.column_policy_revision) ORDER BY s.id),
          '[]'::json)
-       FROM sources s WHERE s.column_policy_revision > 0 AND s.id IN (${everBound})) AS revisions`;
+       FROM sources s WHERE s.column_policy_revision > 0 AND s.id IN (${everBound})) AS revisions,
+      (SELECT coalesce(json_agg(json_build_object('id', a.id, 'kind', a.kind, 'vals', v.vals)),
+         '[]'::json)
+       FROM user_attribute_values v JOIN user_attributes a ON a.id = v.attribute_id
+       -- Values must come from the attribute's present source.
+       WHERE v.user_id = ${user.id} AND (a.claim IS NULL) = (v.issuer IS NULL)) AS attributes`;
   const raw = parseJson<{ enabled: boolean; open_tables: unknown; policy_revision: number }>(
     row?.settings,
   );
@@ -167,17 +221,27 @@ export async function rowAccessFor(
   };
   const rules = (parseJson<RuleRow[]>(row?.rules) ?? []) as RuleRow[];
   let filter: RowFilter = { kind: "unrestricted" };
+  const missing = new Set<string>();
   if (settings.enabled && !isAdmin(user)) {
     const groups = new Set(
       ((parseJson<string[]>(row?.groups) ?? []) as string[]).map((g) => g.toLowerCase()),
     );
     const mine = rules.filter((r) => groups.has(String(r.group_id).toLowerCase()));
-    if (!mine.some((r) => r.unrestricted))
+    if (!mine.some((r) => r.unrestricted)) {
+      const attributes = new Map(
+        ((parseJson<AttributeRow[]>(row?.attributes) ?? []) as AttributeRow[]).map((a) => [
+          String(a.id).toLowerCase(),
+          a,
+        ]),
+      );
       filter = canonicalRowFilter({
         kind: "anyOf",
-        rules: mine.map((r) => conditionsOf(r.conditions)).filter((c) => c.length),
+        rules: mine
+          .map((r) => resolveRule(conditionsOf(r.conditions), attributes, missing))
+          .filter((c): c is RowCondition[] => !!c?.length),
         openTables: settings.openTables,
       });
+    }
   }
   const scope: RowScope =
     filter.kind === "unrestricted" ? "unrestricted" : filter.kind === "none" ? "none" : "limited";
@@ -196,7 +260,14 @@ export async function rowAccessFor(
   const accessKey = revisions.length
     ? sha256(JSON.stringify(["columns", rowKey, withheld, revisions]))
     : rowKey;
-  return { restricted: settings.enabled, scope, filter, columns, accessKey };
+  return {
+    restricted: settings.enabled,
+    scope,
+    filter,
+    columns,
+    accessKey,
+    missingAttributes: [...missing],
+  };
 }
 
 /** The snapshot of a model version (default: current); null when it doesn't exist. */

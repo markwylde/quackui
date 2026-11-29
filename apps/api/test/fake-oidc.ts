@@ -82,6 +82,8 @@ export async function fakeProvider(
     basicOnly: false,
     /** UserInfo answers 403. */
     userInfoForbidden: false,
+    /** Runs once the next token response is decided, before it is sent. */
+    onToken: null as null | (() => Promise<unknown>),
     requests: [] as string[],
   };
 
@@ -152,6 +154,9 @@ export async function fakeProvider(
       const key = t === "signature" ? rogue.pair.privateKey : signing.pair.privateKey;
       const accessToken = crypto.randomUUID();
       accessTokens.set(accessToken, p.identity);
+      const hook = state.onToken;
+      state.onToken = null;
+      await hook?.();
       return json({
         access_token: accessToken,
         token_type: "Bearer",
