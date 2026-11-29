@@ -12,4 +12,4 @@
 
 ## 3. Checks
 
-- [ ] 3.1 `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh` pass
+- [x] 3.1 `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh` pass
