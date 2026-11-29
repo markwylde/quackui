@@ -130,7 +130,7 @@ export function FieldPicker({
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search fields"
-            className="mb-1 h-8 w-full rounded-md border border-stone-200 px-2 text-sm focus:border-stone-400 focus:outline-none"
+            className="mb-1 h-8 w-full rounded-md border border-stone-200 px-2 text-sm focus:border-stone-400 focus:outline-none dark:border-field dark:focus:border-accent-rule"
           />
           <ul aria-label="Fields to add" className="max-h-64 overflow-auto">
             {options.length === 0 && (

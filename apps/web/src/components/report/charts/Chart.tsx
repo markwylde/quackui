@@ -23,9 +23,10 @@ import {
   overrideChartColors,
   useChartPalette,
   useChartSlots,
+  useChartSurface,
 } from "./chartPalette";
 import { chartText, type TooltipItem, tooltipTemplate } from "./chartRuntime";
-import { chartMark, legacyOption, type Mark, PALETTE } from "./legacyOptions";
+import { chartMark, legacyOption, legacyPalette, type Mark } from "./legacyOptions";
 import { SupplementalChartData } from "./SupplementalChartData";
 import { useResolvedChartOptions } from "./useResolvedChartOptions";
 
@@ -120,6 +121,7 @@ export function Chart({
     () => overrideChartColors(presetPalette, config?.overrides?.color),
     [presetPalette, config?.overrides?.color],
   );
+  const surface = useChartSurface();
   const identities = useMemo(
     () =>
       type === "pie"
@@ -131,8 +133,8 @@ export function Chart({
   );
   const slots = useChartSlots(identities, type, slotMemory);
   const option = useMemo(
-    () => legacyOption(type, data, interactive, palette ? { palette, slots } : undefined),
-    [type, data, interactive, palette, slots],
+    () => legacyOption(type, data, interactive, palette ? { palette, slots } : undefined, surface),
+    [type, data, interactive, palette, slots, surface],
   );
   const resolutionInput = useMemo<ResolveChartOptionsInput | undefined>(() => {
     if (!config?.overrides) return;
@@ -164,7 +166,7 @@ export function Chart({
   );
   const colorFor = (id: string, index: number) => {
     const slot = palette ? chartSlot(slots, id) : index;
-    const colors = palette?.categorical ?? PALETTE;
+    const colors = palette?.categorical ?? legacyPalette(surface);
     return colors[slot % colors.length] as string;
   };
   const markFor = useCallback(

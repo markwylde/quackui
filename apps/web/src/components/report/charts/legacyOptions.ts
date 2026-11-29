@@ -3,7 +3,13 @@ import type { ChartType } from "@quackui/shared";
 import type { BarSeriesOption, LineSeriesOption, PieSeriesOption } from "echarts/charts";
 import type { GridComponentOption, LegendComponentOption } from "echarts/components";
 import type { ComposeOption } from "echarts/core";
-import { type ChartVisualStyle, chartPattern, chartSlot } from "./chartPalette";
+import {
+  CHART_DARK,
+  type ChartSurface,
+  type ChartVisualStyle,
+  chartPattern,
+  chartSlot,
+} from "./chartPalette";
 import { formatCompactChartValue } from "./chartRuntime";
 
 export const PALETTE = [
@@ -20,6 +26,37 @@ export const PALETTE = [
   "#2b7fb0",
   "#8e4f7a",
 ];
+
+/** The same hues in the same order, at 4.5:1 or more on the dark surface. */
+const DARK_PALETTE = [
+  "#e69f00",
+  "#3794ee",
+  "#009e73",
+  "#d8732b",
+  "#56b4e9",
+  "#cc79a7",
+  "#dfc688",
+  "#5e8bb3",
+  "#6ee3c8",
+  "#cf9b85",
+  "#a8cefb",
+  "#b97ab0",
+];
+
+export const legacyPalette = (surface: ChartSurface) =>
+  surface === "dark" ? DARK_PALETTE : PALETTE;
+
+/** What Legacy charts draw with besides series colours. */
+const legacyChrome = (surface: ChartSurface) =>
+  surface === "dark"
+    ? {
+        value: CHART_DARK.text,
+        category: CHART_DARK.text,
+        axis: CHART_DARK.boundary,
+        grid: CHART_DARK.grid,
+        gap: CHART_DARK.surface,
+      }
+    : { value: "#78716c", category: "#57534e", axis: "#a8a29e", grid: "#e7e5e4", gap: "#fff" };
 
 export type Mark = { category: number; series: number };
 
@@ -47,7 +84,8 @@ export function chartMark(
 }
 
 /** Use the legacy 1, 2 or 5 × 10^k grid intervals and always include zero. */
-function valueAxis(data: ChartData, style?: ChartVisualStyle) {
+function valueAxis(data: ChartData, surface: ChartSurface, style?: ChartVisualStyle) {
+  const chrome = legacyChrome(surface);
   const values = data.series.flatMap((series) => series.points.map((point) => point.value ?? 0));
   const min = Math.min(0, ...values);
   const max = Math.max(0, ...values);
@@ -66,11 +104,11 @@ function valueAxis(data: ChartData, style?: ChartVisualStyle) {
         ? { min: Number(low.toPrecision(12)), max: Number(high.toPrecision(12)), interval }
         : {}),
     axisLabel: {
-      color: style?.palette.text ?? "#78716c",
+      color: style?.palette.text ?? chrome.value,
       fontSize: 11,
       formatter: formatCompactChartValue,
     },
-    splitLine: { lineStyle: { color: "#e7e5e4" } },
+    splitLine: { lineStyle: { color: chrome.grid } },
   };
 }
 
@@ -79,13 +117,16 @@ export function legacyOption(
   data: ChartData,
   interactive: boolean,
   style?: ChartVisualStyle,
+  surface: ChartSurface = "light",
 ): LegacyOption {
+  const chrome = legacyChrome(surface);
+  const palette = style?.palette.categorical ?? legacyPalette(surface);
   const horizontal = type === "bar";
   const line = type === "line";
   const pie = type === "pie";
   const slices = pie ? pieSlices(data) : [];
   const shared: LegacyOption = {
-    color: style?.palette.categorical ?? PALETTE,
+    color: palette,
     ...(style
       ? { backgroundColor: style.palette.background, textStyle: { color: style.palette.text } }
       : {}),
@@ -110,7 +151,8 @@ export function legacyOption(
           id: chartModelSeriesId(data.series[0]?.key ?? "main"),
           type: "pie",
           radius: style && slices.length > 1 ? "72%" : "86%",
-          center: style && slices.length > 1 ? ["50%", "55%"] : undefined,
+          // Not `undefined`: ECharts takes that as no centre and draws no slices.
+          ...(style && slices.length > 1 ? { center: ["50%", "55%"] } : {}),
           cursor: interactive ? "pointer" : "default",
           label: { show: false },
           emphasis,
@@ -122,8 +164,8 @@ export function legacyOption(
               name: data.categories[category]?.label,
               value,
               itemStyle: {
-                color: (style?.palette.categorical ?? PALETTE)[slot % PALETTE.length],
-                borderColor: style?.palette.background ?? "#fff",
+                color: palette[slot % PALETTE.length],
+                borderColor: style?.palette.background ?? chrome.gap,
                 borderWidth: 1.5,
                 ...(style ? { decal: chartPattern(slot).decal } : {}),
               },
@@ -141,7 +183,7 @@ export function legacyOption(
     inverse: horizontal,
     boundaryGap: !line || data.categories.length < 2,
     axisLabel: {
-      color: style?.palette.text ?? "#57534e",
+      color: style?.palette.text ?? chrome.category,
       fontSize: 11,
       rotate: rotate ? 40 : 0,
       ...(!style && !horizontal
@@ -151,9 +193,9 @@ export function legacyOption(
       overflow: "truncate" as const,
     },
     axisTick: { show: false },
-    axisLine: { lineStyle: { color: style?.palette.boundary ?? "#a8a29e" } },
+    axisLine: { lineStyle: { color: style?.palette.boundary ?? chrome.axis } },
   };
-  const axis = valueAxis(data, style);
+  const axis = valueAxis(data, surface, style);
   return {
     ...shared,
     grid: {

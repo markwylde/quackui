@@ -200,7 +200,7 @@ function RenameTab({
           if (e.key === "Enter") commit(false);
           else if (e.key === "Escape") close(true);
         }}
-        className="h-6 w-36 border border-line bg-surface px-1.5 text-[13px]"
+        className="h-6 w-36 border border-line bg-surface dark:border-field px-1.5 text-[13px]"
       />
       {problem && (
         <span role="alert" className="ml-1.5 text-xs whitespace-nowrap text-bad">

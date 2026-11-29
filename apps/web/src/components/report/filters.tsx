@@ -190,7 +190,7 @@ export function ValuesInput({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search values"
-            className="h-8 w-full border-b border-stone-200 px-2 text-sm focus:outline-none"
+            className="h-8 w-full border-b border-stone-200 px-2 text-sm focus:outline-none dark:border-field dark:focus:border-accent-rule"
           />
         )}
         <ul aria-label={`${field.label} values`} className="max-h-48 overflow-auto p-1">

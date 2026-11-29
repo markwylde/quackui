@@ -43,7 +43,7 @@ function CommitText({
         if (text !== null && text !== value) onCommit(text);
         setText(null);
       }}
-      className="w-full resize-y border border-line bg-surface px-2 py-1.5 font-mono text-xs"
+      className="w-full resize-y border border-line bg-surface dark:border-field px-2 py-1.5 font-mono text-xs"
     />
   );
 }

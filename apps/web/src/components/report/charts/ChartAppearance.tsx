@@ -14,8 +14,8 @@ import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { useChartPalette } from "./chartPalette";
-import { PALETTE } from "./legacyOptions";
+import { useChartPalette, useChartSurface } from "./chartPalette";
+import { legacyPalette } from "./legacyOptions";
 
 const presetLabel = {
   automatic: "Automatic",
@@ -84,6 +84,7 @@ export function ChartAppearance({
   const config = block.chartConfig ?? defaultChartConfig("legacy");
   const overrides = config.overrides ?? {};
   const palette = useChartPalette(config.preset);
+  const surface = useChartSurface();
   const apply = (patch: Partial<ChartConfig>) =>
     set({ ...block, chartConfig: { ...config, ...patch } });
   const style = (key: string, componentId: string) => {
@@ -351,7 +352,7 @@ export function ChartAppearance({
             typeof overrides.color[0] === "string" &&
             /^#[0-9a-f]{6}$/i.test(overrides.color[0])
               ? overrides.color[0]
-              : (palette?.categorical[0] ?? PALETTE[0])
+              : (palette?.categorical[0] ?? legacyPalette(surface)[0])
           }
           onChange={(event) =>
             apply({

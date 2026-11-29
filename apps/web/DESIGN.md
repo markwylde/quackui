@@ -254,7 +254,7 @@ QuackUI is one desktop document suite, not a site of pages. A dark title bar fra
 
 Density is a working tool's density: 12px workspace text, 11px labels, 13px body on File pages, tabular numerals everywhere numbers line up. Surfaces are flat and square; structure comes from rules and tone steps (canvas, surface, chrome, strip), never from cards floating on shadows. It refuses the SaaS sidebar-plus-cards dashboard.
 
-Dark mode keeps the same shape: warm near-blacks step up from canvas to surface to chrome, text steps hold at least 4.5:1 on the surface, and the title bar and File menu stay the darkest layer so the window keeps its frame.
+Dark mode keeps the same shape: warm near-blacks step up from canvas to surface to chrome, text steps down to fg-muted hold at least 4.5:1 on every ground, hovered and selected included, field borders and fg-faint icons hold 3:1, and the title bar and File menu stay the darkest layer so the window keeps its frame.
 
 **Key Characteristics:**
 
@@ -285,13 +285,17 @@ Warm stone paper and ink, with a single duck yellow held in reserve.
 - **Surface** (surface): white working surfaces: ribbon, panes, grids, panels, preview aside, active tabs, inputs. Dark #1f1d1a.
 - **Chrome** (chrome): grid and table header rows, status bar, dialog title bar, neutral chips; also the hover ground. Dark #262421.
 - **Strip** (strip): the 30px tab strips. Dark #1b1a17.
-- **Line / Line Soft / Line Strip / Field** (line, line-soft, line-strip, field): structural borders; row and section dividers; tab dividers; form and toggle borders.
-- **Foreground steps** (fg to fg-faint): fg for titles and selected text, fg-2 for secondary controls and headers, fg-3 for meta and sub lines, fg-4 for labels and quiet icons, fg-muted for placeholders and disabled, fg-faint for disabled icons.
+- **Line / Line Soft / Line Strip / Field** (line, line-soft, line-strip, field): structural borders; row and section dividers; tab dividers; form and toggle borders. Dark field #7d776f.
+- **Foreground steps** (fg to fg-faint): fg for titles and selected text, fg-2 for secondary controls and headers, fg-3 for meta and sub lines, fg-4 for labels and quiet icons, fg-muted for placeholders, hints and disabled, fg-faint for decorative and disabled icons, never text. Dark fg-muted #9b958a, fg-faint #7d776f.
 - **Title Bar** (title, title-fg, title-muted, title-field, title-line, title-badge, title-badge-fg): the 40px dark frame and its search field and role badge. Dark title #0f0e0d.
 - **File Menu** (menu, menu-active, menu-line, menu-fg): the 230px dark backstage. Dark menu #1a1917.
 - **Messages** (warn-*, ok, bad, info and their -bg): tinted ground plus its own ink, for alerts and badges.
 
 The stone, red, emerald, amber and sky Tailwind scales are remapped under `.dark` so older report components follow the theme; new work uses the semantic tokens above.
+
+### Charts
+
+In dark, charts draw on the surface (#1f1d1a) with fg-3 text, fg-muted axes and outlines, and stone-200 gridlines; marks are separated by the surface colour, never white. Treemap labels are canvas ink with a halo in the tile's colour; other labels that can sit on a mark are fg with an ink outline. `chartTheme.ts` sets this for every preset under the author's own options. Legacy keeps its order and hue families, with lighter colours where it would fall below 4.5:1. `dark-contrast.test.ts` holds these and the token pairs to WCAG 2.2 AA; add new pairs there.
 
 ### Named Rules
 

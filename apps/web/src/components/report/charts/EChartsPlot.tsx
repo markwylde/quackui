@@ -71,6 +71,8 @@ import { LabelLayout } from "echarts/features";
 import { CanvasRenderer, SVGRenderer } from "echarts/renderers";
 import { useEffect, useRef, useState } from "react";
 import { ChartRenderError } from "./ChartPlot";
+import { useChartSurface } from "./chartPalette";
+import { darkChartTheme } from "./chartTheme";
 import type { ChartViewportSelection } from "./useResolvedChartOptions";
 
 use([
@@ -172,7 +174,24 @@ const emptyControls: Controls = { legend: [], zoom: undefined };
 const objects = (value: unknown) =>
   (Array.isArray(value) ? value : [value]).filter(isChartOptionObject);
 
-function chartControls(chart: EChartsType): Controls {
+/** The items a series puts in the legend one by one, or undefined when it is one entry itself. */
+function legendItems(series: ChartOptionObject): unknown {
+  switch (series.type) {
+    case "pie":
+    case "funnel":
+    case "themeRiver":
+    case "radar":
+      return series.data ?? [];
+    case "chord":
+      return series.data ?? series.nodes ?? [];
+    case "graph":
+      return series.categories ?? [];
+    default:
+      return undefined;
+  }
+}
+
+export function chartControls(chart: EChartsType): Controls {
   const options = chart.getOption();
   const legend = objects(options.legend).find(
     (entry) => entry.show !== false && entry.selectedMode !== false,
@@ -180,10 +199,9 @@ function chartControls(chart: EChartsType): Controls {
   const labels = new Set<string>();
   if (legend) {
     const names = objects(options.series).flatMap((series) => {
-      if (series.type === "pie" || series.type === "funnel" || series.type === "themeRiver") {
-        return objects(series.data).flatMap((item) =>
-          typeof item.name === "string" ? [item.name] : [],
-        );
+      const items = legendItems(series);
+      if (items) {
+        return objects(items).flatMap((item) => (typeof item.name === "string" ? [item.name] : []));
       }
       return typeof series.name === "string" ? [series.name] : [];
     });
@@ -281,6 +299,7 @@ export default function EChartsPlot({
   keyboardInteractions?: boolean;
   map?: ResolvedChartMap;
 }) {
+  const surface = useChartSurface();
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<EChartsType | null>(null);
   const retryWithCurrentOption = useRef<(() => void) | undefined>(undefined);
@@ -425,7 +444,7 @@ export default function EChartsPlot({
           recordResult.current(null);
           return;
         }
-        const chart = init(element, undefined, { renderer });
+        const chart = init(element, surface === "dark" ? darkChartTheme : undefined, { renderer });
         instance.current = chart;
         chart.on("click", "series", (event) =>
           current.current.onSeriesClick?.(event, () => chart.getOption()),
@@ -475,7 +494,7 @@ export default function EChartsPlot({
       instance.current?.dispose();
       instance.current = null;
     };
-  }, [renderer]);
+  }, [renderer, surface]);
 
   const zoom = (direction: "in" | "out" | "reset") => {
     const chart = instance.current;
