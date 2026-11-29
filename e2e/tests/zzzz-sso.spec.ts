@@ -96,6 +96,7 @@ test("row rules use an attribute set by hand or mapped to a claim", async ({ pag
   const both = async (p: Page, name: string) => {
     await shot(p, name);
     await p.evaluate(() => document.documentElement.classList.add("dark"));
+    await p.waitForTimeout(300); // colours fade
     await shot(p, `${name}-dark`);
     await p.evaluate(() => document.documentElement.classList.remove("dark"));
   };
@@ -156,13 +157,14 @@ test("row rules use an attribute set by hand or mapped to a claim", async ({ pag
     await p.getByRole("link", { name: "Sign in with Test IdP" }).click();
     if (region) await p.getByLabel("Region").fill(region);
     await providerSignIn(p, SSO_PERSON);
-    await expect(p.getByText("Sasha Single")).toBeVisible();
+    await expect(p).toHaveURL(/\/home$/);
     const q = await p.request.post(`/api/models/${model}/query`, {
       headers: { origin: new URL(p.url()).origin },
       data: { spec: { dimensions: [country] } },
     });
+    const { rows } = await q.json();
     await ctx.close();
-    return (await q.json()).rows;
+    return rows;
   };
 
   try {
@@ -179,7 +181,7 @@ test("row rules use an attribute set by hand or mapped to a claim", async ({ pag
 
     // Mapped: the claim decides at each sign-in, and can't be edited here.
     expect((await rule(idOf("Region"))).ok()).toBe(true);
-    expect(await countries("Germany")).toEqual([["Germany"]]);
+    expect(await countries("United States")).toEqual([["United States"]]);
     await page.reload();
     await page.getByRole("row", { name: /^Sasha Single/ }).click();
     await expect(page.getByRole("button", { name: "Remove Region" })).toBeVisible();

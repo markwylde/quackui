@@ -333,7 +333,7 @@ function RuleEditor({
                   }
                 >
                   <option value="values">Fixed values</option>
-                  <option value="attribute">The user’s attribute</option>
+                  <option value="attribute">User attribute</option>
                 </Select>
               </label>
               {c.attribute !== null ? (
