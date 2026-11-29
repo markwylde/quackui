@@ -36,7 +36,7 @@ After sign-in, and any required password change, the app SHALL be one desktop wi
 - **THEN** the list spans the width between the File menu and the preview pane rather than a centred column
 
 ### Requirement: Account menu
-The title bar SHALL show the signed-in user's name and role. Clicking them SHALL open File › Account, which offers change password, log out and a theme choice of Light, Dark or System. System, the default, SHALL follow the operating system. The choice SHALL be remembered on the device and applied before the page first paints. Log out SHALL also be in the File menu.
+The title bar SHALL show the signed-in user's name and role. Clicking them SHALL open File › Account, which offers change password, API tokens, log out and a theme choice of Light, Dark or System. System, the default, SHALL follow the operating system. The choice SHALL be remembered on the device and applied before the page first paints. Log out SHALL also be in the File menu.
 
 #### Scenario: Log out
 - **WHEN** a user chooses Sign out
@@ -51,7 +51,7 @@ The title bar SHALL show the signed-in user's name and role. Clicking them SHALL
 - **THEN** every screen, including the sign-in page, the ribbon and the docked panes, uses the dark palette without first flashing light
 
 ### Requirement: User administration screen
-Admins SHALL have File › Users, which lists users (name, email, role, status, date added; the API records no sign-in time). Selecting a user SHALL show a preview with actions to change role, disable or enable, and reset password. Add user SHALL open a dialog. Server rejections (duplicate email, last admin) SHALL be shown inline, and actions the server would refuse for the last active admin SHALL be shown disabled with the reason.
+Admins SHALL have File › Users, which lists users (name, email, role, status, date added; the API records no sign-in time). Selecting a user SHALL show a preview with actions to change role, disable or enable, and reset password, and the user's API tokens with an action to revoke each. Disabling a user who has tokens SHALL ask first. Add user SHALL open a dialog. Server rejections (duplicate email, last admin) SHALL be shown inline, and actions the server would refuse for the last active admin SHALL be shown disabled with the reason.
 
 #### Scenario: Last admin error shown
 - **WHEN** the only admin tries to demote themselves in File › Users
@@ -191,3 +191,14 @@ Editing one record in context SHALL use a modal dialog: a report filter, a sched
 #### Scenario: Escape closes a dialog
 - **WHEN** a user presses Escape in the edit-schedule dialog
 - **THEN** it closes without saving and focus returns to the schedule they opened
+
+### Requirement: API tokens panel
+File › Account SHALL list the user's API tokens with name, access, expiry and last use, marking expired ones, and SHALL offer creating one, starting at 90 days, and revoking one after confirmation. A new token SHALL be shown once with a copy action and a warning that it cannot be shown again. The browser SHALL NOT store it.
+
+#### Scenario: Create and copy
+- **WHEN** a user creates a token
+- **THEN** it is shown with Copy until they dismiss it with Done or Close, and never again
+
+#### Scenario: Revoke
+- **WHEN** a user confirms revoking a token
+- **THEN** it disappears from the list
