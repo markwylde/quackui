@@ -5,7 +5,13 @@ import { DuckDBInstance } from "@duckdb/node-api";
 import { attachReadOnly, infer, introspect, type SourceCatalogs } from "@quackui/catalog";
 import { ensureSamples } from "@quackui/seed";
 import type { ModelDefinition, QuerySpecInput } from "@quackui/shared";
-import { QuerySpecSchema, type RowFilter, UNRESTRICTED } from "@quackui/shared";
+import {
+  ALL_COLUMNS,
+  type ColumnAccess,
+  QuerySpecSchema,
+  type RowFilter,
+  UNRESTRICTED,
+} from "@quackui/shared";
 import { compile } from "../src/index.ts";
 
 export type Fixture = {
@@ -86,8 +92,13 @@ export async function query(
   input: QuerySpecInput,
   maxRows = 10_000,
   rowFilter: RowFilter = UNRESTRICTED,
+  columns: ColumnAccess = ALL_COLUMNS,
 ) {
-  const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), { maxRows, rowFilter });
+  const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), {
+    maxRows,
+    rowFilter,
+    columns,
+  });
   if ("problems" in out) throw new Error(JSON.stringify(out.problems));
   if ("refusal" in out) throw new Error(out.refusal.code);
   const rows = await runSql(f, out.compiled.sql, out.compiled.params);

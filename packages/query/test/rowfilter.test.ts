@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ALL_COLUMNS,
   type FilterValue,
   type QuerySpecInput,
   QuerySpecSchema,
@@ -27,7 +28,11 @@ const NONE: RowFilter = { kind: "none" };
 
 const compileWith = async (input: QuerySpecInput, rowFilter: RowFilter) => {
   const f = await edgeModel();
-  return compile(f.def, f.catalogs, QuerySpecSchema.parse(input), { maxRows: 100, rowFilter });
+  return compile(f.def, f.catalogs, QuerySpecSchema.parse(input), {
+    maxRows: 100,
+    rowFilter,
+    columns: ALL_COLUMNS,
+  });
 };
 const refusal = async (input: QuerySpecInput, rowFilter: RowFilter) => {
   const out = await compileWith(input, rowFilter);

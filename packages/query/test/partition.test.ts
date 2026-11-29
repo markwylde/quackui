@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ALL_COLUMNS,
   type Filter,
   type FilterValue,
   type QuerySpecInput,
@@ -75,6 +76,7 @@ const problems = async (f: Fixture, input: QuerySpecInput) => {
   const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), {
     maxRows: 100,
     rowFilter: UNRESTRICTED,
+    columns: ALL_COLUMNS,
   });
   return "problems" in out ? out.problems : [];
 };
@@ -225,6 +227,7 @@ describe("limits", () => {
       const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), {
         maxRows: 100,
         rowFilter: UNRESTRICTED,
+        columns: ALL_COLUMNS,
       });
       return "spec" in out ? JSON.stringify(out.spec) : "";
     };
@@ -273,6 +276,7 @@ describe("row-level security", () => {
     const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), {
       maxRows: 100,
       rowFilter,
+      columns: ALL_COLUMNS,
     });
     return "refusal" in out ? out.refusal.code : "problems" in out ? "problems" : "ok";
   };
@@ -299,6 +303,7 @@ describe("row-level security", () => {
       const none = compile(f.def, f.catalogs, QuerySpecSchema.parse(spec), {
         maxRows: 100,
         rowFilter: { kind: "none" },
+        columns: ALL_COLUMNS,
       });
       if ("problems" in none) continue;
       expect((await partitions(f, spec, { rowFilter: { kind: "none" } })).list).toEqual([]);

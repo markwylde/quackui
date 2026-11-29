@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type QuerySpecInput, QuerySpecSchema, UNRESTRICTED } from "@quackui/shared";
+import { ALL_COLUMNS, type QuerySpecInput, QuerySpecSchema, UNRESTRICTED } from "@quackui/shared";
 import { compile } from "../src/index.ts";
 import { edgeModel } from "./edge.ts";
 import { runSql } from "./fixtures.ts";
@@ -10,6 +10,7 @@ const compileAt = async (input: QuerySpecInput, asOf: string) => {
     maxRows: 100,
     asOf: new Date(asOf),
     rowFilter: UNRESTRICTED,
+    columns: ALL_COLUMNS,
   });
 };
 

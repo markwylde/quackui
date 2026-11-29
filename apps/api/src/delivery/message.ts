@@ -9,7 +9,7 @@ export type DeliveryFile = { bytes: Uint8Array; fileName: string; mediaType: str
 export type WebhookBlock = {
   id: string;
   title: string;
-  columns: { id: string; label: string; kind: string }[];
+  columns: { id: string; label: string; kind: string; masked?: true }[];
   rows: unknown[][];
   incomplete: boolean;
 };

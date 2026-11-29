@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from 
 import { join } from "node:path";
 import { hasDuckDBHeader } from "@quackui/catalog";
 import { tableKey, UPLOAD_NAME_MAX } from "@quackui/shared";
+import { withheldColumns } from "../access/columns.ts";
 import { type Actor, isAdmin, requireSource, usableSources } from "../access/index.ts";
 import { securedTablesOf } from "../access/rows.ts";
 import { LOCKS } from "../db.ts";
@@ -143,23 +144,24 @@ export function sourceRoutes(handler: Handler) {
         if (isAdmin(user) || !catalog) return { source: toSource(row), catalog, stats };
         // Statistics of tables a row-secured model reads are withheld from non-admins (D10).
         const secured = await securedTablesOf(ctx.deps.sql, id);
-        if (!secured.size) return { source: toSource(row), catalog, stats };
+        const shown = await withheldColumns(ctx.deps.sql, user, id, catalog, stats);
+        if (!secured.size || !shown.catalog) return { source: toSource(row), ...shown };
         const keyOf = (t: { schema: string; name: string }) => tableKey(t.schema, t.name);
         return {
           source: toSource(row),
           catalog: {
-            tables: catalog.tables.map((t) => {
+            tables: shown.catalog.tables.map((t) => {
               if (!secured.has(keyOf(t))) return t;
               const { rowCount: _, ...rest } = t;
               return rest;
             }),
           },
-          stats: stats && {
-            ...stats,
+          stats: shown.stats && {
+            ...shown.stats,
             columns: Object.fromEntries(
-              Object.entries(stats.columns).filter(([k]) => !secured.has(k)),
+              Object.entries(shown.stats.columns).filter(([k]) => !secured.has(k)),
             ),
-            dependencies: stats.dependencies.filter((d) => !secured.has(d.table)),
+            dependencies: shown.stats.dependencies.filter((d) => !secured.has(d.table)),
           },
           withheldStats: [...secured].sort(),
         };

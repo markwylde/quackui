@@ -1,7 +1,8 @@
 /** Multi-pass planning: which table each pass starts from and which joins it needs. */
 import type { SourceCatalogs } from "@quackui/catalog/validate";
-import type { RowFilter } from "@quackui/shared";
+import type { ColumnAccess, RowFilter } from "@quackui/shared";
 import {
+  columnRefKey,
   type Dimension,
   isValidTimeZone,
   type Join,
@@ -15,6 +16,7 @@ import {
   type TableRef,
   todayIn,
 } from "@quackui/shared";
+import { visibleModel } from "./columns.ts";
 import { type ResolvedRowFilter, resolveRowFilter } from "./rowfilter.ts";
 import {
   type NormalisedSpec,
@@ -53,11 +55,16 @@ export type Plan = {
   resolvedPeriods: ResolvedPeriod[];
   /** The row filter applied to every pass; `unrestricted` also for an open reference answer. */
   row: ResolvedRowFilter;
+  /** Columns the caller doesn't have in full: values of rules on them aren't shown. */
+  withheld: Set<string>;
 };
 
-/** A query that can't apply the caller's row filter: refused, never answered unfiltered (D4). */
+/**
+ * A query that can't apply the caller's row filter, or filters on values they may not see:
+ * refused, never answered unfiltered (D4).
+ */
 export type Refusal = {
-  code: "row_security_unreachable" | "row_security_invalid";
+  code: "row_security_unreachable" | "row_security_invalid" | "column_masked";
   message: string;
 };
 
@@ -176,22 +183,33 @@ function resolvePeriods(
 }
 
 export function plan(
-  def: ModelDefinition,
+  /** The whole definition; the spec only resolves against what `columns` leaves visible. */
+  full: ModelDefinition,
   catalogs: SourceCatalogs,
   input: NormalisedSpec,
   clock: PeriodClock,
   rowFilter: RowFilter,
+  columns: ColumnAccess,
 ): { plan: Plan } | { problems: Problem[] } | { refusal: Refusal } {
   if (clock.timeZone !== undefined && !isValidTimeZone(clock.timeZone))
     return {
       problems: [{ code: "time_zone", message: `"${clock.timeZone}" isn't a time zone` }],
     };
-  const { resolved, problems } = resolve(def, catalogs, input);
+  const { definition: def, masked } = visibleModel(full, columns);
+  const withheld = new Set([...columns.hidden, ...columns.masked].map(columnRefKey));
+  const { resolved, problems } = resolve(def, catalogs, input, masked);
   if (problems.length) return { problems };
+  if (resolved.maskedFilter !== undefined)
+    return {
+      refusal: {
+        code: "column_masked",
+        message: `"${resolved.maskedFilter}" is masked for you, so it can't be used in a filter`,
+      },
+    };
   const { spec, resolvedPeriods } = resolvePeriods(input, resolved, clock);
   // Validation comes first: an invalid spec is `invalid_query` whatever the caller's rules.
   // An invalid filter is refused, but only after the spec's own checks below.
-  const resolvedRow = resolveRowFilter(def, rowFilter);
+  const resolvedRow = resolveRowFilter(full, rowFilter);
   const invalidRow = "invalid" in resolvedRow;
   const row = "invalid" in resolvedRow ? ({ kind: "none" } as const) : resolvedRow;
   const invalidRefusal = {
@@ -266,6 +284,7 @@ export function plan(
         catalogs,
         resolvedPeriods,
         row: planRow,
+        withheld,
       },
     };
   }
@@ -343,6 +362,15 @@ export function plan(
     }
   }
   return {
-    plan: { spec, resolved, passes, dimensionsOnly: false, catalogs, resolvedPeriods, row },
+    plan: {
+      spec,
+      resolved,
+      passes,
+      dimensionsOnly: false,
+      catalogs,
+      resolvedPeriods,
+      row,
+      withheld,
+    },
   };
 }

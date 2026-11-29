@@ -2,8 +2,11 @@
  * Row access (add-row-level-security D7): the only functions other code uses to learn which rows
  * of a model a user sees, and whether they may read a run's data.
  */
-import { canonicalRowFilter } from "@quackui/query";
+import { canonicalColumnAccess, canonicalRowFilter } from "@quackui/query";
 import {
+  ALL_COLUMNS,
+  type ColumnAccess,
+  type ColumnRef,
   type ModelDefinition,
   type RowCondition,
   type RowFilter,
@@ -13,6 +16,7 @@ import {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { parseJson } from "../sources/repo.ts";
+import { type LevelRow, levelsQuery } from "./columns.ts";
 import { type Actor, isAdmin, loadActor, reportLevel, VIEW } from "./index.ts";
 
 export type RowAccess = {
@@ -21,6 +25,8 @@ export type RowAccess = {
   scope: RowScope;
   /** Canonical (D6): it feeds the compiler, the cache key and the access key. */
   filter: RowFilter;
+  /** The columns of this version the user doesn't have in full (canonical). */
+  columns: ColumnAccess;
   accessKey: string;
 };
 
@@ -90,6 +96,34 @@ function securityIdentity(snapshot: ModelSnapshot, rules: RuleRow[]) {
   };
 }
 
+/**
+ * Column access in a version's aliases, for the compiler, and by source, for the access key. A
+ * source bound under two aliases is limited under both.
+ */
+function columnAccessOf(user: Actor, levels: LevelRow[], bindings: ModelSnapshot["bindings"]) {
+  if (isAdmin(user)) return { columns: ALL_COLUMNS, withheld: [] };
+  const limited = levels.filter((l) => l.level !== "full");
+  const refs = (level: LevelRow["level"]): ColumnRef[] =>
+    limited
+      .filter((l) => l.level === level)
+      .flatMap((l) =>
+        bindings
+          .filter((b) => b.source_id.toLowerCase() === l.source_id.toLowerCase())
+          .map((b) => ({
+            alias: b.alias,
+            schema: l.schema_name,
+            table: l.table_name,
+            column: l.column_name,
+          })),
+      );
+  return {
+    columns: canonicalColumnAccess({ hidden: refs(null), masked: refs("masked") }),
+    withheld: sorted(
+      limited.map((l) => [l.source_id, l.schema_name, l.table_name, l.column_name, l.level]),
+    ),
+  };
+}
+
 /** Row access of a user against one model snapshot; throws when the user is unknown. */
 export async function rowAccessFor(
   sql: SQL,
@@ -97,9 +131,17 @@ export async function rowAccessFor(
   modelId: string,
   snapshot: ModelSnapshot,
 ): Promise<RowAccess> {
+  // Runs may hold data of a source the model no longer has, so every version's sources count.
+  const everBound = sql`SELECT source_id FROM model_version_sources WHERE model_id = ${modelId}`;
   // Settings, rules and memberships come from one statement, so one snapshot: a rule change and
   // a membership change between separate reads can't combine into a scope the user never held.
-  const [row]: { settings: unknown; rules: unknown; groups: unknown }[] = await sql`
+  const [row]: {
+    settings: unknown;
+    rules: unknown;
+    groups: unknown;
+    levels: unknown;
+    revisions: unknown;
+  }[] = await sql`
     SELECT
       (SELECT json_build_object('enabled', s.enabled, 'open_tables', s.open_tables,
          'policy_revision', s.policy_revision)
@@ -109,7 +151,12 @@ export async function rowAccessFor(
        FROM model_row_rules r WHERE r.model_id = ${modelId}) AS rules,
       (SELECT coalesce(json_agg(g.id), '[]'::json) FROM (
          SELECT id FROM groups WHERE builtin
-         UNION SELECT group_id FROM group_members WHERE user_id = ${user.id}) g) AS groups`;
+         UNION SELECT group_id FROM group_members WHERE user_id = ${user.id}) g) AS groups,
+      (SELECT coalesce(json_agg(l), '[]'::json) FROM (${levelsQuery(sql, user.id, everBound)}) l)
+        AS levels,
+      (SELECT coalesce(json_agg(json_build_array(s.id, s.column_policy_revision) ORDER BY s.id),
+         '[]'::json)
+       FROM sources s WHERE s.column_policy_revision > 0 AND s.id IN (${everBound})) AS revisions`;
   const raw = parseJson<{ enabled: boolean; open_tables: unknown; policy_revision: number }>(
     row?.settings,
   );
@@ -134,13 +181,22 @@ export async function rowAccessFor(
   }
   const scope: RowScope =
     filter.kind === "unrestricted" ? "unrestricted" : filter.kind === "none" ? "none" : "limited";
-  const accessKey =
+  const { columns, withheld } = columnAccessOf(
+    user,
+    (parseJson<LevelRow[]>(row?.levels) ?? []) as LevelRow[],
+    snapshot.bindings,
+  );
+  const revisions = (parseJson<[string, number][]>(row?.revisions) ?? []) as [string, number][];
+  const rowKey =
     settings.revision === 0
       ? unsecuredKey(modelId)
       : sha256(
           JSON.stringify([modelId, filter, settings.revision, securityIdentity(snapshot, rules)]),
         );
-  return { restricted: settings.enabled, scope, filter, accessKey };
+  const accessKey = revisions.length
+    ? sha256(JSON.stringify(["columns", rowKey, withheld, revisions]))
+    : rowKey;
+  return { restricted: settings.enabled, scope, filter, columns, accessKey };
 }
 
 /** The snapshot of a model version (default: current); null when it doesn't exist. */

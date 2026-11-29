@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ALL_COLUMNS,
   type Calculation,
   type QuerySpecInput,
   QuerySpecSchema,
@@ -41,6 +42,7 @@ const problems = (f: Fixture, input: QuerySpecInput, rowFilter: RowFilter = UNRE
   const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), {
     maxRows: 100,
     rowFilter,
+    columns: ALL_COLUMNS,
   });
   return "problems" in out ? out.problems : "refusal" in out ? out.refusal.code : [];
 };
@@ -272,7 +274,7 @@ describe("checks", () => {
         dimensions: ["mc:x"],
         calculations: [{ ...shadowModel, id: "rc:x" }],
       }),
-      { maxRows: 10, rowFilter: UNRESTRICTED },
+      { maxRows: 10, rowFilter: UNRESTRICTED, columns: ALL_COLUMNS },
     );
     expect("compiled" in out).toBe(true);
   });
@@ -326,7 +328,7 @@ describe("checks", () => {
       f.def,
       catalogs,
       QuerySpecSchema.parse({ dimensions: [c.id], calculations: [c] }),
-      { maxRows: 10, rowFilter: UNRESTRICTED },
+      { maxRows: 10, rowFilter: UNRESTRICTED, columns: ALL_COLUMNS },
     );
     expect("problems" in out && out.problems.map((p) => p.code)).toContain("missing_column");
   });

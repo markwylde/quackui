@@ -210,13 +210,13 @@ export function DestinationsNotice({
   return null;
 }
 
-/** What row security means for who gets data. */
+/** What row and column security mean for who gets data. */
 export function RestrictedNotice({ conditional }: { conditional: boolean }) {
   return (
-    <Alert tone="warning" title="Row security is on for this model">
+    <Alert tone="warning" title="This model’s data is restricted">
       {conditional
-        ? "Only recipients who are QuackUI users with access to the same rows get alert messages. Slack, webhooks and everyone else get nothing."
-        : "Only recipients who are QuackUI users with access to the same rows get files and data. Slack, webhooks and everyone else get a link only."}
+        ? "Only recipients who are QuackUI users with the same data access get alert messages. Slack, webhooks and everyone else get nothing."
+        : "Only recipients who are QuackUI users with the same data access get files and data. Slack, webhooks and everyone else get a link only."}
     </Alert>
   );
 }

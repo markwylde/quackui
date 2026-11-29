@@ -1,7 +1,7 @@
 /** Render a plan to DuckDB SQL. Identifiers are quoted; every value is a parameter. */
 import { kindOfType } from "@quackui/catalog/validate";
 import type { Expr } from "@quackui/formula";
-import { type Dimension, type FilterValue, refKey } from "@quackui/shared";
+import { columnKey, type Dimension, type FilterValue, MASK, refKey } from "@quackui/shared";
 import type { Pass, Plan } from "./plan.ts";
 import {
   columnType,
@@ -19,11 +19,16 @@ export type CompiledColumn = {
   label: string;
   role: "dimension" | "measure";
   kind: Kind;
+  masked?: true;
 };
 
 export type Compiled = {
   sql: string;
   params: FilterValue[];
+  /** `params` as shown to the caller: values of row rules on columns withheld from them aren't. */
+  shownParams: FilterValue[];
+  /** `sql` as shown to the caller: without row rules on columns withheld from them. */
+  shownSql: string;
   columns: CompiledColumn[];
   /** The most rows to return; the query reads one more to tell whether it was cut. */
   limit: number;
@@ -39,13 +44,35 @@ const isTimestamp = (type: string | null) => !!type && /^(TIMESTAMP|DATETIME)/i.
 export class Params {
   values: FilterValue[] = [];
   private index = new Map<string, number>();
+  private secret = new Set<number>();
+  private withholding = false;
+  /** Values added by `fn` are never shown, nor shared with ones that are. */
+  withheld<T>(fn: () => T): T {
+    this.withholding = true;
+    try {
+      return fn();
+    } finally {
+      this.withholding = false;
+    }
+  }
+  /** Predicates that name a withheld column; their parameters are theirs alone. */
+  readonly redacted = new Set<string>();
+  shownSql(sql: string): string {
+    let out = sql;
+    for (const r of this.redacted) out = out.replaceAll(r, "TRUE /* row security */");
+    return out;
+  }
+  get shown(): FilterValue[] {
+    return this.values.map((v, i) => (this.secret.has(i + 1) ? MASK : v));
+  }
   add(v: FilterValue): string {
-    const key = JSON.stringify(v);
+    const key = JSON.stringify([this.withholding, v]);
     let i = this.index.get(key);
     if (i === undefined) {
       this.values.push(v);
       i = this.values.length;
       this.index.set(key, i);
+      if (this.withholding) this.secret.add(i);
     }
     return `$${i}`;
   }
@@ -258,6 +285,23 @@ const asKind = (sql: string, kind: Kind) =>
         ? `CAST(${sql} AS VARCHAR)`
         : sql;
 
+const SQL_TYPE: Record<Kind, string> = {
+  text: "VARCHAR",
+  number: "DOUBLE",
+  date: "DATE",
+  boolean: "BOOLEAN",
+};
+/** Stands for a value the caller may not see. */
+const maskedSql = (kind: Kind) => `CAST(NULL AS ${SQL_TYPE[kind]})`;
+
+/** The kind of a pass measure's values. */
+const passKind = (m: QMeasure, catalogs: Plan["catalogs"]): Kind =>
+  m.exprKind
+    ? m.aggregation === "min" || m.aggregation === "max"
+      ? m.exprKind
+      : "number"
+    : measureKind(m, catalogs);
+
 function aggregate(m: QMeasure, arg: string): string {
   switch (m.aggregation) {
     case "count":
@@ -296,7 +340,8 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
       }),
       kind,
     );
-  const dimExpr = (d: QDim) => (d.expr ? rowExpr(d.expr, d.kind) : physical(d));
+  const dimExpr = (d: QDim) =>
+    d.masked ? maskedSql(d.kind) : d.expr ? rowExpr(d.expr, d.kind) : physical(d);
   const from = [`FROM ${table(pass.root)} t0`];
   for (const j of pass.joins) {
     const on = j.from.columns
@@ -319,9 +364,13 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
   if (plan.row.kind === "none") where.push("FALSE");
   else if (plan.row.kind === "anyOf") {
     const rules = plan.row.rules.map((rule) => {
-      const conds = rule.map(({ dim, values }) =>
-        dimFilter(dim, { field: dim.id, op: "in", values }),
-      );
+      const conds = rule.map(({ dim, values }) => {
+        const predicate = () => dimFilter(dim, { field: dim.id, op: "in", values });
+        if (!plan.withheld.has(columnKey(dim.table, dim.column))) return predicate();
+        const secret = p.withheld(predicate);
+        p.redacted.add(secret);
+        return secret;
+      });
       return conds.length === 1 ? (conds[0] as string) : `(${conds.join(" AND ")})`;
     });
     where.push(rules.length === 1 ? (rules[0] as string) : `(${rules.join(" OR ")})`);
@@ -341,7 +390,8 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
         : "*";
   if (!pass.latestOver) {
     const aggs = pass.measures.map(
-      ({ index, measure }) => `${aggregate(measure, argOf(measure))} AS m${index}`,
+      ({ index, measure }) =>
+        `${measure.masked ? `max(${maskedSql(passKind(measure, plan.catalogs))})` : aggregate(measure, argOf(measure))} AS m${index}`,
     );
     return `SELECT ${[...dims, ...aggs].join(", ")}\n  ${from.join("\n  ")}${whereSql}${groupBy}`;
   }
@@ -403,8 +453,9 @@ export function render(plan: Plan): Compiled {
   const passCol = (k: number) => {
     const at = passOf.get(k) as number;
     const sql = `p${at}.m${k}`;
-    const agg = (measures[k] as QMeasure).aggregation;
+    const { aggregation: agg, masked } = measures[k] as QMeasure;
     return partitionOnly &&
+      !masked &&
       !plan.passes[at]?.latestOver &&
       (agg === "count" || agg === "count_distinct")
       ? `coalesce(${sql}, 0)`
@@ -412,6 +463,7 @@ export function render(plan: Plan): Compiled {
   };
   const outputSql = plan.resolved.outputs.map((o) => {
     if (o.kind === "plain") return passCol(o.leaf);
+    if (o.masked) return maskedSql(o.calcKind);
     const sql = exprSql(o.expr, p, (x) => {
       if (x.t !== "leaf") throw new Error("A row reference can't appear in a measure expression");
       return asKind(passCol(o.leaves.get(x.key) as number), x.kind);
@@ -471,24 +523,38 @@ export function render(plan: Plan): Compiled {
     .join("\n");
 
   const columns: CompiledColumn[] = [
-    ...dims.map((d) => ({ id: d.id, label: d.label, role: "dimension" as const, kind: d.kind })),
+    ...dims.map((d) => ({
+      id: d.id,
+      label: d.label,
+      role: "dimension" as const,
+      kind: d.kind,
+      ...(d.masked ? { masked: true as const } : {}),
+    })),
     ...plan.resolved.outputs.map((o, k) => {
       const id = plan.spec.measures[k] as string;
       if (o.kind === "calc")
-        return { id, label: o.label, role: "measure" as const, kind: o.calcKind };
+        return {
+          id,
+          label: o.label,
+          role: "measure" as const,
+          kind: o.calcKind,
+          ...(o.masked ? { masked: true as const } : {}),
+        };
       const m = measures[o.leaf] as QMeasure;
-      const ordered = m.aggregation === "min" || m.aggregation === "max";
       return {
         id,
         label: m.label,
         role: "measure" as const,
-        kind: m.exprKind ? (ordered ? m.exprKind : "number") : measureKind(m, plan.catalogs),
+        kind: passKind(m, plan.catalogs),
+        ...(m.masked ? { masked: true as const } : {}),
       };
     }),
   ];
   return {
     sql,
     params: p.values,
+    shownParams: p.shown,
+    shownSql: p.shownSql(sql),
     columns,
     limit: plan.spec.limit,
     ...(partition === undefined

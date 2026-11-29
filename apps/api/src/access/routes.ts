@@ -19,6 +19,7 @@ import { changesOf, listChanges } from "../audit/record.ts";
 import { LOCKS } from "../db.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { UUID_RE } from "../sources/repo.ts";
+import { bumpColumnPoliciesOf } from "./columns.ts";
 import {
   type Actor,
   EDIT,
@@ -344,15 +345,19 @@ export function accessRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         const g = await loadGroup(sql, id);
         if (g.builtin) throw builtinGroup();
-        // Memberships, grants and row rules go with it. Losing a rule only
+        // Memberships, grants, row rules and column grants go with it. Losing a rule only
         // narrows a union, so no one gains rows; the revision still changes for each model.
         await sql.begin(async (tx) => {
+          await lockRowSecurity(tx);
           // Locked first, so nothing new can refer to it.
           const [cur]: { name: string }[] = await tx`
             SELECT name::text AS name FROM groups WHERE id = ${id} FOR UPDATE`;
           // Deleted here rather than by the cascade, so the counts are what this really removed.
           const rules: { model_id: string }[] = await tx`
             DELETE FROM model_row_rules WHERE group_id = ${id} RETURNING model_id`;
+          await bumpColumnPoliciesOf(tx, id);
+          const columnGrants = await tx`
+            DELETE FROM column_grants WHERE group_id = ${id} RETURNING 1`;
           const modelGrants = await tx`
             DELETE FROM model_grants WHERE group_id = ${id} RETURNING 1`;
           const folderGrants = await tx`
@@ -368,6 +373,7 @@ export function accessRoutes(handler: Handler) {
                 folderGrants: folderGrants.length,
                 modelGrants: modelGrants.length,
                 rowRules: rules.length,
+                columnGrants: columnGrants.length,
               },
             });
           for (const m of rules) await bumpRevision(tx, m.model_id, ctx.user?.id ?? null);

@@ -15,6 +15,7 @@ export const GROUPS_KEY = ["groups"] as const;
 export const groupKey = (id: string) => ["groups", id] as const;
 export const modelGrantsKey = (id: string) => ["model", id, "grants"] as const;
 export const rowSecurityKey = (id: string) => ["model", id, "row-security"] as const;
+export const columnSecurityKey = (sourceId: string) => ["column-security", sourceId] as const;
 export const DESTINATIONS_KEY = ["destinations"] as const;
 export const AUDIT_KEY = ["audit"] as const;
 export const AUDIT_SETTINGS_KEY = ["audit-settings"] as const;

@@ -102,6 +102,7 @@ export function useDimensionValues(modelId: string, field: string, enabled: bool
       return {
         values: r.rows.map((row) => row[0] ?? null).filter((v): v is FilterValue => v !== null),
         more: r.truncated,
+        masked: !!r.columns[0]?.masked,
       };
     },
   });
@@ -150,6 +151,12 @@ export function ValuesInput({
         timeZone={timeZone}
         onChange={(token) => onChange(token ? [token] : [])}
       />
+    );
+  if (fromList && opts.data?.masked)
+    return (
+      <p className="text-xs text-fg-3">
+        Values of {field.label} are masked for you, so it can’t be used in a filter.
+      </p>
     );
   if (fromList) {
     const all = field.kind === "boolean" ? [true, false] : (opts.data?.values ?? []);

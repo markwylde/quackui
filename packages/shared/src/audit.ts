@@ -19,6 +19,7 @@ export const AUDIT_ACTIONS = {
     "model.row_security",
     "model.row_rule_save",
     "model.row_rule_delete",
+    "source.column_security",
   ],
   edit: [
     "report.create",

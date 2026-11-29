@@ -369,7 +369,8 @@ export function tableFormatter(
 ): CellFormatter | null {
   const i = result.columns.findIndex((c) => c.id === settings.field);
   const kind = result.columns[i]?.kind;
-  if (!kind) return null;
+  // A masked value meets no rule: it isn't known.
+  if (!kind || result.columns[i]?.masked) return null;
   return cellFormatter(settings.conditional, kind, () => column(result, i), settings.format);
 }
 
@@ -400,7 +401,8 @@ export function crosstabFormatters(
   return block.measures.map((m) => {
     const i = at.get(m);
     const kind = i === undefined ? undefined : main.columns[i]?.kind;
-    if (i === undefined || !kind || !Object.hasOwn(formats, m)) return null;
+    if (i === undefined || !kind || main.columns[i]?.masked || !Object.hasOwn(formats, m))
+      return null;
     return cellFormatter(formats[m], kind, () => shown(i));
   });
 }

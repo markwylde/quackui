@@ -1,4 +1,4 @@
-import { type PartResults, tabBlocks, tabOrFirst, tabSections } from "@quackui/report";
+import { hasMasked, type PartResults, tabBlocks, tabOrFirst, tabSections } from "@quackui/report";
 import {
   type Block,
   type DataBlock,
@@ -48,7 +48,7 @@ import { PeriodDates } from "@/components/report/periods";
 import { formatValue } from "@/components/report/results";
 import { SectionList } from "@/components/report/Sections";
 import { TabBar } from "@/components/report/TabBar";
-import { RunDataWithheld } from "@/components/rows/notices";
+import { ColumnScopeNotice, RunDataWithheld } from "@/components/rows/notices";
 import {
   dateTime,
   formatDuration,
@@ -800,6 +800,9 @@ export function RunDocument() {
         {r.dataWithheld && (
           <RunDataWithheld onRunNow={again.isPending ? undefined : () => again.mutate()} />
         )}
+        <ColumnScopeNotice
+          limited={hasMasked((results.data ?? []).map((x) => x.result ?? undefined))}
+        />
         {answers.length > 0 && (
           <dl aria-label="Prompt answers" className="flex flex-wrap gap-2">
             {answers.map(([pid, v]) => (

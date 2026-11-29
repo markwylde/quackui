@@ -1,6 +1,12 @@
 import { realpath, stat } from "node:fs/promises";
 import { isContained, type SourceCatalogs, validate } from "@quackui/catalog";
-import { type Compiled, compile, ENGINE_VERSION, type NormalisedSpec } from "@quackui/query";
+import {
+  type Compiled,
+  compile,
+  ENGINE_VERSION,
+  type NormalisedSpec,
+  visibleModel,
+} from "@quackui/query";
 import type {
   FilterValue,
   ModelDefinition,
@@ -33,10 +39,15 @@ type Binding = { alias: string; source_id: string; saved_fp: string };
 export type Loaded = {
   modelId: string;
   version: number;
+  /** The part of the definition the acting user may see. */
   definition: ModelDefinition;
+  /** The whole definition: for compiling only. */
+  full: ModelDefinition;
+  /** Fields of `definition` whose values are masked for the acting user. */
+  masked: ReadonlySet<string>;
   catalogs: SourceCatalogs;
   sources: { alias: string; row: SourceWithCatalogRow; path: string; roots: string[] }[];
-  /** The acting user's row access, resolved once with the version so all parts agree (D8). */
+  /** The acting user's row and column access, resolved once with the version so all parts agree (D8). */
   rows: RowAccess;
 };
 
@@ -195,6 +206,7 @@ const BLOCK_ERRORS = new Set([
   "query_too_large",
   "row_security_unreachable",
   "row_security_invalid",
+  "column_masked",
 ]);
 
 /** Errors that fail only their own query of a batch; any other aborts the whole batch. */
@@ -301,21 +313,24 @@ export class QueryService {
       throw new HttpError(409, "model_needs_review", "The model needs review: a source changed", {
         changes,
       });
-    const definition = parseJson<ModelDefinition>(v?.definition) as ModelDefinition;
-    const problems = validate(definition, catalogs).filter((p) => p.code !== "unreviewed");
-    if (problems.length)
+    const full = parseJson<ModelDefinition>(v?.definition) as ModelDefinition;
+    const access = await rowAccessFor(this.sql, as, modelId, {
+      definition: full,
+      bindings: bindings.map((b) => ({ alias: b.alias, source_id: b.source_id })),
+    });
+    signal?.throwIfAborted();
+    const { definition, masked } = visibleModel(full, access.columns);
+    const check = (def: ModelDefinition) =>
+      validate(def, catalogs).filter((p) => p.code !== "unreviewed");
+    if (check(full).length)
       throw new HttpError(
         409,
         "model_needs_review",
         "The model needs review: it no longer matches its sources",
-        { changes: [], problems },
+        // Problems of fields hidden from the caller aren't named.
+        { changes: [], problems: check(definition) },
       );
-    const access = await rowAccessFor(this.sql, as, modelId, {
-      definition,
-      bindings: bindings.map((b) => ({ alias: b.alias, source_id: b.source_id })),
-    });
-    signal?.throwIfAborted();
-    return { modelId, version, definition, catalogs, sources, rows: access };
+    return { modelId, version, definition, full, masked, catalogs, sources, rows: access };
   }
 
   /** `asOf` is the instant periods resolve from; internal callers only (runs). */
@@ -324,10 +339,11 @@ export class QueryService {
     spec: QuerySpec,
     asOf: Date = new Date(),
   ): { compiled: Compiled; spec: NormalisedSpec; resolvedPeriods: ResolvedPeriod[] } {
-    const out = compile(loaded.definition, loaded.catalogs, spec, {
+    const out = compile(loaded.full, loaded.catalogs, spec, {
       maxRows: this.config.maxRows,
       asOf,
       rowFilter: loaded.rows.filter,
+      columns: loaded.rows.columns,
     });
     if ("problems" in out) throw invalidQuery(out.problems);
     if ("refusal" in out) throw new HttpError(403, out.refusal.code, out.refusal.message);
@@ -340,8 +356,8 @@ export class QueryService {
     const loaded = await this.load(actor, modelId);
     const { compiled, resolvedPeriods } = this.compile(loaded, spec);
     return {
-      sql: compiled.sql,
-      params: compiled.params,
+      sql: compiled.shownSql,
+      params: compiled.shownParams,
       modelVersion: loaded.version,
       ...periodsOf(resolvedPeriods),
       ...scopeOf(loaded),
@@ -380,6 +396,7 @@ export class QueryService {
         normalised,
         normalised.limit,
         loaded.rows.filter,
+        loaded.rows.columns,
         [...files].sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
       ]),
     );
@@ -606,8 +623,8 @@ export class QueryService {
       rowCount: rows.length,
       truncated,
       ...(limitedPartitions ? { limitedPartitions } : {}),
-      sql: compiled.sql,
-      params: compiled.params,
+      sql: compiled.shownSql,
+      params: compiled.shownParams,
       durationMs: Math.round(performance.now() - started),
       cached: false,
       modelVersion: loaded.version,
@@ -632,8 +649,8 @@ export class QueryService {
   } {
     const { compiled, resolvedPeriods } = this.compile(loaded, spec, asOf);
     return {
-      sql: compiled.sql,
-      params: compiled.params,
+      sql: compiled.shownSql,
+      params: compiled.shownParams,
       resolvedPeriods,
       run: async (signal) => ({
         ...(await this.execute(loaded, compiled, signal)),

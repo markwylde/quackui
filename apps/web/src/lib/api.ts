@@ -8,6 +8,8 @@ import {
   CHART_WRITE_VERSION,
   type ChangePasswordRequest,
   CLIENT_WRITE_FEATURES,
+  ColumnPreviewResponseSchema,
+  ColumnSecurityResponseSchema,
   type CreateFolderRequest,
   type CreateModelRequest,
   type CreateReportRequest,
@@ -44,6 +46,7 @@ import {
   PrivateFolderListResponseSchema,
   type Problem,
   type PutAuditSettingsRequest,
+  type PutColumnSecurityRequest,
   type PutFolderGrantsRequest,
   type PutRowRuleRequest,
   type PutRowSecurityRequest,
@@ -371,6 +374,18 @@ export const api = {
     request(
       `/api/models/${id}/row-security/preview?userId=${encodeURIComponent(userId)}`,
       RowPreviewResponseSchema,
+    ),
+  columnSecurity: (sourceId: string) =>
+    request(`/api/sources/${sourceId}/column-security`, ColumnSecurityResponseSchema),
+  setColumnSecurity: (sourceId: string, body: PutColumnSecurityRequest) =>
+    request(`/api/sources/${sourceId}/column-security`, ColumnSecurityResponseSchema, {
+      method: "PUT",
+      body,
+    }),
+  columnPreview: (sourceId: string, userId: string) =>
+    request(
+      `/api/sources/${sourceId}/column-security/preview?userId=${encodeURIComponent(userId)}`,
+      ColumnPreviewResponseSchema,
     ),
 
   listGroups: async () => (await request("/api/groups", GroupListResponseSchema)).groups,

@@ -1,12 +1,13 @@
 /** Splitting a sectioned tab's partitioned results into sections. Pure; shared by every drawer. */
-import type {
-  DataBlock,
-  QueryResult,
-  ReportDefinition,
-  ReportTab,
-  ResultValue,
-  RunPart,
-  TabSection,
+import {
+  type DataBlock,
+  MASK,
+  type QueryResult,
+  type ReportDefinition,
+  type ReportTab,
+  type ResultValue,
+  type RunPart,
+  type TabSection,
 } from "@quackui/shared";
 import { returnedRows } from "./alerts.ts";
 import { valueLabel } from "./chart.ts";
@@ -34,6 +35,10 @@ export const sectionOf = (
 const columnOf = (result: QueryResult, field: string) =>
   result.columns.findIndex((c) => c.id === field);
 
+/** A row's section: masked values are one section, shown as dots. */
+const valueAt = (result: QueryResult, row: ResultValue[], at: number): ResultValue =>
+  result.columns[at]?.masked ? MASK : (row[at] ?? null);
+
 /** Every section value in the main results of a tab's blocks, in section order, empty last. */
 export function sectionValues(
   section: TabSection,
@@ -45,7 +50,7 @@ export function sectionValues(
     const at = columnOf(main, section.field);
     if (at < 0) continue;
     for (const row of main.rows) {
-      const value = row[at] ?? null;
+      const value = valueAt(main, row, at);
       values.set(sectionKey(value), value);
     }
   }
@@ -69,13 +74,15 @@ function splitResult(
   const without = (row: ResultValue[]) => row.filter((_, i) => i !== at);
   if (at >= 0)
     for (const row of result.rows) {
-      const key = sectionKey(row[at] ?? null);
+      const key = sectionKey(valueAt(result, row, at));
       const list = groups.get(key) ?? [];
       list.push(keepColumn ? row : without(row));
       groups.set(key, list);
     }
   const columns = at < 0 || keepColumn ? result.columns : result.columns.filter((_, i) => i !== at);
-  const limited = new Set(result.limitedPartitions?.map(sectionKey));
+  const limited = new Set(
+    result.limitedPartitions?.map((v) => sectionKey(result.columns[at]?.masked ? MASK : v)),
+  );
   return (value) => {
     const rows = groups.get(sectionKey(value)) ?? [];
     return {

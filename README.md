@@ -97,11 +97,42 @@ filtered on the server; admins are not restricted.
   that groups can use reads the same table of the same source, QuackUI asks an admin to
   acknowledge the overlap before turning security on, granting use or saving the model. A copy of
   the same data in another DuckDB file or source is **not** detected.
-- **Not covered:** column-level security or masking, protection from admins or anyone with access
+- **Not covered:** protection from admins or anyone with access
   to the DuckDB files, and inference from aggregates over the rows you may see.
 
 Row security adds a database migration. Rolling QuackUI back to a version without it would show
 every row to everyone who can use a secured model: before any rollback, remove model use from
+restricted groups, and back up Postgres before upgrading.
+
+### Column security
+
+Admins can hide or mask columns of a source per group: open a model and choose **Column security**
+on the ribbon. A protection covers the column in **every** model over the source, and every field
+that reads it. Admins always see everything.
+
+- **Levels.** Grant a group **full** or **masked** access to a protected column. A user gets the
+  highest level of their groups, Everyone included; with none, the column is **hidden**.
+- **Hidden** fields don't exist for the user: they aren't in the model, and a query, filter, value
+  list or formula naming one fails as for an unknown field. A report that uses one still opens; that
+  block says it can't be computed. Editors can keep hidden fields a report already has, not add them.
+  Joins and row rules on a hidden column keep working. Join key column names can still be seen.
+- **Masked** fields stay, with every value shown as `•••`, counts and formulas over them included.
+  They can't be used in filters.
+- **Runs, schedules and exports** read columns as the user they run as, and say when some are masked.
+  Run history is shown only to people with the same column access (and to admins). Changing a
+  protection or its grants hides the data of earlier runs from everyone else. An alert on a masked
+  measure is not evaluated.
+- **Deliveries** of a model with a field on a protected column go only to eligible accounts, as with
+  row security.
+- **Renamed columns.** If a protected column disappears from its source, models over it can't be
+  saved until an admin protects the new column and removes the old protection.
+- **Statistics** of protected columns are hidden from users without full access.
+- **Not covered:** views and copies of a column (protect those too), a joined column that holds the
+  same values (the editor warns), protection from admins or anyone with access to the DuckDB files,
+  and inference from other columns, row counts or join results.
+
+Column security adds a database migration. Rolling QuackUI back to a version without it would show
+every column to everyone who can use a model over it: before any rollback, remove model use from
 restricted groups, and back up Postgres before upgrading.
 
 ## Conditional formatting
@@ -227,16 +258,16 @@ expires (after a year at most), and can be revoked there at any time.
 curl -H "Authorization: Bearer $QUACKUI_TOKEN" https://bi.example.com/api/reports
 ```
 
-- A token acts as its owner, with the role, groups and row security they have at each request.
+- A token acts as its owner, with the role, groups, row security and column security they have at each request.
 - It can be limited to scopes. A `write` scope includes the `read` scope of its area.
 
-| Scope                           | Covers                                                             |
-| ------------------------------- | ------------------------------------------------------------------ |
-| `reports:read`, `reports:write` | Reports, folders and images                                        |
-| `data:read`                     | Querying models and exporting reports                              |
-| `runs:read`, `runs:write`       | Runs and their exports, schedules and deliveries                   |
-| `models:read`, `models:write`   | Models and sources                                                 |
-| `admin:read`, `admin:write`     | Groups, permissions, row security, destinations, and listing users |
+| Scope                           | Covers                                                          |
+| ------------------------------- | --------------------------------------------------------------- |
+| `reports:read`, `reports:write` | Reports, folders and images                                     |
+| `data:read`                     | Querying models and exporting reports                           |
+| `runs:read`, `runs:write`       | Runs and their exports, schedules and deliveries                |
+| `models:read`, `models:write`   | Models and sources                                              |
+| `admin:read`, `admin:write`     | Groups, permissions, data security, destinations, listing users |
 
 - No token can manage tokens, passwords, single sign-on links or user accounts. `GET /api/auth/me`
   works with any token.
@@ -256,8 +287,8 @@ whole report as **Excel** (one sheet per data block, plus an Information sheet) 
 Home ribbon. A finished run exports the same way, from the results it stored, without running a
 query. **Print** prints what is on screen with the browser's print dialog.
 
-- Exports hold what you may see: your row security applies, and the file says when your rows are
-  limited.
+- Exports hold what you may see: your row and column security apply, and the file says when your rows
+  are limited or columns masked. Masked values are `•••`.
 - A live export runs the report's queries again, so it can be newer than the screen; the file
   states when its data was computed. Export uses your unsaved changes, prompt answers and drill.
 - Every row the query returns is exported, not only the visible page. A file that holds less (the
@@ -320,8 +351,8 @@ it last. Editing someone else's schedule makes you the owner of its alert and de
 - An address of a QuackUI account gets results only if that account may see the run; otherwise it
   gets a link that needs sign-in. An account linked to single sign-on must also have that address
   verified by the provider.
-- Without row security on the model, any other address, Slack channel or webhook gets results.
-- With row security, only eligible accounts do. Everyone else gets a link, and nothing at all from
+- Without row security on the model, or a field on a protected column, any other address, Slack channel or webhook gets results.
+- With either, only eligible accounts do. Everyone else gets a link, and nothing at all from
   an alert, because its arrival would give the answer away.
 
 **Alerts** watch one number in one block: any row, cell or point can meet the condition. _When it
@@ -335,7 +366,7 @@ attempt and has Retry. Limits are set with `QUACKUI_DELIVERY_*` in [`.env.exampl
 ## Audit log
 
 **File › Audit log** shows admins who did what and when: sign-ins (refused ones too), changes to
-users, API tokens, groups, grants and row security, edits to reports, folders, models, sources, schedules and
+users, API tokens, groups, grants, row and column security, edits to reports, folders, models, sources, schedules and
 destinations, exports, and deliveries. Entries can be filtered and exported as CSV, and the export
 is recorded too.
 

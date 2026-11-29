@@ -217,6 +217,8 @@ export const ModelDetailResponseSchema = z.object({
   problems: z.array(ProblemSchema),
   /** The caller's row scope, present when row security is on for the model. */
   rowScope: RowScopeSchema.optional(),
+  /** Present when some fields are hidden from the caller or masked; hidden ones aren't listed. */
+  columnScope: z.object({ masked: z.array(z.string()) }).optional(),
 });
 export type ModelDetailResponse = z.infer<typeof ModelDetailResponseSchema>;
 

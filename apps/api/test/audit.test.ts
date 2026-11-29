@@ -131,6 +131,7 @@ const RECORDED = [
   "PUT /api/models/:id/row-security",
   "PUT /api/models/:id/row-rules/:groupId",
   "DELETE /api/models/:id/row-rules/:groupId",
+  "PUT /api/sources/:id/column-security",
   "POST /api/models",
   "PUT /api/models/:id",
   "DELETE /api/models/:id",
@@ -495,7 +496,7 @@ describe.skipIf(!hasDb)("audit log", () => {
       expect(await only()).toMatchObject({
         action: "group.delete",
         target_name: `${name} 2`,
-        details: { members: 1, folderGrants: 0, modelGrants: 0, rowRules: 1 },
+        details: { members: 1, folderGrants: 0, modelGrants: 0, rowRules: 1, columnGrants: 0 },
       });
     });
 

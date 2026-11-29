@@ -4,8 +4,9 @@
  */
 import type { DeliveryTrigger } from "@quackui/shared";
 import type { SQL } from "bun";
+import { dataRestricted } from "../access/columns.ts";
 import { canEditSchedules, loadActor } from "../access/index.ts";
-import { canViewRunData, type RunAccessRow, rowSettings } from "../access/rows.ts";
+import { canViewRunData, type RunAccessRow } from "../access/rows.ts";
 import { parseJson } from "../sources/repo.ts";
 import { type DestinationRow, domainAllowed, emailConfigOf } from "./destinations.ts";
 
@@ -109,7 +110,7 @@ export async function authorizeAttempt(
     destination.type === "email"
       ? await recipientAccount(sql, issuer, d.target ?? "", run)
       : "none";
-  const { enabled: restricted } = await rowSettings(sql, run.model_id);
+  const restricted = await dataRestricted(sql, run.model_id);
   const eligible = account === "eligible";
   const conditional = d.trigger === "alert" || d.trigger === "alert_notice";
   // On a secured model the arrival of an alert alone would disclose its outcome.

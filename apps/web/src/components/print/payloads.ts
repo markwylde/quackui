@@ -5,9 +5,11 @@ import {
   blockQueries,
   type DrillState,
   describeContext,
+  hasMasked,
 } from "@quackui/report";
 import {
   type Block,
+  type ExportNotice,
   isDataBlock,
   type ModelDefinition,
   type PromptAnswer,
@@ -53,6 +55,12 @@ export function resultPeriodList(
       for (const p of q?.resolvedPeriods ?? []) seen.set(JSON.stringify([p.field, p.period]), p);
   return [...seen.values()];
 }
+
+/** Says so when results have values masked by column security. */
+const maskNotices = (results: Partial<Record<string, QueryResult>>[]): ExportNotice[] =>
+  hasMasked(results.flatMap((r) => Object.values(r)))
+    ? [{ code: "columns_masked", message: "Some columns are masked by column security" }]
+    : [];
 
 /** The narrowest row scope among results: none, then limited, then unrestricted. */
 export function resultRowScope(
@@ -158,7 +166,7 @@ export function livePrintPayload({
       },
     ),
     periods: resultPeriodList(held),
-    notices: [],
+    notices: maskNotices(held),
     rowScope: resultRowScope(held),
     definition: { ...def, blocks: effective },
     blocks,
@@ -181,7 +189,7 @@ export function runPrintPayload(
     producedAt: run.finishedAt ?? run.startedAt ?? run.queuedAt,
     facts: describeContext(run.definition, run.answers, labels),
     periods: run.resolvedPeriods ?? resultPeriodList(held),
-    notices: [],
+    notices: maskNotices(held),
     rowScope: resultRowScope(held),
     definition: run.definition,
     blocks,
