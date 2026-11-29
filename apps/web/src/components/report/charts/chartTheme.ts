@@ -12,6 +12,8 @@ const axis = {
   minorSplitLine: { lineStyle: { color: grid } },
   splitArea: { areaStyle: { color: ["transparent", "rgba(255,255,255,0.03)"] } },
 };
+/** Dimmer than any series colour, for legend entries turned off. */
+const inactive = "#6b665f";
 const label = { color: text };
 const separated = { itemStyle: { borderColor: surface } };
 /** Labels inside a mark. The halo takes the mark's colour, so a pattern doesn't cross the text. */
@@ -20,13 +22,15 @@ const inside = {
   textBorderColor: "inherit",
   textBorderWidth: 3,
 };
-/** Labels that can spill from a mark onto the surface: light, outlined in ink, so both are legible. */
+/** Labels that can sit on a mark or on the surface: light, outlined in ink, so both are legible. */
 const spilling = { color: strong, textBorderColor: ink, textBorderWidth: 3 };
+const outlined = { ...spilling, color: text };
+const picked = { label: { color: ink, textBorderWidth: 0 }, itemStyle: { areaColor: "#f2cf57" } };
 const land = {
   itemStyle: { areaColor: grid, borderColor: boundary },
-  label,
-  emphasis: { label: { color: ink }, itemStyle: { areaColor: "#f2cf57" } },
-  select: { label: { color: ink }, itemStyle: { areaColor: "#f2cf57" } },
+  label: outlined,
+  emphasis: picked,
+  select: picked,
 };
 const matrixAxis = {
   label,
@@ -45,8 +49,8 @@ export const darkChartTheme = {
   title: { textStyle: { color: strong }, subtextStyle: { color: text } },
   legend: {
     textStyle: { color: text },
-    inactiveColor: boundary,
-    inactiveBorderColor: boundary,
+    inactiveColor: inactive,
+    inactiveBorderColor: inactive,
     pageTextStyle: { color: text },
     pageIconColor: text,
     pageIconInactiveColor: grid,
@@ -57,10 +61,10 @@ export const darkChartTheme = {
     borderColor: boundary,
     defaultBorderColor: boundary,
     textStyle: { color: strong },
+    axisPointer: { crossStyle: { color: boundary } },
   },
   axisPointer: {
     lineStyle: { color: boundary },
-    crossStyle: { color: boundary },
     shadowStyle: { color: "rgba(255,255,255,0.08)" },
     label: { color: ink, backgroundColor: text },
   },
@@ -68,7 +72,7 @@ export const darkChartTheme = {
   valueAxis: axis,
   timeAxis: axis,
   logAxis: axis,
-  radar: { ...axis, axisName: { color: text }, axisLine: { lineStyle: { color: grid } } },
+  radar: { ...axis, axisName: { color: text } },
   toolbox: {
     iconStyle: { borderColor: text },
     emphasis: { iconStyle: { borderColor: strong, textFill: strong } },
@@ -135,15 +139,17 @@ export const darkChartTheme = {
     backgroundStyle: { borderColor: boundary },
     body: { itemStyle: { borderColor: grid } },
   },
-  // ECharts fills hollow points with white.
-  line: { symbol: "circle" },
-  pie: { ...separated, label, labelLine: { lineStyle: { color: boundary } } },
-  funnel: { ...separated, label: { color: text, textBorderWidth: 0 } },
+  bar: { label: spilling },
+  pictorialBar: { label: spilling },
+  heatmap: { label: spilling },
+  pie: { ...separated, label: outlined, labelLine: { lineStyle: { color: boundary } } },
+  funnel: { ...separated, label: outlined },
   sunburst: { ...separated, label: spilling },
   treemap: {
     ...separated,
     label: inside,
-    upperLabel: { color: ink },
+    // ECharts fills the parent band with the border colour.
+    upperLabel: { color: text },
     breadcrumb: {
       itemStyle: { color: raised, borderColor: boundary, textStyle: { color: strong } },
       emphasis: { itemStyle: { color: grid, textStyle: { color: strong } } },
@@ -152,7 +158,7 @@ export const darkChartTheme = {
   gauge: {
     title: { color: text },
     detail: { color: strong },
-    axisLine: { lineStyle: { color: [[1, grid]] } },
+    axisLine: { lineStyle: { color: [[1, boundary]] } },
     axisTick: { lineStyle: { color: boundary } },
     splitLine: { lineStyle: { color: boundary } },
     axisLabel: { color: text },
@@ -160,7 +166,7 @@ export const darkChartTheme = {
   },
   boxplot: { itemStyle: { color: raised } },
   tree: { label, lineStyle: { color: boundary } },
-  graph: { label, lineStyle: { color: boundary } },
+  graph: { label: outlined, lineStyle: { color: boundary } },
   sankey: { label, lineStyle: { color: boundary, opacity: 0.2 } },
   chord: { label },
   themeRiver: { label: spilling },

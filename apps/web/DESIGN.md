@@ -295,7 +295,7 @@ The stone, red, emerald, amber and sky Tailwind scales are remapped under `.dark
 
 ### Charts
 
-In dark, charts draw on the surface (#1f1d1a) with fg-3 text, fg-muted axes and outlines, and stone-200 gridlines; marks are separated by the surface colour, never white. Labels inside marks are canvas ink with a halo in the mark's colour; labels that can run past their mark are fg with an ink outline. `chartTheme.ts` sets this for every preset under the author's own options. Legacy keeps its order and hue families, with lighter colours where it would fall below 4.5:1. `dark-contrast.test.ts` holds these and the token pairs to WCAG 2.2 AA; add new pairs there.
+In dark, charts draw on the surface (#1f1d1a) with fg-3 text, fg-muted axes and outlines, and stone-200 gridlines; marks are separated by the surface colour, never white. Treemap labels are canvas ink with a halo in the tile's colour; other labels that can sit on a mark are fg with an ink outline. `chartTheme.ts` sets this for every preset under the author's own options. Legacy keeps its order and hue families, with lighter colours where it would fall below 4.5:1. `dark-contrast.test.ts` holds these and the token pairs to WCAG 2.2 AA; add new pairs there.
 
 ### Named Rules
 

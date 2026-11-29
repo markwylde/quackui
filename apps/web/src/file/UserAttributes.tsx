@@ -180,7 +180,7 @@ function ValuesDialog({
             rows={4}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            className="min-h-14 w-full border border-line bg-surface px-2 py-1 font-mono text-xs"
+            className="min-h-14 w-full border border-line bg-surface dark:border-field px-2 py-1 font-mono text-xs"
           />
         </Field>
         <DialogActions>

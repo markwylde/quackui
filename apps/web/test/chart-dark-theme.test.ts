@@ -55,7 +55,7 @@ test("a Legacy funnel's legend and labels are light, with no white halo or borde
   const svg = draw(funnel);
   expect(textOf(svg, "Germany")).toContain(`fill="${CHART_DARK.text}"`);
   expect(textOf(svg, "at Germany")).toContain(`fill="${CHART_DARK.text}"`);
-  expect(textOf(svg, "at Germany")).not.toContain("stroke=");
+  expect(textOf(svg, "at Germany")).toContain(`stroke="${CHART_DARK.ink}"`);
   expect(svg).not.toMatch(/(stroke|fill)="(#fff|#ffffff|rgb\(255,255,255\))"/i);
 });
 
@@ -106,7 +106,9 @@ test("heatmap cells have an outline, whatever their ramp colour", () => {
       ),
     ],
   });
-  expect(svg).toMatch(new RegExp(`stroke="${CHART_DARK.boundary}"`, "i"));
+  // The lowest value takes the ramp's first colour, which is below 3:1 on the surface.
+  const cell = svg.match(/<path[^>]*fill="(?:#164e63|rgb\(22,78,99\))"[^>]*>/i)?.[0] ?? "";
+  expect(cell).toContain(`stroke="${CHART_DARK.boundary}"`);
 });
 
 test("treemap labels are dark ink with a halo in the tile's colour", () => {
@@ -135,4 +137,33 @@ test("sunburst labels are light with an ink outline, so they read off their slic
   });
   expect(textOf(svg, "One")).toContain(`fill="${CHART_DARK.strong}"`);
   expect(textOf(svg, "One")).toContain(`stroke="${CHART_DARK.ink}"`);
+});
+
+test.each([
+  ["bar", { type: "bar", data: [3], label: { show: true, position: "inside" } }],
+  ["pie", { type: "pie", data: [{ name: "One", value: 3 }], label: { position: "inside" } }],
+  ["funnel", { type: "funnel", data: [{ name: "One", value: 3 }], label: { position: "inside" } }],
+])("a %s label placed inside its mark is light with an ink outline", (type, series) => {
+  const svg = draw({
+    color: legacyPalette("dark"),
+    ...(type === "bar"
+      ? { xAxis: { type: "category", data: ["One"] }, yAxis: { show: false } }
+      : {}),
+    series: [series],
+  });
+  expect(textOf(svg, type === "bar" ? "3" : "One")).toContain(`stroke="${CHART_DARK.ink}"`);
+});
+
+test("treemap parent labels read on the parent band", () => {
+  const leaf = { name: "Leaf", value: 2, children: [{ name: "Tip", value: 2 }] };
+  const svg = draw({
+    series: [
+      {
+        type: "treemap",
+        upperLabel: { show: true, height: 20 },
+        data: [{ name: "Parent", value: 2, children: [leaf] }],
+      },
+    ],
+  });
+  expect(textOf(svg, "Parent")).toContain(`fill="${CHART_DARK.text}"`);
 });

@@ -252,7 +252,7 @@ function Editor({
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         placeholder="Search columns or fields"
-        className="h-8 border border-line bg-surface px-2"
+        className="h-8 border border-line bg-surface dark:border-field px-2"
       />
       {bindings.map(({ sourceId, alias }) => {
         const known = columns.get(sourceId) ?? [];
