@@ -149,14 +149,17 @@ type HandlerOpts<B extends z.ZodType | undefined> = {
 
 type Body<B> = B extends z.ZodType ? z.infer<B> : undefined;
 
+/** One scope, any one of several, or "any": no scope needed. */
+export type RouteScope = TokenScope | readonly TokenScope[] | "any";
+
 export type RouteHandler = {
   (req: Request & { params?: Record<string, string> }, server: Server<unknown>): Promise<Response>;
   access?: Access;
   /**
-   * The scope an API token needs here ("any": none), from the table in auth/token-scopes.ts.
+   * The scope an API token needs here, from the table in auth/token-scopes.ts.
    * Without it the route is for sessions only, so a new route is closed to tokens.
    */
-  tokenScope?: TokenScope | "any";
+  tokenScope?: RouteScope;
 };
 
 export type SessionResolver = (ctx: Ctx) => Promise<SessionUser | null>;
@@ -221,8 +224,11 @@ export function makeHandler(
           const auth = await tokenResolver(ctx, token);
           if (!auth) throw errors.unauthorized("Invalid or expired API token");
           if (!route.tokenScope) throw errors.forbidden("API tokens can't be used here");
-          if (route.tokenScope !== "any" && !scopeAllows(auth.scopes, route.tokenScope))
-            throw errors.forbidden(`This API token needs the ${route.tokenScope} scope`);
+          if (route.tokenScope !== "any") {
+            const accepted = [route.tokenScope].flat();
+            if (!accepted.some((s) => scopeAllows(auth.scopes, s)))
+              throw errors.forbidden(`This API token needs the ${accepted.join(" or ")} scope`);
+          }
           ctx.user = auth.user;
           ctx.tokenScopes = auth.scopes;
         } else checkOrigin(req, publicOrigin);

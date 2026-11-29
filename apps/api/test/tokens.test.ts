@@ -230,6 +230,22 @@ describe.skipIf(!hasDb)("API tokens", () => {
     expect((await call(viewer.secret, "/api/users")).status).toBe(403);
   });
 
+  test("row security decisions in a model save need the admin scope", async () => {
+    const u = await user("admin");
+    const save = async (scopes: TokenScope[], extra: object) => {
+      const { secret } = await token(u, scopes);
+      const definition = { tables: [], dimensions: [], measures: [], joins: [], hierarchies: [] };
+      const sources = [{ alias: "a", sourceId: crypto.randomUUID() }];
+      const json = { name: "M", sources, definition, expectedVersion: 1, ...extra };
+      const path = `/api/models/${crypto.randomUUID()}`;
+      return (await call(secret, path, { method: "PUT", json })).status;
+    };
+    const confirm = { confirmRowRules: ["d:x"] };
+    expect(await save(["models:write"], {})).toBe(404);
+    expect(await save(["models:write"], confirm)).toBe(403);
+    expect(await save(["models:write", "admin:write"], confirm)).toBe(404);
+  });
+
   test("the owner's role is read on every request", async () => {
     const u = await user("admin");
     const t = await token(u);

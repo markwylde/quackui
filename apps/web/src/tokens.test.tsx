@@ -85,6 +85,7 @@ describe("File › Account API tokens", () => {
       scopes: ["runs:write"],
     });
     expect(within(shown).getByLabelText("Token for CI")).toMatchObject({ value: SECRET });
+    await user.keyboard("{Escape}");
     await user.click(within(shown).getByRole("button", { name: "Copy" }));
     expect(await navigator.clipboard.readText()).toBe(SECRET);
     await user.click(within(shown).getByRole("button", { name: "Done" }));
@@ -167,10 +168,25 @@ describe("File › Users API tokens", () => {
     await user.click(await within(preview).findByRole("button", { name: "Revoke Nightly export" }));
     await user.click(await screen.findByRole("button", { name: "Revoke token" }));
     expect(await within(preview).findByText("No API tokens.")).toBeTruthy();
+    // With none left, Disable no longer asks.
+    await user.click(within(preview).getByRole("button", { name: "Disable" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
       `/api/users/${viewer.id}/tokens/${base.id}`,
     ]);
   });
+});
+
+test("disabling a user who has tokens asks first", async () => {
+  const calls = serve(admin, `/api/users/${viewer.id}/tokens`, [base]);
+  renderApp(`/admin/users?selected=${viewer.id}`);
+  const user = userEvent.setup();
+  const preview = await screen.findByRole("complementary", { name: "Preview" });
+  await user.click(await within(preview).findByRole("button", { name: "Disable" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("API tokens are revoked for good");
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(calls.some((c) => c.method === "PATCH")).toBe(false);
 });
 
 describe("token commands", () => {

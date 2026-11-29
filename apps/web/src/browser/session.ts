@@ -192,7 +192,7 @@ define(
   z.strictObject({ userId: z.uuid(), changes: UpdateUserRequestSchema }),
   "Update a user",
   "Updated user",
-  "Updates role, status or account details",
+  "Updates role, status or account details; disabling ends sessions and revokes API tokens",
   { userId, changes: { role: "editor" } },
   ({ qc }, input) => updateUsers(qc, () => api.updateUser(input.userId, input.changes)),
   admin,
@@ -202,7 +202,7 @@ define(
   ResetPasswordRequestSchema.extend({ userId: z.uuid() }),
   "Reset a password",
   "Updated user",
-  "Sets a temporary password and ends the user's sessions",
+  "Sets a temporary password, ends the user's sessions and revokes their API tokens",
   { userId, password: "example-password" },
   ({ qc }, input) =>
     updateUsers(qc, () => credentials(() => api.resetPassword(input.userId, input.password))),
@@ -228,8 +228,11 @@ define(
   "Scripts using the token stop working at once",
   { tokenId: userId },
   async ({ qc, user }, { tokenId }) => {
-    await api.revokeToken(tokenId);
-    if (user) await qc.invalidateQueries({ queryKey: tokensKey(user.id) });
+    try {
+      await api.revokeToken(tokenId);
+    } finally {
+      if (user) await qc.invalidateQueries({ queryKey: tokensKey(user.id) });
+    }
   },
   viewer,
 );
@@ -251,9 +254,12 @@ define(
   "Scripts using the token stop working at once",
   { userId, tokenId: userId },
   async ({ qc }, input) => {
-    await api.revokeUserToken(input.userId, input.tokenId);
-    await qc.invalidateQueries({ queryKey: userTokensKey(input.userId) });
-    await qc.invalidateQueries({ queryKey: tokensKey(input.userId) });
+    try {
+      await api.revokeUserToken(input.userId, input.tokenId);
+    } finally {
+      await qc.invalidateQueries({ queryKey: userTokensKey(input.userId) });
+      await qc.invalidateQueries({ queryKey: tokensKey(input.userId) });
+    }
   },
   admin,
 );

@@ -212,6 +212,8 @@ describe.skipIf(!hasDb)("destinations", () => {
     expect(limited).toContain(d.id);
     expect(limited).not.toContain("corp.example");
     expect(await seen(["runs:read", "admin:read"])).toContain("corp.example");
+    expect(await seen(["admin:write"])).toContain("corp.example");
+    expect(await seen(["models:read"])).not.toContain(d.id);
   });
 
   test("a saved Slack token and webhook address are never read back", async () => {

@@ -1,12 +1,11 @@
-import type { TokenScope } from "@quackui/shared";
-import type { RouteHandler } from "../http.ts";
+import type { RouteHandler, RouteScope } from "../http.ts";
 
 /**
- * Every endpoint an API token may call, and the scope it needs ("any": no scope). An endpoint that
+ * Every endpoint an API token may call, and the scope it needs ("any": no scope; a list: any one of them). An endpoint that
  * isn't listed is for sessions only. Keep out anything that could mint a credential outliving the
  * token: tokens, passwords, single sign-on links, and creating or changing users.
  */
-export const TOKEN_ROUTES: Record<string, TokenScope | "any"> = {
+export const TOKEN_ROUTES: Record<string, RouteScope> = {
   "GET /api/auth/me": "any",
 
   "GET /api/folders": "reports:read",
@@ -44,7 +43,7 @@ export const TOKEN_ROUTES: Record<string, TokenScope | "any"> = {
   "PUT /api/schedules/:id": "runs:write",
   "DELETE /api/schedules/:id": "runs:write",
   // Editors choose destinations when they schedule; settings also need admin:read (the handler).
-  "GET /api/destinations": "runs:read",
+  "GET /api/destinations": ["runs:read", "admin:read"],
 
   "GET /api/models": "models:read",
   "POST /api/models": "models:write",

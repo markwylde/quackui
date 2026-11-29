@@ -142,11 +142,12 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
     try {
       const body = { name, expiresInDays: days, scopes: limited ? scopes : null };
       setSecret((await api.createToken(body)).secret);
-      void qc.invalidateQueries({ queryKey: tokensKey(user.id) });
     } catch (err) {
       setError(message(err));
     } finally {
       setBusy(false);
+      // After a lost response too: the token may exist.
+      void qc.invalidateQueries({ queryKey: tokensKey(user.id) });
     }
   }
 
@@ -279,7 +280,7 @@ function NewTokenDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Copy your API token">
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Copy your API token" explicitClose>
       <div className="flex flex-col gap-3.5">
         <Alert tone="warning">
           This is the only time the token is shown. Keep it like a password.

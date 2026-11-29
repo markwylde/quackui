@@ -7,7 +7,7 @@ Scripts have no scoped, revocable way to call the API: the only credential is a 
 ## What Changes
 
 - Users create named API tokens from File › Account, always with an expiry (1 to 365 days; the form starts at 90), and revoke them there. The token is shown once; only its hash is stored.
-- Requests may authenticate with `Authorization: Bearer quackui_…`. Such a request acts with the owner's access at that moment and ignores any cookie, so the CSRF origin check does not apply to it.
+- Requests may authenticate with `Authorization: Bearer quackui_pat_…`. Such a request acts with the owner's access at that moment and ignores any cookie, so the CSRF origin check does not apply to it.
 - A token can be limited to scopes (`reports:read`, `reports:write`, `data:read`, `runs:read`, `runs:write`, `models:read`, `models:write`, `admin:read`, `admin:write`). A write scope includes its read scope. Without scopes it can do whatever its owner can through token-enabled endpoints.
 - Endpoints that manage credentials (tokens, passwords, SSO linking, creating and changing users, sign-out) never accept a token, so a leaked token cannot outlive its revocation. An endpoint accepts tokens only if it names a scope.
 - Admins see and revoke any user's tokens in File › Users. Disabling a user or resetting their password revokes their tokens.

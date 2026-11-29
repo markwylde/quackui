@@ -7,7 +7,7 @@ File › Account SHALL list the user's API tokens with name, access, expiry and 
 
 #### Scenario: Create and copy
 - **WHEN** a user creates a token
-- **THEN** it is shown with Copy until they dismiss it, and never again
+- **THEN** it is shown with Copy until they dismiss it with Done or Close, and never again
 
 #### Scenario: Revoke
 - **WHEN** a user confirms revoking a token
@@ -31,7 +31,7 @@ The title bar SHALL show the signed-in user's name and role. Clicking them SHALL
 - **THEN** every screen, including the sign-in page, the ribbon and the docked panes, uses the dark palette without first flashing light
 
 ### Requirement: User administration screen
-Admins SHALL have File › Users, which lists users (name, email, role, status, date added; the API records no sign-in time). Selecting a user SHALL show a preview with actions to change role, disable or enable, and reset password, and the user's API tokens with an action to revoke each. Add user SHALL open a dialog. Server rejections (duplicate email, last admin) SHALL be shown inline, and actions the server would refuse for the last active admin SHALL be shown disabled with the reason.
+Admins SHALL have File › Users, which lists users (name, email, role, status, date added; the API records no sign-in time). Selecting a user SHALL show a preview with actions to change role, disable or enable, and reset password, and the user's API tokens with an action to revoke each. Disabling a user who has tokens SHALL ask first. Add user SHALL open a dialog. Server rejections (duplicate email, last admin) SHALL be shown inline, and actions the server would refuse for the last active admin SHALL be shown disabled with the reason.
 
 #### Scenario: Last admin error shown
 - **WHEN** the only admin tries to demote themselves in File › Users

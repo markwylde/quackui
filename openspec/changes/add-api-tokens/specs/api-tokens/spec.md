@@ -89,6 +89,10 @@ A token with scopes SHALL be accepted only by endpoints whose scope it holds, an
 - **WHEN** an admin's token with only `runs:read` lists destinations
 - **THEN** it receives what an editor would, without their settings
 
+#### Scenario: Row security decisions in a model save
+- **WHEN** a token with `models:write` but not `admin:write` saves a model confirming row rules or acknowledging an overlap
+- **THEN** the response is 403 and nothing changes
+
 #### Scenario: Whoami
 - **WHEN** a token with any scope reads the current user
 - **THEN** it receives its owner
