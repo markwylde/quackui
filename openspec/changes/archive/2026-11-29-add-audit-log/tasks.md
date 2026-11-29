@@ -23,4 +23,4 @@
 
 ## 4. Integration
 
-- [ ] 4.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` and `scripts/e2e.sh`; verify all pass
+- [x] 4.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` and `scripts/e2e.sh`; verify all pass
