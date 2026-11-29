@@ -22,6 +22,7 @@ import {
   introspect,
   openSources,
   probe,
+  structure,
 } from "../src/index.ts";
 import { smallSamples } from "./fixtures.ts";
 
@@ -151,6 +152,7 @@ test("the fingerprint follows structure, not data", async () => {
   };
   const first = await print(ORDERS);
   expect(await print(`SELECT * FROM (${ORDERS}) LIMIT 7`)).toBe(first);
+  expect(fingerprint(await structure(file, { roots: [dir] }))).toBe(first);
   expect(await print(`SELECT * EXCLUDE (amount) FROM (${ORDERS})`)).not.toBe(first);
 });
 

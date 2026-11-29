@@ -177,6 +177,156 @@ describe.skipIf(!hasDb)("sources", () => {
     expect(statSync(file).size).toBe(fileBefore.size);
   });
 
+  describe("refreshing a changed ready source", () => {
+    const file = (name: string) => join(app.dataDir, name);
+    const folders = () => ({ dataDir: app.dataDir, uploadsDir: app.uploadsDir });
+    const status = async (path: string) => (await sourceByPath(app, path)).status;
+    const flagged = async (path: string): Promise<boolean> =>
+      (await app.sql`SELECT needs_refresh FROM sources WHERE relative_path = ${path}`)[0]
+        .needs_refresh;
+    const rows = async (path: string) => {
+      const { id } = await sourceByPath(app, path);
+      const d = await readJson(await app.req(`/api/sources/${id}`, { cookie: app.admin }));
+      return d.catalog.tables[0].rowCount;
+    };
+
+    /** Scan, calling `before` ahead of each introspection; returns the paths introspected. */
+    async function scan(
+      before: (path: string) => unknown = () => {},
+      statistics = new SourcesService(app.sql, folders()),
+    ) {
+      const seen: string[] = [];
+      class Watched extends SourcesService {
+        override async introspectOne(id: string) {
+          const [row] = await app.sql`SELECT relative_path FROM sources WHERE id = ${id}`;
+          seen.push(row.relative_path);
+          await before(row.relative_path);
+          return statistics.introspectOne(id);
+        }
+      }
+      await new Watched(app.sql, folders()).run();
+      return seen;
+    }
+
+    beforeAll(async () => {
+      for (const name of ["r1.duckdb", "r2.duckdb"])
+        await makeDb(file(name), ["CREATE TABLE t (id INTEGER)", "INSERT INTO t VALUES (1)"]);
+      await app.sources.run();
+    });
+    afterAll(async () => {
+      for (const name of ["r1.duckdb", "r2.duckdb"]) rmSync(file(name), { force: true });
+      await app.sources.run();
+    });
+
+    test("the same structure stays ready with the last catalog until the new one is in", async () => {
+      const { fingerprint } = await sourceByPath(app, "r1.duckdb");
+      await makeDb(file("r1.duckdb"), ["INSERT INTO t VALUES (2)"]);
+      const during: unknown[] = [];
+      await scan(async (path) => during.push([path, await status(path), await rows(path)]));
+      expect(during).toEqual([["r1.duckdb", "ready", 1]]);
+      expect(await sourceByPath(app, "r1.duckdb")).toMatchObject({ status: "ready", fingerprint });
+      expect(await rows("r1.duckdb")).toBe(2);
+      expect(await scan()).toEqual([]);
+    });
+
+    test("a changed structure is pending, and goes before refreshes", async () => {
+      await makeDb(file("r1.duckdb"), ["INSERT INTO t VALUES (3)"]);
+      await makeDb(file("r2.duckdb"), ["CREATE TABLE u (id INTEGER)"]);
+      const during: unknown[] = [];
+      await scan(async (path) =>
+        during.push([path, await status("r1.duckdb"), await status("r2.duckdb")]),
+      );
+      expect(during).toEqual([
+        ["r2.duckdb", "ready", "pending"],
+        ["r1.duckdb", "ready", "ready"],
+      ]);
+      expect((await sourceByPath(app, "r2.duckdb")).tableCount).toBe(2);
+    });
+
+    test("an interrupted refresh is done by the next scan, structure check included", async () => {
+      await makeDb(file("r1.duckdb"), ["INSERT INTO t VALUES (4)"]);
+      class Stopped extends SourcesService {
+        override async introspectOne() {} // the API stops before any introspection
+      }
+      const stopped = new Stopped(app.sql, folders());
+      await stopped.run();
+      expect([await status("r1.duckdb"), await flagged("r1.duckdb")]).toEqual(["ready", true]);
+      await stopped.run(); // the file didn't change again
+      expect(await flagged("r1.duckdb")).toBe(true);
+      await app.sql`UPDATE sources SET fingerprint = 'old' WHERE relative_path = 'r1.duckdb'`;
+      let during = "";
+      await scan(async (path) => {
+        during = await status(path);
+      });
+      expect(during).toBe("pending");
+      expect([await status("r1.duckdb"), await flagged("r1.duckdb")]).toEqual(["ready", false]);
+      expect(await rows("r1.duckdb")).toBe(4);
+    });
+
+    test("a refresh that throws is an error and doesn't stop the others", async () => {
+      for (const name of ["r1.duckdb", "r2.duckdb"])
+        await makeDb(file(name), ["INSERT INTO t VALUES (40)"]);
+      const seen = await scan((path) => {
+        if (path === "r1.duckdb") throw new Error("can't be stored");
+      });
+      expect(seen).toEqual(["r1.duckdb", "r2.duckdb"]);
+      expect(await sourceByPath(app, "r1.duckdb")).toMatchObject({
+        status: "error",
+        error: "can't be stored",
+      });
+      expect([await status("r2.duckdb"), await flagged("r2.duckdb")]).toEqual(["ready", false]);
+      await scan();
+      expect(await status("r1.duckdb")).toBe("ready");
+      await makeDb(file("r1.duckdb"), ["DELETE FROM t WHERE id = 40"]);
+      await scan();
+    });
+
+    test("a file that disappears before its refresh comes back through pending", async () => {
+      await app.sql`UPDATE sources SET needs_refresh = true WHERE relative_path = 'r1.duckdb'`;
+      renameSync(file("r1.duckdb"), `${file("r1.duckdb")}.away`);
+      expect(await scan()).toEqual([]);
+      expect(await status("r1.duckdb")).toBe("missing");
+      renameSync(`${file("r1.duckdb")}.away`, file("r1.duckdb"));
+      expect(await scan()).toEqual(["r1.duckdb"]);
+      expect([await status("r1.duckdb"), await flagged("r1.duckdb")]).toEqual(["ready", false]);
+    });
+
+    test("failed statistics are an error that keeps the last catalog and is retried", async () => {
+      await makeDb(file("r1.duckdb"), ["INSERT INTO t VALUES (5)"]);
+      let during = "";
+      await scan(
+        async (path) => {
+          during = await status(path);
+        },
+        new SourcesService(app.sql, folders(), { introspectTimeoutMs: 0 }),
+      );
+      expect(during).toBe("ready");
+      expect(await sourceByPath(app, "r1.duckdb")).toMatchObject({
+        status: "error",
+        error: "timed out",
+      });
+      expect(await rows("r1.duckdb")).toBe(4);
+      expect(await scan()).toEqual(["r1.duckdb"]);
+      expect(await status("r1.duckdb")).toBe("ready");
+      expect(await rows("r1.duckdb")).toBe(5);
+    });
+
+    test("a file that can't be opened is an error; one that isn't a data file is missing", async () => {
+      const good = readFileSync(file("r1.duckdb"));
+      const broken = Buffer.concat([good.subarray(0, 4096), Buffer.alloc(8192, 0xff)]);
+      writeFileSync(file("r1.duckdb"), broken);
+      let during = "";
+      await scan(async (path) => {
+        during = await status(path);
+      });
+      expect([during, await status("r1.duckdb")]).toEqual(["pending", "error"]);
+      expect(await scan()).toEqual(["r1.duckdb"]);
+      writeFileSync(file("r1.duckdb"), "no longer a database");
+      expect(await scan()).toEqual([]);
+      expect(await status("r1.duckdb")).toBe("missing");
+    });
+  });
+
   test("a corrupt file goes to error without affecting the others", async () => {
     const good = readFileSync(join(app.dataDir, "small.duckdb"));
     writeFileSync(

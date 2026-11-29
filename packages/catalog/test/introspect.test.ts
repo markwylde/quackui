@@ -21,6 +21,7 @@ import {
   introspect,
   openSources,
   probe,
+  structure,
 } from "../src/index.ts";
 import { smallSamples } from "./fixtures.ts";
 
@@ -284,6 +285,27 @@ test("fingerprint tracks structure only", async () => {
   expect(await fp()).toBe(first);
   await makeDb(file, ["ALTER TABLE t DROP COLUMN b"]);
   expect(await fp()).not.toBe(first);
+});
+
+test("structure alone has the same fingerprint, reads no data and stays inside the roots", async () => {
+  const work = mkdtempSync(join(tmpdir(), "quackui-structure-"));
+  const file = join(work, "s.duckdb");
+  await makeDb(file, [
+    "CREATE TABLE p (id INTEGER PRIMARY KEY, code VARCHAR UNIQUE)",
+    "CREATE TABLE c (id INTEGER NOT NULL, p_id INTEGER REFERENCES p (id))",
+    "INSERT INTO p VALUES (1, 'x')",
+  ]);
+  const before = readFileSync(file);
+  const { catalog } = await introspect(file, { roots: [work] });
+  const only = await structure(file, { roots: [work] });
+  expect(fingerprint(only)).toBe(fingerprint(catalog));
+  expect(only.tables.map((t) => t.rowCount)).toEqual([0, 0]);
+  expect(readFileSync(file).equals(before)).toBe(true);
+
+  const outside = mkdtempSync(join(tmpdir(), "quackui-outside-"));
+  copyFileSync(file, join(outside, "x.duckdb"));
+  symlinkSync(join(outside, "x.duckdb"), join(work, "link.duckdb"));
+  await expect(structure(join(work, "link.duckdb"), { roots: [work] })).rejects.toThrow(/outside/);
 });
 
 test("a file swapped for an escaping symlink after the containment check is not read", async () => {

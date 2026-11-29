@@ -8,7 +8,7 @@ import {
   type IntrospectResult,
   isContained,
 } from "@quackui/catalog";
-import { CATALOG_EVIDENCE_VERSION } from "@quackui/shared";
+import { CATALOG_EVIDENCE_VERSION, type Catalog } from "@quackui/shared";
 import type { SQL } from "bun";
 import type { Config } from "../config.ts";
 import { holdSourceLock, LOCKS, tryAdvisoryLock } from "../db.ts";
@@ -17,6 +17,7 @@ import type { SourceRow } from "./repo.ts";
 import type { WorkerReply, WorkerRequest } from "./worker.ts";
 
 export const INTROSPECT_TIMEOUT_MS = 5 * 60_000;
+export const STRUCTURE_TIMEOUT_MS = 30_000;
 export const INCOMING_MAX_AGE_MS = 60 * 60_000;
 const SCAN_STALE = "15 minutes";
 
@@ -138,6 +139,7 @@ export class SourcesService {
         UPDATE source_scan_state SET started_at = clock_timestamp() RETURNING started_at AS started`;
       try {
         await this.reconcile();
+        await this.checkStructures();
         await this.introspectPending();
       } finally {
         await this.sql`UPDATE source_scan_state
@@ -196,14 +198,50 @@ export class SourcesService {
         const next =
           r.status === "missing" ||
           r.status === "error" ||
-          (r.status === "ready" && (changed || !r.evidence_current))
+          (r.status === "ready" && !r.evidence_current)
             ? "pending"
             : r.status;
+        // A changed file keeps answering queries while its structure is the same.
+        const refresh = r.status === "ready" && next === "ready" && changed;
         await tx`UPDATE sources SET status = ${next}, size_bytes = ${present.size}, mtime_ms = ${present.mtime},
-                  last_scanned_at = now(),
+                  needs_refresh = needs_refresh OR ${refresh}, last_scanned_at = now(),
                   updated_at = CASE WHEN status::text <> ${next} THEN now() ELSE updated_at END
                   WHERE id = ${r.id} AND status = ${r.status}`;
       });
+    }
+  }
+
+  /** Block the changed sources whose structure differs or can't be read, before any slow work. */
+  private async checkStructures(): Promise<void> {
+    const rows: { id: string }[] = await this.sql`
+      SELECT id FROM sources WHERE status = 'ready' AND needs_refresh ORDER BY created_at, id`;
+    for (const { id } of rows) await this.checkStructure(id);
+  }
+
+  private async checkStructure(id: string): Promise<void> {
+    const sql = this.sql;
+    const release = await holdSourceLock(sql, id);
+    try {
+      const [row]: SourceRow[] = await sql`
+        SELECT * FROM sources WHERE id = ${id} AND status = 'ready' AND needs_refresh`;
+      if (!row) return;
+      try {
+        const catalog = await runCatalogWorker<Catalog>(
+          { op: "structure", path: this.pathOf(row), roots: this.rootsFor(row) },
+          Math.min(STRUCTURE_TIMEOUT_MS, this.opts.introspectTimeoutMs ?? INTROSPECT_TIMEOUT_MS),
+        );
+        if (fingerprint(catalog) === row.fingerprint) return;
+      } catch (err) {
+        // The introspection that follows decides between ready and error.
+        log.warn("source structure check failed", {
+          source: row.relative_path,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      await sql`UPDATE sources SET status = 'pending', updated_at = now()
+                WHERE id = ${id} AND status = 'ready' AND needs_refresh`;
+    } finally {
+      await release();
     }
   }
 
@@ -211,11 +249,20 @@ export class SourcesService {
     const tried = new Set<string>();
     for (;;) {
       const rows: { id: string }[] = await this.sql`
-        SELECT id FROM sources WHERE status = 'pending' ORDER BY created_at, id`;
+        SELECT id FROM sources WHERE status = 'pending' OR (status = 'ready' AND needs_refresh)
+        ORDER BY status = 'pending' DESC, created_at, id`;
       const next = rows.find((r) => !tried.has(r.id));
       if (!next) return;
       tried.add(next.id);
-      await this.introspectOne(next.id);
+      try {
+        await this.introspectOne(next.id);
+      } catch (err) {
+        // One source must not keep the others from being read, or stay ready without a refresh.
+        const message = err instanceof Error ? err.message : String(err);
+        log.error("source introspection failed", { source: next.id, error: message });
+        await this.sql`UPDATE sources SET status = 'error', error = ${message}, updated_at = now()
+                       WHERE id = ${next.id} AND status IN ('pending', 'ready')`;
+      }
     }
   }
 
@@ -224,7 +271,8 @@ export class SourcesService {
     const release = await holdSourceLock(sql, id);
     try {
       const [row]: SourceRow[] = await sql`SELECT * FROM sources WHERE id = ${id}`;
-      if (!row || row.status !== "pending") return;
+      if (!row || (row.status !== "pending" && !(row.status === "ready" && row.needs_refresh)))
+        return;
       const started = performance.now();
       let result: IntrospectResult;
       try {
@@ -244,7 +292,7 @@ export class SourcesService {
                  VALUES (${id}, ${result.catalog}::jsonb, ${result.stats}::jsonb, now())
                  ON CONFLICT (source_id) DO UPDATE SET catalog = EXCLUDED.catalog, stats = EXCLUDED.stats,
                    updated_at = now()`;
-        await tx`UPDATE sources SET status = 'ready', error = NULL, fingerprint = ${fp},
+        await tx`UPDATE sources SET status = 'ready', needs_refresh = false, error = NULL, fingerprint = ${fp},
                  table_count = ${result.catalog.tables.length}, introspected_at = now(), updated_at = now()
                  WHERE id = ${id}`;
       });
