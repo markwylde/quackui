@@ -22,5 +22,5 @@
 
 ## 4. Integration
 
-- [ ] 4.1 Add an e2e test that creates a token in the UI, calls the API through the public web service with it, then revokes it and sees 401; capture light and dark screenshots; verify with `scripts/e2e.sh`
+- [x] 4.1 Add an e2e test that creates a token in the UI, calls the API through the public web service with it, then revokes it and sees 401; capture light and dark screenshots; verify with `scripts/e2e.sh`
 - [ ] 4.2 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh`; verify all pass

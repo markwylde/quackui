@@ -1,9 +1,10 @@
 import type { RouteHandler, RouteScope } from "../http.ts";
 
 /**
- * Every endpoint an API token may call, and the scope it needs ("any": no scope; a list: any one of them). An endpoint that
- * isn't listed is for sessions only. Keep out anything that could mint a credential outliving the
- * token: tokens, passwords, single sign-on links, and creating or changing users.
+ * Every endpoint an API token may call, and the scope it needs ("any": no scope; a list: any one
+ * of them). An endpoint that isn't listed is for sessions only. Keep out anything that could mint
+ * a credential outliving the token: tokens, passwords, single sign-on links, and creating or
+ * changing users.
  */
 export const TOKEN_ROUTES: Record<string, RouteScope> = {
   "GET /api/auth/me": "any",
