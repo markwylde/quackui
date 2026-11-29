@@ -168,6 +168,7 @@ export const OWNER_UNAVAILABLE =
 
 export class RunService {
   boss: Boss | null = null;
+  /** Every run this process is executing, from before its claim until it is done. */
   private readonly active = new Map<string, AbortController>();
 
   constructor(
@@ -252,6 +253,22 @@ export class RunService {
   async execute(runId: string, jobSignal?: AbortSignal): Promise<void> {
     // An expired or stopped job leaves the run queued; reconcile fails it.
     if (jobSignal?.aborted) return;
+    if (this.active.has(runId)) return; // already being executed here
+    const ctrl = new AbortController();
+    // Before the claim: reconcile ends a running run that isn't here.
+    this.active.set(runId, ctrl);
+    try {
+      await this.claimAndRun(runId, ctrl, jobSignal);
+    } finally {
+      this.active.delete(runId);
+    }
+  }
+
+  private async claimAndRun(
+    runId: string,
+    ctrl: AbortController,
+    jobSignal?: AbortSignal,
+  ): Promise<void> {
     const [run]: {
       report_id: string;
       model_id: string;
@@ -269,11 +286,9 @@ export class RunService {
       RETURNING report_id, model_id, definition, answers, started_at, trigger, run_as, period_zone, as_of, delivery_plan`;
     if (!run) return; // cancelled, or already handled
 
-    const ctrl = new AbortController();
     const abort = (reason: AbortReason) => {
       if (!ctrl.signal.aborted) ctrl.abort(reason);
     };
-    this.active.set(runId, ctrl);
     const t0 = performance.now();
     const onJob = () =>
       abort(performance.now() - t0 >= this.config.timeoutMs - 1000 ? "timeout" : "interrupted");
@@ -301,7 +316,6 @@ export class RunService {
     } finally {
       clearTimeout(timer);
       jobSignal?.removeEventListener("abort", onJob);
-      this.active.delete(runId);
     }
   }
 
@@ -654,32 +668,67 @@ export class RunService {
     for (const id of ids) this.active.get(id)?.abort("cancel");
   }
 
+  /** Ends a running run that nothing is executing; a requested cancel wins. */
+  private endLeftBehind(runId: string, error: string): Promise<boolean> {
+    return this.sql.begin(async (tx) => {
+      await lockScheduleOf(tx, runId);
+      // duration_ms is an integer: a run left behind for weeks must still end.
+      const [row]: { status: string }[] = await tx`
+        UPDATE report_runs SET
+          status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE 'failed' END,
+          error_code = CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE 'interrupted' END,
+          error = CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE ${error} END,
+          finished_at = now(),
+          duration_ms = least(2147483647,
+            round(extract(epoch FROM now() - coalesce(started_at, queued_at)) * 1000))
+        WHERE id = ${runId} AND status = 'running'
+        RETURNING status`;
+      if (!row) return false;
+      const cancelled = row.status === "cancelled";
+      await tx`
+        UPDATE run_queries SET status = ${cancelled ? "cancelled" : "error"},
+          error_code = ${cancelled ? null : "interrupted"}, error = ${cancelled ? null : error}
+        WHERE run_id = ${runId} AND status = 'running'`;
+      await tx`INSERT INTO run_logs (run_id, level, message)
+        VALUES (${runId}, ${cancelled ? "warn" : "error"}, ${error})`;
+      await afterRun(tx, this.boss, runId);
+      return true;
+    });
+  }
+
   /**
-   * Fails runs that can no longer finish: at startup, every running run (single API instance);
-   * always, queued runs whose job is gone or finished.
+   * Ends runs that can no longer finish: running runs that nothing is executing (at startup, every
+   * running run: there is a single API instance), and queued runs whose job is gone or finished.
    */
   async reconcile(startup = false): Promise<number> {
     let n = 0;
-    if (startup) {
-      const running: { id: string }[] = await this.sql`
-        SELECT id FROM report_runs WHERE status = 'running'`;
-      for (const { id } of running)
-        n += await this.sql.begin(async (tx) => {
-          await lockScheduleOf(tx, id);
-          const rows = await tx`
-        UPDATE report_runs SET status = 'failed', error_code = 'interrupted',
-          error = 'The run was interrupted by a restart', finished_at = now(),
-          duration_ms = round(extract(epoch FROM now() - coalesce(started_at, queued_at)) * 1000)
-        WHERE id = ${id} AND status = 'running' RETURNING id`;
-          if (rows.length) await afterRun(tx, this.boss, id);
-          return rows.length;
-        });
-      // Queries that were running when the process stopped never finished either.
+    const running: { id: string }[] = await this.sql`
+      SELECT id FROM report_runs WHERE status = 'running'
+        AND (${startup} OR coalesce(started_at, queued_at) < now() - interval '30 seconds')`;
+    for (const { id } of running) {
+      // Checked after the read: a run executing now was registered before it became running.
+      if (!startup && this.active.has(id)) continue;
+      try {
+        const ended = await this.endLeftBehind(
+          id,
+          startup
+            ? "The run was interrupted by a restart"
+            : "The run stopped before its result could be recorded",
+        );
+        if (ended) n++;
+      } catch (err) {
+        // The others still end; this one is tried again next time.
+        log.error("couldn't end a left-behind run", { runId: id, err: String(err) });
+      }
+    }
+    if (startup)
+      // Queries left running by runs that had already ended never finished either. A run that
+      // couldn't be ended keeps its own for the next try.
       await this.sql`
         UPDATE run_queries SET status = 'error', error_code = 'interrupted',
           error = 'Interrupted by a restart'
-        WHERE status = 'running'`;
-    }
+        WHERE status = 'running'
+          AND NOT EXISTS (SELECT 1 FROM report_runs r WHERE r.id = run_id AND r.status = 'running')`;
     const boss = this.boss;
     if (!boss) return n;
     const queued: { id: string; job_id: string | null }[] = await this.sql`

@@ -344,6 +344,32 @@ describe.skipIf(!hasDb)("scheduled deliveries", () => {
       ]);
     });
 
+    test("so does a run left running with nothing executing it, once; a cancelled one doesn't", async () => {
+      const stuck = async () => {
+        const s = await make([hook({ failureNotices: true }), chat()]);
+        const id = await x.fire(s.id);
+        await x.app
+          .sql`UPDATE report_runs SET status = 'running', started_at = now() - interval '1 hour'
+          WHERE id = ${id}`;
+        return id;
+      };
+      const failed = await stuck();
+      const cancelled = await stuck();
+      await x.app.sql`UPDATE report_runs SET cancel_requested_at = now() WHERE id = ${cancelled}`;
+      await Promise.all([x.app.runs.reconcile(), x.app.runs.reconcile()]);
+      for (const [id, want] of [
+        [failed, "failed"],
+        [cancelled, "cancelled"],
+      ]) {
+        const [run] = await x.app.sql`SELECT status FROM report_runs WHERE id = ${id}`;
+        expect(run.status).toBe(want);
+      }
+      expect((await x.rows(cancelled)).length).toBe(0);
+      expect((await x.attempt(failed)).map((d) => [d.trigger, d.status])).toEqual([
+        ["failure", "delivered"],
+      ]);
+    });
+
     test("so does a queued run whose job was lost", async () => {
       const s = await make([hook({ failureNotices: true })]);
       const id = await x.fire(s.id);
