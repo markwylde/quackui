@@ -4,6 +4,9 @@ import { OidcService } from "./auth/oidc.ts";
 import { authRoutes } from "./auth/routes.ts";
 import { sessionResolver } from "./auth/session.ts";
 import { ssoRoutes } from "./auth/sso-routes.ts";
+import { tokenRoutes } from "./auth/token-routes.ts";
+import { applyTokenScopes } from "./auth/token-scopes.ts";
+import { tokenResolver } from "./auth/tokens.ts";
 import { deliveryRoutes } from "./delivery/routes.ts";
 import { exportRoutes } from "./export/routes.ts";
 import { healthRoutes } from "./health.ts";
@@ -22,11 +25,12 @@ export function createRoutes(input: AppDeps) {
     ...input,
     oidc: input.oidc ?? (oidcSettings ? new OidcService(oidcSettings) : null),
   };
-  const handler = makeHandler(deps, sessionResolver);
-  return {
+  const handler = makeHandler(deps, sessionResolver, tokenResolver);
+  const routes = {
     ...healthRoutes(handler),
     ...authRoutes(handler),
     ...ssoRoutes(handler),
+    ...tokenRoutes(handler),
     ...userRoutes(handler),
     ...sourceRoutes(handler),
     ...modelRoutes(handler),
@@ -39,6 +43,8 @@ export function createRoutes(input: AppDeps) {
     ...exportRoutes(handler),
     ...deliveryRoutes(handler),
   };
+  applyTokenScopes(routes);
+  return routes;
 }
 
 export function notFound(): Response {

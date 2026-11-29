@@ -12,7 +12,7 @@ import { useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 import { ME_KEY, useMe } from "@/auth";
 import { ApiError, api, ssoStartUrl } from "@/lib/api";
-import { USERS_KEY } from "@/lib/keys";
+import { TOKENS_KEY, USERS_KEY, userTokensKey } from "@/lib/keys";
 import { commandBinding, commandsFor } from "./binding";
 import { available, CommandError, noInput, unavailable } from "./commands";
 
@@ -206,6 +206,56 @@ define(
   { userId, password: "example-password" },
   ({ qc }, input) =>
     updateUsers(qc, () => credentials(() => api.resetPassword(input.userId, input.password))),
+  admin,
+);
+
+// Any script in the page can call commands, so none creates a token or returns one.
+define(
+  "tokens.list",
+  noInput,
+  "List your API tokens",
+  "Names, scopes, expiry and last use; never the tokens themselves",
+  "Reads your API tokens",
+  {},
+  () => api.listTokens(),
+  viewer,
+);
+define(
+  "tokens.revoke",
+  z.strictObject({ tokenId: z.uuid() }),
+  "Revoke one of your API tokens",
+  "No value",
+  "Scripts using the token stop working at once",
+  { tokenId: userId },
+  async ({ qc }, { tokenId }) => {
+    await api.revokeToken(tokenId);
+    await qc.invalidateQueries({ queryKey: TOKENS_KEY });
+  },
+  viewer,
+);
+define(
+  "users.tokens",
+  z.strictObject({ userId: z.uuid() }),
+  "List a user's API tokens",
+  "Names, scopes, expiry and last use; never the tokens themselves",
+  "Reads another user's API tokens",
+  { userId },
+  (_ctx, input) => api.listUserTokens(input.userId),
+  admin,
+);
+define(
+  "users.revokeToken",
+  z.strictObject({ userId: z.uuid(), tokenId: z.uuid() }),
+  "Revoke a user's API token",
+  "No value",
+  "Scripts using the token stop working at once",
+  { userId, tokenId: userId },
+  async ({ qc }, input) => {
+    await api.revokeUserToken(input.userId, input.tokenId);
+    await qc.invalidateQueries({ queryKey: userTokensKey(input.userId) });
+    if (qc.getQueryData<User>(ME_KEY)?.id === input.userId)
+      await qc.invalidateQueries({ queryKey: TOKENS_KEY });
+  },
   admin,
 );
 

@@ -299,6 +299,26 @@ describe.skipIf(!hasDb)("access control", () => {
       expect((await body(get(`/api/models/${retail}/grants`, app.admin))).grants).toEqual([]);
     });
 
+    test("an API token follows its owner's groups", async () => {
+      const v = await user("viewer");
+      const g = await group("Token models", [v]);
+      await grantModel(retail, [g]);
+      const { secret } = await body(
+        req("/api/tokens", { json: { name: "t", expiresInDays: 1 }, cookie: v.cookie }),
+      );
+      const query = () =>
+        status(
+          fetch(`${app.base}/api/models/${retail}/query`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+            body: JSON.stringify({ spec: { dimensions: [category], measures: [qty] } }),
+          }),
+        );
+      expect(await query()).toBe(200);
+      await grantModel(retail, []);
+      expect(await query()).toBe(404);
+    });
+
     test("a new user is in Everyone without setup", async () => {
       const f = await folder("Announcements");
       await grantFolder(f, [{ groupId: everyone, level: "view" }]);
@@ -1058,6 +1078,11 @@ describe.skipIf(!hasDb)("access control", () => {
         role: "admin",
         body: { password: "password-123" },
       },
+      "GET /api/users/:id/tokens": { kind: "item", role: "admin" },
+      "DELETE /api/users/:id/tokens/:tokenId": { kind: "item", role: "admin" },
+      "GET /api/tokens": { kind: "open" },
+      "POST /api/tokens": { kind: "open" },
+      "DELETE /api/tokens/:id": { kind: "item", role: "viewer" },
       "GET /api/sources": { kind: "open" },
       "POST /api/sources/scan": { kind: "open" },
       "POST /api/sources/upload": { kind: "open" },
@@ -1186,12 +1211,21 @@ describe.skipIf(!hasDb)("access control", () => {
         "/api/folders/": hf,
         "/api/groups/": g,
         "/api/users/": viewer.id,
+        "/api/tokens/": (
+          await body(
+            req("/api/tokens", {
+              json: { name: "t", expiresInDays: 1 },
+              cookie: (await user("viewer")).cookie,
+            }),
+          )
+        ).token.id,
       };
       const fill = (path: string, id: string) => {
         const prefix = Object.keys(hidden).find((p) => path.startsWith(p)) ?? "";
         return path
           .replace(":id", id === "HIDDEN" ? (hidden[prefix] as string) : id)
           .replace(":imageId", crypto.randomUUID())
+          .replace(":tokenId", crypto.randomUUID())
           .replace(":n", "1")
           .replace(":userId", viewer.id);
       };

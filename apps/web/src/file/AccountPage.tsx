@@ -12,9 +12,10 @@ import { cn } from "@/lib/utils";
 import { useShell } from "@/shell/context";
 import { FilePage } from "@/shell/ListPreview";
 import { ROLE_LABEL } from "@/shell/TitleBar";
+import { ApiTokensPanel } from "./ApiTokens";
 import { FormPanel } from "./parts";
 
-/** File › Account: your details, password, single sign-on, theme and sign out. */
+/** File › Account: your details, password, API tokens, single sign-on, theme and sign out. */
 export function AccountPage() {
   const shell = useShell();
   const { user } = shell;
@@ -25,7 +26,7 @@ export function AccountPage() {
   });
   const sso = options.data?.sso ?? null;
   return (
-    <FilePage title="Account" sub="Your details, password and theme.">
+    <FilePage title="Account" sub="Your details, password, API tokens and theme.">
       <SsoResult />
       <div className="flex flex-wrap items-start gap-3.5">
         <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-3.5">
@@ -39,6 +40,7 @@ export function AccountPage() {
               </p>
             </FormPanel>
           )}
+          <ApiTokensPanel />
           {sso && <SsoPanel label={sso.label} linked={user.ssoLinked} canLink={user.hasPassword} />}
         </div>
         <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5 lg:max-w-[420px]">

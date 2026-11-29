@@ -1,7 +1,8 @@
-import type { Role, User } from "@quackui/shared";
+import { type Role, scopeAllows, type TokenScope, type User } from "@quackui/shared";
 import type { Server, SQL } from "bun";
 import type { z } from "zod";
 import type { OidcService } from "./auth/oidc.ts";
+import { readApiToken, type TokenAuth } from "./auth/tokens.ts";
 import type { Config } from "./config.ts";
 import type { DestinationService } from "./delivery/destinations.ts";
 import type { DeliveryService } from "./delivery/service.ts";
@@ -57,7 +58,8 @@ export function errorResponse(err: HttpError): Response {
   );
 }
 
-export type SessionUser = User & { sessionId: string };
+/** The authenticated user; `sessionId` is null when an API token authenticated the request. */
+export type SessionUser = User & { sessionId: string | null };
 
 export type SampleState = {
   status: "disabled" | "pending" | "generating" | "ready" | "failed";
@@ -145,12 +147,18 @@ type HandlerOpts<B extends z.ZodType | undefined> = {
 
 type Body<B> = B extends z.ZodType ? z.infer<B> : undefined;
 
-export type RouteHandler = (
-  req: Request & { params?: Record<string, string> },
-  server: Server<unknown>,
-) => Promise<Response>;
+export type RouteHandler = {
+  (req: Request & { params?: Record<string, string> }, server: Server<unknown>): Promise<Response>;
+  access?: Access;
+  /**
+   * The scope an API token needs here ("any": none), from the table in auth/token-scopes.ts.
+   * Without it the route is for sessions only, so a new route is closed to tokens.
+   */
+  tokenScope?: TokenScope | "any";
+};
 
 export type SessionResolver = (ctx: Ctx) => Promise<SessionUser | null>;
+export type TokenResolver = (ctx: Ctx, token: string) => Promise<TokenAuth | null>;
 
 async function readJsonBody(req: Request, maxBytes?: number): Promise<unknown> {
   if (maxBytes === undefined) return req.json();
@@ -179,12 +187,16 @@ async function readJsonBody(req: Request, maxBytes?: number): Promise<unknown> {
   }
 }
 
-export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
+export function makeHandler(
+  deps: AppDeps,
+  sessionResolver: SessionResolver,
+  tokenResolver: TokenResolver,
+) {
   return function handler<B extends z.ZodType | undefined = undefined>(
     opts: HandlerOpts<B>,
     fn: (ctx: Ctx, body: Body<B>) => Promise<Response | unknown>,
   ): RouteHandler {
-    return async (req, server) => {
+    const route: RouteHandler = async (req, server) => {
       const started = performance.now();
       const publicOrigin = resolvePublicOrigin(req, deps.config);
       const ctx: Ctx = {
@@ -199,9 +211,19 @@ export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
       };
       let res: Response;
       try {
-        checkOrigin(req, publicOrigin);
+        // A token replaces the cookie altogether. Browsers don't send one by themselves, so it
+        // needs no origin check; public routes ignore it.
+        const token = opts.access === "public" ? null : readApiToken(req);
+        if (token !== null) {
+          const auth = await tokenResolver(ctx, token);
+          if (!auth) throw errors.unauthorized("Invalid or expired API token");
+          if (!route.tokenScope) throw errors.forbidden("API tokens can't be used here");
+          if (route.tokenScope !== "any" && !scopeAllows(auth.scopes, route.tokenScope))
+            throw errors.forbidden(`This API token needs the ${route.tokenScope} scope`);
+          ctx.user = auth.user;
+        } else checkOrigin(req, publicOrigin);
         if (opts.access !== "public") {
-          ctx.user = await sessionResolver(ctx);
+          if (token === null) ctx.user = await sessionResolver(ctx);
           if (opts.access !== "optional") {
             if (!ctx.user) throw errors.unauthorized();
             if (!hasRole(ctx.user, opts.access)) throw errors.forbidden("Insufficient role");
@@ -256,6 +278,8 @@ export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
       });
       return res;
     };
+    route.access = opts.access;
+    return route;
   };
 }
 

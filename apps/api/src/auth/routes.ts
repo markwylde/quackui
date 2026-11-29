@@ -54,7 +54,7 @@ export function authRoutes(handler: Handler) {
 
     "/api/auth/logout": {
       POST: handler({ access: "optional" }, async (ctx) => {
-        if (ctx.user) await deleteSession(ctx.deps.sql, ctx.user.sessionId);
+        if (ctx.user?.sessionId) await deleteSession(ctx.deps.sql, ctx.user.sessionId);
         ctx.headers.append("set-cookie", clearSessionCookie(ctx.secureCookies));
         return undefined;
       }),
@@ -72,7 +72,7 @@ export function authRoutes(handler: Handler) {
       POST: handler({ access: "viewer", body: ChangePasswordRequestSchema }, async (ctx, body) => {
         const { sql } = ctx.deps;
         const me = ctx.user;
-        if (!me) throw errors.unauthorized();
+        if (!me?.sessionId) throw errors.unauthorized();
         // Verify and update under the user's row lock so a concurrent admin reset/disable (or a
         // second change) is serialised: whichever commits second sees the other's new epoch.
         const updated = await sql.begin(async (tx) => {
@@ -99,6 +99,9 @@ export function authRoutes(handler: Handler) {
           // End every other session; keep this one alive on the new epoch.
           await tx`DELETE FROM sessions WHERE user_id = ${me.id} AND id <> ${me.sessionId}`;
           await tx`UPDATE sessions SET auth_epoch = ${u.auth_epoch} WHERE id = ${me.sessionId}`;
+          // API tokens survive the owner's own change; ones an earlier reset ended stay ended.
+          await tx`UPDATE api_tokens SET auth_epoch = ${u.auth_epoch}
+                   WHERE user_id = ${me.id} AND auth_epoch = ${row.auth_epoch}`;
           return u;
         });
         const [linked] = await withSsoLinks(sql, [updated], ctx.deps.config.oidc?.issuer ?? null);

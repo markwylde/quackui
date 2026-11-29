@@ -1,10 +1,10 @@
-import type { InputHTMLAttributes, LabelHTMLAttributes, ReactNode } from "react";
+import type { ComponentProps, LabelHTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export const fieldClass =
   "h-8 w-full rounded-sm border border-field bg-surface px-2.5 text-[13px] text-fg placeholder:text-fg-muted focus:border-fg-4 focus:outline-2 focus:outline-offset-0 focus:outline-accent/60 disabled:opacity-50";
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input className={cn(fieldClass, className)} {...props} />;
 }
 

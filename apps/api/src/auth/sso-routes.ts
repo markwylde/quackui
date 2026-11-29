@@ -159,7 +159,7 @@ export function ssoRoutes(handler: Handler) {
         const oidc = ctx.deps.oidc;
         if (!oidc) throw errors.notFound();
         const me = ctx.user;
-        if (!me) throw errors.unauthorized();
+        if (!me?.sessionId) throw errors.unauthorized();
         // Counted before the password check, so wrong passwords are limited too.
         await requireStartAllowed(ctx.deps.sql, ctx.ip);
         const [row]: UserRow[] = await ctx.deps.sql`SELECT * FROM users WHERE id = ${me.id}`;

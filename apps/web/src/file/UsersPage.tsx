@@ -28,6 +28,7 @@ import {
 } from "@/shell/ListPreview";
 import { matches } from "@/shell/Palette";
 import { ROLE_LABEL } from "@/shell/TitleBar";
+import { UserTokens } from "./ApiTokens";
 
 const ROLE_HELP: Record<Role, string> = {
   admin: "Manages users, sources and models",
@@ -228,6 +229,7 @@ function UserPreview({
         <PreviewRow k="Single sign-on" v={user.ssoLinked ? "Linked" : "Not linked"} />
         <PreviewRow k="Added" v={shortDate(user.createdAt)} />
       </PreviewSection>
+      <UserTokens user={user} />
       {dialog === "role" && <RoleDialog user={user} onClose={() => setDialog(null)} />}
       <ResetPasswordDialog
         user={dialog === "reset" ? user : null}
@@ -397,7 +399,7 @@ function ResetPasswordDialog({ user, onClose }: { user: User | null; onClose: ()
         }
       }}
       title="Reset password"
-      description={`${user?.email ?? ""} will be signed out everywhere and asked to choose a new password.`}
+      description={`${user?.email ?? ""} will be signed out everywhere and asked to choose a new password. Their API tokens stop working.`}
     >
       <form
         onSubmit={(e) => {
