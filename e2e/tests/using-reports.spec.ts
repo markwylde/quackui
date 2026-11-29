@@ -419,7 +419,8 @@ test("a legacy chart renders query results and supports role drops and drill", a
   await properties.getByLabel("Preset").selectOption("legacy");
   const canvas = block.locator('[data-chart-renderer="canvas"] canvas');
   await expect(canvas).toBeVisible();
-  // Find a real painted mark by the first Legacy palette colour, then click in viewport coordinates.
+  // Find a real painted mark by the first Legacy palette colour (below the roles, which are over the
+  // top of the plot), then click in viewport coordinates.
   const mark = await canvas.evaluate((node: HTMLCanvasElement) => {
     const pixels = node.getContext("2d")?.getImageData(0, 0, node.width, node.height).data;
     if (!pixels) throw new Error("Cannot read the rendered chart");
@@ -432,7 +433,7 @@ test("a legacy chart renders query results and supports role drops and drill", a
         pixels[offset + 3] === 255
       );
     };
-    for (let y = 5; y < node.height - 5; y++) {
+    for (let y = Math.ceil(node.height / 4); y < node.height - 5; y++) {
       for (let x = 5; x < node.width - 5; x++) {
         if (!isMark(x, y) || !isMark(x - 4, y - 4) || !isMark(x + 4, y + 4)) continue;
         const rect = node.getBoundingClientRect();

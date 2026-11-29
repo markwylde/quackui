@@ -88,7 +88,11 @@ const HANDLE_POS: Record<Edge, string> = {
 };
 
 const chartRoleClass =
-  "h-7 min-w-20 flex-1 rounded border border-dashed border-stone-300 px-2 text-xs text-stone-600";
+  "pointer-events-auto h-7 min-w-0 flex-1 truncate rounded border border-dashed border-stone-300 bg-white text-xs text-stone-600";
+
+/** Over the top of the chart; only what is in it takes the pointer, so the plot beside it still does. */
+const chartRoleLayerClass =
+  "pointer-events-none absolute inset-x-0 top-0 z-20 flex max-h-full flex-col gap-1 overflow-x-hidden overflow-y-auto px-2 py-1.5";
 
 export type CanvasApi = {
   def: ReportDefinition;
@@ -295,12 +299,14 @@ type Hover = {
   /** A part or pad the drop replaces or fills. */
   box?: Rect;
   boxLabel?: string;
+  /** Whether the box is relative to the frame (over what doesn't scroll), rather than the body. */
+  boxInFrame?: boolean;
   /** Pointer, relative to the frame: where a refusal is said. */
   at?: { x: number; y: number };
 };
 
 /** Where a pointer is, as a drop: the target and how to draw it. */
-type Hit = { target: DropTarget; bar?: Rect; box?: Rect; boxLabel?: string };
+type Hit = { target: DropTarget; bar?: Rect; box?: Rect; boxLabel?: string; boxInFrame?: boolean };
 
 /** Empty roles that get a pad to drop on, since a block draws nothing for them. */
 const PAD_LABEL: Partial<Record<Zone, string>> = {
@@ -348,14 +354,22 @@ function partSelector(blockId: string, part: Part): string {
   return `[data-block-id=${q(blockId)}] [data-part=${q(part.kind)}]${field}${role}`;
 }
 
-/** How a selected part is marked: cells tinted, chart marks outlined. */
+/** How a selected part is marked: cells tinted, role buttons too (solid, as they're over the plot), chart marks outlined. */
 const partStyle = (sel: string) => {
   const tint = "color-mix(in srgb, var(--color-duck-300) 40%, transparent)";
   return `${sel}:not(rect, path, circle) { background-color: ${tint}; }
+${sel}:is(button) { background-color: color-mix(in srgb, var(--color-duck-300) 40%, var(--color-white)); }
 ${sel}:is(ul, li) { outline: 2px solid var(--color-duck-500); outline-offset: 2px; }
 ${sel}:is(rect, path, circle) { stroke: var(--color-duck-600); stroke-width: 2px; }
 ${sel}[data-part="axis"] { fill: ${tint}; stroke: none; }`;
 };
+
+/** What a drop on a marked box would do. */
+const BoxLabel = ({ children }: { children: string }) => (
+  <span className="absolute top-1 left-1/2 -translate-x-1/2 rounded bg-duck-600 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-white">
+    {children}
+  </span>
+);
 
 const NO_FIELDS = "Text and image blocks don’t take fields";
 
@@ -619,11 +633,16 @@ function BlockFrame({
         const prior = zone === "measures" ? undefined : zoneIds(block, zone)[0];
         return {
           target: { kind: "zone", zone },
-          box: toBody(pad.getBoundingClientRect()),
+          box: frameRel(pad.getBoundingClientRect()),
+          boxInFrame: true,
           boxLabel: prior ? `Replace ${api.label(prior)}` : "Add field",
         };
       }
-      return { target: { kind: "zone", zone }, box: frameRel(pad.getBoundingClientRect()) };
+      return {
+        target: { kind: "zone", zone },
+        box: frameRel(pad.getBoundingClientRect()),
+        boxInFrame: true,
+      };
     }
     if (block.type === "table") {
       const hs = headers();
@@ -701,12 +720,12 @@ function BlockFrame({
     return { target: { kind: "data" } };
   };
 
-  /** A screen rect relative to the frame (unscaled). */
+  /** A screen rect relative to the frame, inside its border (unscaled). */
   const frameRel = (b: DOMRect): Rect => {
     const f = frame.current?.getBoundingClientRect();
     return {
-      x: (b.left - (f?.left ?? 0)) / api.scale,
-      y: (b.top - (f?.top ?? 0)) / api.scale,
+      x: (b.left - (f?.left ?? 0)) / api.scale - (frame.current?.clientLeft ?? 0),
+      y: (b.top - (f?.top ?? 0)) / api.scale - (frame.current?.clientTop ?? 0),
       w: b.width / api.scale,
       h: b.height / api.scale,
     };
@@ -765,7 +784,8 @@ function BlockFrame({
           ? res.ok
             ? {
                 ok: true,
-                box: toBody(hit?.node.getBoundingClientRect() ?? new DOMRect()),
+                box: frameRel(hit?.node.getBoundingClientRect() ?? new DOMRect()),
+                boxInFrame: true,
                 boxLabel: res.replaced ? `Replace ${api.label(res.replaced.field)}` : "Add field",
               }
             : { ok: false, at: pointer(e), message: res.message }
@@ -785,7 +805,13 @@ function BlockFrame({
     setHover(
       res
         ? res.ok
-          ? { ok: true, bar: hit.bar, box: hit.box, boxLabel: hit.boxLabel }
+          ? {
+              ok: true,
+              bar: hit.bar,
+              box: hit.box,
+              boxLabel: hit.boxLabel,
+              boxInFrame: hit.boxInFrame,
+            }
           : { ok: false, message: res.message, at: pointer(e) }
         : null,
     );
@@ -1043,139 +1069,166 @@ function BlockFrame({
           </div>
         )}
         <div
-          ref={body}
           onPointerDown={onBodyPointerDown}
-          className="relative flex min-h-0 flex-1 flex-col overflow-auto [&_.block-scroll]:max-h-none"
+          className="relative isolate flex min-h-0 flex-1 flex-col"
         >
+          {/* Over the chart rather than in its layout, so that showing the roles never resizes it. */}
           {templateChart && (selected || draggingField) && (
-            <div className="flex shrink-0 flex-wrap gap-1.5 px-2 pt-1.5">
+            <div className={chartRoleLayerClass}>
+              <div className="flex shrink-0 gap-1">
+                {CHART_TEMPLATES[templateChart.chart].roles.map((role) => {
+                  const slot = chartRoleSlots(templateChart, role.id)[0];
+                  const pressed = part?.kind === "chartRole" && part.role === role.id;
+                  return (
+                    <button
+                      type="button"
+                      key={role.id}
+                      data-chart-role={role.id}
+                      data-part="chartRole"
+                      data-slot={slot?.id}
+                      aria-pressed={pressed}
+                      title={role.label}
+                      className={chartRoleClass}
+                      disabled={
+                        !!pendingRole &&
+                        selected &&
+                        !dropChartRole(templateChart, role.id, pendingRole, api.fields).ok
+                      }
+                      onClick={() => {
+                        if (pendingRole && selected) chartRoleDrop(role.id, pendingRole);
+                        else
+                          api.select(block.id, {
+                            kind: "chartRole",
+                            role: role.id,
+                            slot: slot?.id,
+                          });
+                      }}
+                    >
+                      {role.label}
+                    </button>
+                  );
+                })}
+              </div>
               {pendingRole && selected && (
-                <div className="flex w-full items-center justify-between text-xs" role="status">
-                  Choose a role for {api.label(pendingRole.id)}
+                <div
+                  className="pointer-events-auto flex shrink-0 items-center justify-between rounded bg-white gap-1 px-1 text-xs"
+                  role="status"
+                >
+                  <span className="min-w-0 truncate">
+                    Choose a role for {api.label(pendingRole.id)}
+                  </span>
                   <button type="button" onClick={() => setPendingRole(null)} className="underline">
                     Cancel
                   </button>
                 </div>
               )}
-              {CHART_TEMPLATES[templateChart.chart].roles.map((role) => {
-                const slot = chartRoleSlots(templateChart, role.id)[0];
-                const pressed = part?.kind === "chartRole" && part.role === role.id;
-                return (
-                  <button
-                    type="button"
-                    key={role.id}
-                    data-chart-role={role.id}
-                    data-part="chartRole"
-                    data-slot={slot?.id}
-                    aria-pressed={pressed}
-                    className={chartRoleClass}
-                    disabled={
-                      !!pendingRole &&
-                      selected &&
-                      !dropChartRole(templateChart, role.id, pendingRole, api.fields).ok
-                    }
-                    onClick={() => {
-                      if (pendingRole && selected) chartRoleDrop(role.id, pendingRole);
-                      else
-                        api.select(block.id, { kind: "chartRole", role: role.id, slot: slot?.id });
-                    }}
-                  >
-                    {role.label}
-                  </button>
-                );
-              })}
             </div>
           )}
           {block.type === "chart" && !templateChart && (selected || draggingField) && (
-            <div className="flex shrink-0 flex-wrap gap-1.5 px-2 pt-1.5">
-              <button
-                type="button"
-                data-drop-zone="category"
-                data-part="axis"
-                aria-pressed={part?.kind === "axis"}
-                className={chartRoleClass}
-                onClick={() => api.select(block.id, { kind: "axis" })}
-              >
-                Category
-              </button>
-              {block.chart !== "pie" && (
+            <div className={chartRoleLayerClass}>
+              <div className="flex shrink-0 gap-1">
                 <button
                   type="button"
-                  data-drop-zone="series"
-                  data-part="legend"
-                  aria-pressed={part?.kind === "legend"}
+                  data-drop-zone="category"
+                  title="Category"
+                  data-part="axis"
+                  aria-pressed={part?.kind === "axis"}
                   className={chartRoleClass}
-                  onClick={() => api.select(block.id, { kind: "legend" })}
+                  onClick={() => api.select(block.id, { kind: "axis" })}
                 >
-                  Legend
+                  Category
                 </button>
-              )}
-              <button
-                type="button"
-                data-drop-zone="measures"
-                aria-pressed={part?.kind === "value"}
-                data-part={block.measures[0] ? "value" : undefined}
-                data-field={block.measures[0]}
-                className={chartRoleClass}
-                onClick={() => {
-                  if (block.measures[0])
-                    api.select(block.id, { kind: "value", field: block.measures[0] });
+                {block.chart !== "pie" && (
+                  <button
+                    type="button"
+                    data-drop-zone="series"
+                    title="Legend"
+                    data-part="legend"
+                    aria-pressed={part?.kind === "legend"}
+                    className={chartRoleClass}
+                    onClick={() => api.select(block.id, { kind: "legend" })}
+                  >
+                    Legend
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-drop-zone="measures"
+                  title="Values"
+                  aria-pressed={part?.kind === "value"}
+                  data-part={block.measures[0] ? "value" : undefined}
+                  data-field={block.measures[0]}
+                  className={chartRoleClass}
+                  onClick={() => {
+                    if (block.measures[0])
+                      api.select(block.id, { kind: "value", field: block.measures[0] });
+                  }}
+                >
+                  Values
+                </button>
+              </div>
+            </div>
+          )}
+          <div
+            ref={body}
+            className={cn(
+              "relative flex min-h-0 flex-1 flex-col overflow-auto [&_.block-scroll]:max-h-none",
+              // A message instead of a plot starts below where the roles go, selected or not.
+              block.type === "chart" && "[&:not(:has([data-chart-renderer]))]:pt-9",
+            )}
+          >
+            {data ? (
+              api.section ? (
+                <BlockLoadView
+                  {...bodyProps}
+                  block={shownBlock(data)}
+                  load={api.section.loads.get(block.id) ?? notLoaded(data)}
+                  section={api.section.at}
+                />
+              ) : (
+                <BlockBody {...bodyProps} block={shownBlock(data)} report={api.shown} />
+              )
+            ) : (
+              <ContentView block={block as ContentBlock} />
+            )}
+            {hover?.ok && hover.bar && (
+              <div
+                aria-hidden
+                data-testid="insertion-bar"
+                className="pointer-events-none absolute z-10 rounded-full bg-duck-600"
+                style={{
+                  left: hover.bar.x,
+                  top: hover.bar.y,
+                  width: hover.bar.w,
+                  height: hover.bar.h,
+                }}
+              />
+            )}
+            {hover?.ok && hover.box && !hover.boxInFrame && (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute z-10 rounded-sm border-2 border-duck-600 bg-duck-300/30"
+                style={{
+                  left: hover.box.x,
+                  top: hover.box.y,
+                  width: hover.box.w,
+                  height: hover.box.h,
                 }}
               >
-                Values
-              </button>
-            </div>
-          )}
-          {data ? (
-            api.section ? (
-              <BlockLoadView
-                {...bodyProps}
-                block={shownBlock(data)}
-                load={api.section.loads.get(block.id) ?? notLoaded(data)}
-                section={api.section.at}
-              />
-            ) : (
-              <BlockBody {...bodyProps} block={shownBlock(data)} report={api.shown} />
-            )
-          ) : (
-            <ContentView block={block as ContentBlock} />
-          )}
-          {hover?.ok && hover.bar && (
-            <div
-              aria-hidden
-              data-testid="insertion-bar"
-              className="pointer-events-none absolute z-10 rounded-full bg-duck-600"
-              style={{
-                left: hover.bar.x,
-                top: hover.bar.y,
-                width: hover.bar.w,
-                height: hover.bar.h,
-              }}
-            />
-          )}
-          {hover?.ok && hover.box && hover.boxLabel && (
-            <div
-              aria-hidden
-              className="pointer-events-none absolute z-10 rounded-sm border-2 border-duck-600 bg-duck-300/30"
-              style={{
-                left: hover.box.x,
-                top: hover.box.y,
-                width: hover.box.w,
-                height: hover.box.h,
-              }}
-            >
-              <span className="absolute top-1 left-1/2 -translate-x-1/2 rounded bg-duck-600 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-white">
-                {hover.boxLabel}
-              </span>
-            </div>
-          )}
+                {hover.boxLabel && <BoxLabel>{hover.boxLabel}</BoxLabel>}
+              </div>
+            )}
+          </div>
         </div>
-        {hover?.ok && hover.box && !hover.boxLabel && (
+        {hover?.ok && hover.box && hover.boxInFrame && (
           <div
             aria-hidden
-            className="pointer-events-none absolute z-10 rounded border-2 border-duck-600 bg-duck-300/30"
+            data-testid="role-marker"
+            className="pointer-events-none absolute rounded border-2 border-duck-600 bg-duck-300/30"
             style={{ left: hover.box.x, top: hover.box.y, width: hover.box.w, height: hover.box.h }}
-          />
+          >
+            {hover.boxLabel && <BoxLabel>{hover.boxLabel}</BoxLabel>}
+          </div>
         )}
         {selected &&
           EDGES.map((edge) => (

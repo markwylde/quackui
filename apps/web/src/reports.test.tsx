@@ -1040,6 +1040,67 @@ describe("Report builder", () => {
     expect(within(empty).queryByRole("button", { name: /^Legend$/ })).toBeNull();
   });
 
+  test("a chart's roles sit over its body, not in it, and only while it is selected", async () => {
+    api(editor, {
+      blocks: [
+        {
+          id: "c",
+          type: "chart",
+          chart: "column",
+          category: "d:year",
+          measures: ["m:qty"],
+          layout: { x: 0, y: 0, w: 560, h: 320 },
+        },
+        {
+          id: "d",
+          type: "chart",
+          chart: "stackedColumn",
+          layout: { x: 0, y: 340, w: 560, h: 320 },
+        },
+      ],
+    } as ReportDefinitionInput);
+    const user = userEvent.setup();
+    renderApp(`/reports/${REPORT}/edit`);
+    const legacy = await screen.findByRole("group", { name: "Quantity, Year (chart)" });
+    const template = block("New chart (chart)");
+    for (const chart of [legacy, template]) {
+      expect(within(chart).queryByRole("button", { name: /^Category$/ })).toBeNull();
+      await user.click(chart);
+      const category = within(chart).getByRole("button", { name: /^Category$/ });
+      // Beside the scrolling body, in a layer that lets the pointer through to the chart.
+      expect(chart.contains(category.closest(".overflow-auto"))).toBe(false);
+      expect(category.closest(".absolute.pointer-events-none")).toBeTruthy();
+      expect(category.classList.contains("pointer-events-auto")).toBe(true);
+      // The drop's marker is on the frame, over the roles.
+      fireEvent.dragOver(category, { dataTransfer: drag("dimension", "d:cat") });
+      const marker = within(chart).getByTestId("role-marker");
+      expect(marker.parentElement).toBe(chart);
+      expect(marker.textContent).toBe(chart === legacy ? "Replace Year" : "Add field");
+      fireEvent.dragLeave(chart);
+      expect(within(chart).queryByTestId("role-marker")).toBeNull();
+      // A field that doesn't fit is refused, with the reason and no marker.
+      fireEvent.dragOver(category, { dataTransfer: drag("measure", "m:qty") });
+      expect(within(chart).queryByTestId("role-marker")).toBeNull();
+      expect(
+        within(screen.getByTestId("report-page")).getByText(
+          chart === legacy
+            ? "Axis take dimensions; Quantity is a measure"
+            : "Quantity cannot be used for Category",
+        ),
+      ).toBeTruthy();
+      fireEvent.dragLeave(chart);
+    }
+    expect(within(legacy).queryByRole("button", { name: /^Category$/ })).toBeNull();
+
+    // A field that fits several roles asks for one in the same layer.
+    fireEvent.drop(template, { dataTransfer: drag("dimension", "d:cat") });
+    const chooser = within(template).getByText("Choose a role for Category");
+    expect(template.contains(chooser.closest(".overflow-auto"))).toBe(false);
+    await user.click(within(template).getByRole("button", { name: /^Category$/ }));
+    expect(within(template).queryByText("Choose a role for Category")).toBeNull();
+    expect(crumbs().at(-1)).toContain("Category");
+  });
+
   test("headers drag to reorder and off the table to remove; edges resize; double-click fits", async () => {
     api(editor, threeCols);
     const user = userEvent.setup();
