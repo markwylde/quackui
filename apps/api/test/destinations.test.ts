@@ -200,7 +200,7 @@ describe.skipIf(!hasDb)("destinations", () => {
   });
 
   test("an admin's API token sees settings only with the admin scope", async () => {
-    const d = await made(email());
+    const d = await made(email({}, { password: PASSWORD }));
     const a = await x.user("admin");
     const seen = async (scopes: string[]) => {
       const json = { name: "t", expiresInDays: 1, scopes };
