@@ -10,6 +10,7 @@ export type SourceRow = {
   status: Source["status"];
   error: string | null;
   fingerprint: string | null;
+  needs_refresh: boolean;
   table_count: number | null;
   last_scanned_at: Date | null;
   introspected_at: Date | null;

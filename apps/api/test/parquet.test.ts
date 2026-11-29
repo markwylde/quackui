@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -249,7 +249,14 @@ describe.skipIf(!hasDb)("Parquet sources", () => {
     await writeParquet(file(), `${ORDERS} UNION ALL SELECT 4, 1, 100.0, 'secret-d'`);
     const fresh = await query(spec);
     expect(fresh).toMatchObject({ cached: false, rows: [[135]] });
-    await app.sources.run();
+    const introspectOne = app.sources.introspectOne.bind(app.sources);
+    let during = "";
+    const refresh = spyOn(app.sources, "introspectOne").mockImplementation(async (id) => {
+      during = (await sourceByPath(app, "finance/orders.parquet")).status;
+      return introspectOne(id);
+    });
+    await app.sources.run().finally(() => refresh.mockRestore());
+    expect(during).toBe("ready");
     expect(await sourceByPath(app, "finance/orders.parquet")).toMatchObject({ status: "ready" });
     expect((await query(spec)).rows).toEqual([[135]]);
   });
