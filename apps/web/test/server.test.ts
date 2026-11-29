@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseTrustedProxies } from "../forwarded.ts";
 import { createWebServer, longRouteTimeout, maxBodyFromEnv, secondsFromEnv } from "../server.ts";
 
 let dir: string;
@@ -119,6 +120,50 @@ describe("api proxy", () => {
     expect(h["x-forwarded-proto"]).toBe("http");
     expect(h["x-forwarded-host"]).toBe(`127.0.0.1:${web.port}`);
     expect(h.host).toBe(`127.0.0.1:${web.port}`);
+  });
+
+  test("believes X-Forwarded-For only from a trusted proxy", async () => {
+    const seen = async (trusted: string) => {
+      const server = createWebServer({
+        apiUrl: `http://127.0.0.1:${api.port}`,
+        staticDir: dir,
+        port: 0,
+        hostname: "127.0.0.1",
+        trustedProxies: parseTrustedProxies(trusted),
+      });
+      try {
+        await fetch(`http://127.0.0.1:${server.port}/api/x`, {
+          headers: {
+            "x-forwarded-for": "6.6.6.6, 203.0.113.7",
+            "x-forwarded-proto": "https",
+            "x-forwarded-host": "evil.example",
+            "x-real-ip": "6.6.6.6",
+          },
+        });
+        const h = lastApiRequest?.headers ?? {};
+        expect(h["x-forwarded-proto"]).toBe("http");
+        expect(h["x-forwarded-host"]).toBe(`127.0.0.1:${server.port}`);
+        expect(h["x-real-ip"]).toBeUndefined();
+        return h["x-forwarded-for"];
+      } finally {
+        server.stop(true);
+      }
+    };
+    expect(await seen("127.0.0.1")).toBe("203.0.113.7");
+    expect(await seen("10.0.0.0/8")).toBe("127.0.0.1");
+    expect(await seen("")).toBe("127.0.0.1");
+  });
+
+  test("the server does not start with an invalid trusted proxy", async () => {
+    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server.ts")], {
+      env: { ...process.env, PORT: "0", STATIC_DIR: dir, QUACKUI_TRUSTED_PROXIES: "proxy.local" },
+      stdout: "ignore",
+      stderr: "pipe",
+      timeout: 4_000, // a server that does start must not outlive the test
+    });
+    const [code, err] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+    expect(code).not.toBe(0);
+    expect(err).toContain('QUACKUI_TRUSTED_PROXIES: "proxy.local"');
   });
 
   test("returns 502 when the API is down", async () => {

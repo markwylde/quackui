@@ -74,7 +74,7 @@ const redirectTo = (href: string) =>
 /** Redirect to an app path on the public origin. */
 const redirect = (ctx: Ctx, path: string) => redirectTo(`${ctx.publicOrigin}${path}`);
 
-/** Record a start for the IP and report whether it was over the shared limit (D3). */
+/** Record a start for the IP unless it is over the shared limit (D3); a refused one is not counted. */
 async function startAllowed(sql: SQL, ip: string): Promise<boolean> {
   const key = `oidc-start:${ip}`;
   return sql.begin(async (tx) => {
@@ -83,8 +83,9 @@ async function startAllowed(sql: SQL, ip: string): Promise<boolean> {
       SELECT count(*)::int AS n FROM login_attempts
       WHERE key = ${key}
         AND attempted_at > now() - make_interval(mins => ${START_WINDOW_MINUTES})`;
+    if (n >= START_LIMIT) return false;
     await tx`INSERT INTO login_attempts (key) VALUES (${key})`;
-    return n < START_LIMIT;
+    return true;
   });
 }
 
