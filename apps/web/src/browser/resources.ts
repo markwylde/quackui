@@ -783,6 +783,7 @@ define(
   async ({ qc }, { sourceId, ...body }) => {
     const result = await api.setColumnSecurity(sourceId, body);
     qc.setQueryData(columnSecurityKey(sourceId), result);
+    await qc.invalidateQueries({ queryKey: [...columnSecurityKey(sourceId), "preview"] });
     return result;
   },
   admin,

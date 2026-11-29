@@ -207,11 +207,6 @@ async function insertVersion(
     ]);
   }
   const { catalogs, stamps: currentStamps } = await readySources(tx, sources, true, stamps);
-  const problems = [
-    ...validate(definition, catalogs),
-    ...sourceIdProblems(definition, sources, history),
-  ];
-  if (problems.length) throw problemsError("The model has problems", problems);
   await guardColumns(
     tx,
     sources.map((s) => ({
@@ -219,6 +214,11 @@ async function insertVersion(
       catalog: (catalogs[s.alias] as NonNullable<SourceCatalogs[string]>).catalog,
     })),
   );
+  const problems = [
+    ...validate(definition, catalogs),
+    ...sourceIdProblems(definition, sources, history),
+  ];
+  if (problems.length) throw problemsError("The model has problems", problems);
   const savedReview = review ?? history[0]?.review;
   await tx`INSERT INTO model_versions (model_id, version, definition, created_by, inference_review)
            VALUES (${modelId}, ${version}, ${JSON.stringify(definition)}::jsonb, ${userId}, ${savedReview ? JSON.stringify(savedReview) : null}::jsonb)`;
@@ -339,11 +339,24 @@ async function visibleVersion<V extends { version: number; definition: ModelDefi
 ) {
   const access = await rowAccess(q, a.id, id, v.version);
   const { definition, hidden, masked } = visibleModel(v.definition, access.columns);
+  // Inference reasons name other columns, hidden ones among them.
+  const plain = <T extends { inference?: unknown }>(items: T[]): T[] =>
+    items.map(({ inference: _, ...item }) => item as T);
+  const shown: ModelDefinition = access.columns.hidden.length
+    ? {
+        ...definition,
+        tables: plain(definition.tables),
+        dimensions: plain(definition.dimensions),
+        measures: plain(definition.measures),
+        joins: plain(definition.joins),
+        hierarchies: plain(definition.hierarchies),
+      }
+    : definition;
   const limited = access.columns.hidden.length + access.columns.masked.length > 0;
   return {
     access,
     // The review lists every column that was offered, whether or not a field uses it.
-    version: { ...v, definition, review: limited ? undefined : v.review },
+    version: { ...v, definition: shown, review: limited ? undefined : v.review },
     columnScope: hidden.size || masked.size ? { masked: [...masked].sort() } : undefined,
   };
 }

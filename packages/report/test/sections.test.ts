@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { CrosstabBlock, QueryResult, ResultValue } from "@quackui/shared";
+import type {
+  CrosstabBlock,
+  DataBlock,
+  QueryResult,
+  ResultValue,
+  TabSection,
+} from "@quackui/shared";
 import {
   blockQueries,
   crosstabFormatters,
@@ -345,4 +351,23 @@ describe("alerts", () => {
       reason: "incomplete",
     });
   });
+});
+
+test("a masked section is one section of dots, its cut included", () => {
+  const main = {
+    columns: [
+      { id: "d:s", label: "S", role: "dimension", kind: "text", type: "T", masked: true },
+      { id: "m:q", label: "Q", role: "measure", kind: "number", type: "N" },
+    ],
+    rows: [[null, 3]],
+    rowCount: 1,
+    truncated: false,
+    limitedPartitions: [null],
+  } as unknown as QueryResult;
+  const section = { field: "d:s" } as TabSection;
+  expect(sectionValues(section, [main])).toEqual(["•••"]);
+  const b = { id: "b", type: "table", columns: [{ field: "m:q" }] } as unknown as DataBlock;
+  const part = sectionSplitter(b, "d:s", { main })("•••").main;
+  expect(part?.rows).toEqual([[3]]);
+  expect(part?.limitedPartitions).toEqual(["•••"]);
 });

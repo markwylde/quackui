@@ -199,6 +199,9 @@ describe("hidden fields look unknown", () => {
     expect(limited.rows).toEqual([["G1", 5]]);
     expect(limited.compiled.params).toEqual(["A"]);
     expect(limited.compiled.shownParams).toEqual([MASK]);
+    expect(limited.compiled.sql).toContain("pname");
+    expect(limited.compiled.shownSql).not.toContain("pname");
+    expect(limited.compiled.shownSql).not.toContain("$1");
     expect((await run(spec, ALL_COLUMNS, rule)).compiled.shownParams).toEqual(["A"]);
     // A value the caller sends isn't merged with the rule's, so it can't be used to guess it.
     const guess = await run(

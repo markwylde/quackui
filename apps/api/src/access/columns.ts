@@ -144,8 +144,16 @@ export async function putColumnSecurity(
   await sql.begin(async (tx) => {
     await lockRowSecurity(tx);
     // Holds the row, so the catalog read next is the one models are checked against.
-    const [held] = await tx`SELECT 1 FROM sources WHERE id = ${sourceId} FOR UPDATE`;
+    const [held]: { revision: number }[] = await tx`
+      SELECT column_policy_revision AS revision FROM sources WHERE id = ${sourceId} FOR UPDATE`;
     if (!held) throw errors.notFound("Source not found");
+    if (body.expectedRevision !== undefined && body.expectedRevision !== held.revision)
+      throw new HttpError(
+        409,
+        "stale_revision",
+        "Column security of this source was changed by someone else; reload it and try again",
+        { revision: held.revision },
+      );
     const { catalog } = catalogOf(await sourceRow(tx, sourceId));
     const where = tx`source_id = ${sourceId} AND schema_name = ${schema}
       AND table_name = ${table} AND column_name = ${column}`;
@@ -257,8 +265,11 @@ export async function withheldColumns(
   stats: CatalogStats | null,
 ): Promise<Pick<SourceDetailResponse, "catalog" | "stats">> {
   if (isAdmin(user)) return { catalog, stats };
-  const { hidden, masked } = await sourceColumnAccess(sql, user, sourceId);
-  const protections = (await protectionsOf(sql, sourceId)).map(sourceColumn);
+  // One statement: what is protected and what the user has of it can't come from two policies.
+  const levels: LevelRow[] = await levelsQuery(sql, user.id, sql`SELECT ${sourceId}::uuid`);
+  const protections = levels.map(sourceColumn);
+  const hidden = levels.filter((l) => l.level === null).map(sourceColumn);
+  const masked = levels.filter((l) => l.level === "masked").map(sourceColumn);
   // A protected column may be there under another name: no statistics until an admin says.
   const stale = protections.some((c) => !hasColumn(catalog as Catalog, c));
   if (!hidden.length && !masked.length && !stale) return { catalog, stats };
@@ -306,12 +317,15 @@ export async function withheldColumns(
   };
 }
 
-/** Every string in a value: field ids wherever a report keeps them. */
+/** What people write in a report, which never refers to a field. */
+const TEXT_KEYS = new Set(["title", "label", "markdown", "alt", "name", "values", "description"]);
+
+/** Every other string in a report: field ids and formulas wherever it keeps them. */
 function strings(value: unknown, into: Set<string> = new Set()): Set<string> {
   if (typeof value === "string") into.add(value);
   else if (Array.isArray(value)) for (const v of value) strings(v, into);
   else if (value && typeof value === "object")
-    for (const v of Object.values(value)) strings(v, into);
+    for (const [k, v] of Object.entries(value)) if (!TEXT_KEYS.has(k)) strings(v, into);
   return into;
 }
 

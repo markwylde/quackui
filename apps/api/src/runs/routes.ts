@@ -1,6 +1,9 @@
+import { visibleModel } from "@quackui/query";
+import { alertText } from "@quackui/report";
 import {
   type AlertResult,
   type QueryResult,
+  type ReportDefinition,
   ReportDefinitionReadSchema,
   type ResolvedPeriodInfo,
   type ResultValue,
@@ -27,9 +30,10 @@ import {
   reportLevels,
   requireReport,
 } from "../access/index.ts";
-import { type RunAccessRow, runDataChecker } from "../access/rows.ts";
+import { type RunAccessRow, rowAccess, runDataChecker } from "../access/rows.ts";
 import { type Ctx, errors, type Handler, hasRole, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
+import { currentModel, runLabels } from "./service.ts";
 
 type RunRow = {
   id: string;
@@ -109,6 +113,25 @@ export async function stillReadable(
   return check({ ...run, access_key: r.access_key });
 }
 
+/**
+ * A run's alert. One that never read data has no access key to check, and its condition was
+ * worded for the schedule's owner: it is worded again for a reader with fewer fields.
+ */
+async function shownAlert(
+  sql: SQL,
+  a: Actor,
+  run: RunRow,
+  def: ReportDefinition,
+  result: AlertResult | null,
+): Promise<AlertResult | null> {
+  if (!result || run.access_key !== null || hasRole(a, "admin")) return result;
+  const { columns } = await rowAccess(sql, a.id, run.model_id);
+  if (!columns.hidden.length) return result;
+  const model = visibleModel(await currentModel(sql, run.model_id), columns).definition;
+  const { fields } = runLabels(def, model);
+  return { ...result, condition: alertText(result.alert, def, (id) => fields[id] ?? id) };
+}
+
 async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail }> {
   const [row]: RunRow[] = await sql`${SELECT(sql)} WHERE r.id = ${id}`;
   if (!row) throw errors.notFound("Run not found");
@@ -160,15 +183,18 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
     SELECT seq, at, level, message, block_id FROM run_logs WHERE run_id = ${id} ORDER BY seq`;
   if (!withheld && !(await stillReadable(sql, check, row))) withheld = true;
   const e = extra as NonNullable<typeof extra>;
+  const definition = ReportDefinitionReadSchema.parse(parseJson(e.definition)) as ReportDefinition;
   return {
     run: {
       ...summary(row, withheld),
       canCancel: row.requested_by === a.id || lvl >= EDIT,
-      alert: withheld ? null : parseJson<AlertResult>(e.alert_result),
+      alert: withheld
+        ? null
+        : await shownAlert(sql, a, row, definition, parseJson<AlertResult>(e.alert_result)),
       canSend: !withheld && lvl >= EDIT && hasRole(a, "editor"),
       restricted: await dataRestricted(sql, row.model_id),
       answers: (parseJson<RunAnswers>(e.answers) ?? {}) as RunAnswers,
-      definition: ReportDefinitionReadSchema.parse(parseJson(e.definition)),
+      definition,
       labels: withheld ? null : (parseJson<RunLabels>(e.labels) ?? null),
       reportRevision: e.report_revision,
       modelId: e.model_id,

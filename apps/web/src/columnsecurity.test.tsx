@@ -166,6 +166,7 @@ describe("Column security editor", () => {
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
       ...col("people", "email"),
       grants: [{ groupId: G_ALL, level: "masked" }],
+      expectedRevision: 0,
     });
     expect(screen.getByText("Also affects: Payroll")).toBeTruthy();
   });

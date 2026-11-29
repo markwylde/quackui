@@ -72,12 +72,14 @@ function GrantEditor({
   sourceId,
   column,
   protection,
+  revision,
   groups,
   onDone,
 }: {
   sourceId: string;
   column: SourceColumn;
   protection: ColumnProtection | undefined;
+  revision: number | undefined;
   groups: Group[];
   onDone: () => void;
 }) {
@@ -85,6 +87,8 @@ function GrantEditor({
   const [levels, setLevels] = useState<Record<string, ColumnLevel | undefined>>(() =>
     Object.fromEntries((protection?.grants ?? []).map((g) => [g.groupId, g.level])),
   );
+  // As it was when the form opened: what the person is editing.
+  const [expectedRevision] = useState(revision);
   const save = useMutation({
     mutationFn: (grants: { groupId: string; level: ColumnLevel }[] | null) =>
       api.setColumnSecurity(sourceId, {
@@ -92,10 +96,16 @@ function GrantEditor({
         table: column.table,
         column: column.column,
         grants,
+        ...(expectedRevision === undefined ? {} : { expectedRevision }),
       }),
     onSuccess: (data) => {
       qc.setQueryData(columnSecurityKey(sourceId), data);
+      void qc.invalidateQueries({ queryKey: [...columnSecurityKey(sourceId), "preview"] });
       onDone();
+    },
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === "stale_revision")
+        void qc.invalidateQueries({ queryKey: columnSecurityKey(sourceId), exact: true });
     },
   });
   const name = `${tableName(column)}.${column.column}`;
@@ -312,6 +322,7 @@ function Editor({
                         sourceId={sourceId}
                         column={c}
                         protection={p}
+                        revision={security.get(sourceId)?.policyRevision}
                         groups={groups}
                         onDone={() => setEditing(null)}
                       />

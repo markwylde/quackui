@@ -47,6 +47,8 @@ export const PutColumnSecurityRequestSchema = SourceColumnSchema.extend({
       message: "A group can have one grant on a column",
     })
     .nullable(),
+  /** The policy revision the caller saw: 409 `stale_revision` if it has changed. */
+  expectedRevision: z.number().int().nonnegative().optional(),
 });
 export type PutColumnSecurityRequest = z.infer<typeof PutColumnSecurityRequestSchema>;
 

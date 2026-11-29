@@ -379,6 +379,10 @@ export class ScheduleService {
         const { model, kinds } = await currentModelKinds(tx, r.model_id);
         const problem = alertProblem(alert, def, model, kinds);
         if (problem) throw invalid(problem);
+      }
+      // The saver becomes the owner the alert is evaluated as, mentioned or not.
+      if (body.enabled) {
+        const { model } = await currentModelKinds(tx, r.model_id);
         const { columns } = await rowAccess(tx, user.id, r.model_id);
         const { hidden, masked } = visibleModel(model, columns);
         const withheld = new Set([...hidden, ...masked]);

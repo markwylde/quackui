@@ -535,7 +535,7 @@ describe("Schedule deliveries and alerts", () => {
   test("on a secured model it says what ineligible targets get", async () => {
     const { ui } = await open("new", true);
     const user = userEvent.setup();
-    expect(ui.queryByText("Row security is on for this model")).toBeNull();
+    expect(ui.queryByText("This model’s data is restricted")).toBeNull();
     await user.click(ui.getByRole("button", { name: /Add delivery/ }));
     expect(ui.getByText(/everyone else get a link only/)).toBeTruthy();
     await user.click(ui.getByLabelText("Send only when a value meets a condition"));

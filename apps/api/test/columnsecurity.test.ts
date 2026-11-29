@@ -214,6 +214,20 @@ describe.skipIf(!hasDb)("column-level security", () => {
       expect(await security()).toMatchObject({ policyRevision: before + 3, protections: [] });
     });
 
+    test("a change based on an older revision is refused", async () => {
+      const put = (expectedRevision: number) =>
+        req(`/api/sources/${source}/column-security`, {
+          method: "PUT",
+          json: { schema: "main", table: "pay", column: "salary", grants: [], expectedRevision },
+          cookie: admin(),
+        });
+      const now = (await security()).policyRevision;
+      expect((await put(now)).status).toBe(200);
+      const r = await put(now);
+      expect(r.status).toBe(409);
+      expect((await readJson(r)).error.code).toBe("stale_revision");
+    });
+
     test("preview shows a user's effective columns, highest level first", async () => {
       await protect("pay", "salary", { [hr]: "full", [everyone]: "masked" });
       await protect("people", "email", { [hr]: "masked" });
@@ -344,13 +358,15 @@ describe.skipIf(!hasDb)("column-level security", () => {
         const a = await answer(staff, { measures: [days] });
         expect(a.rows).toEqual([[5]]);
         expect(a.params).toEqual([MASK]);
+        expect(a.sql).not.toContain("email");
         const p = await body(
           req(`/api/models/${model}/query/sql`, {
             json: { spec: { measures: [days] } },
             cookie: staff.cookie,
           }),
         );
-        expect(JSON.stringify(p)).not.toContain("secret-a");
+        expect(p.sql).toBeString();
+        expect(JSON.stringify(p)).not.toMatch(/secret-a|email/);
         expect((await answer({ cookie: admin() }, { measures: [days] })).rows).toEqual([[12]]);
       } finally {
         await set(false);
@@ -368,6 +384,7 @@ describe.skipIf(!hasDb)("column-level security", () => {
         expect(text).not.toContain(net);
         expect(JSON.stringify(await detail(boss, path))).toContain(salary);
       }
+      expect(JSON.stringify(await detail(staff))).not.toContain("inference");
       expect((await detail(staff)).columnScope).toEqual({ masked: [] });
       expect((await detail(boss)).columnScope).toBeUndefined();
       const s = await body(req(`/api/sources/${source}`, { cookie: staff.cookie }));
@@ -431,6 +448,13 @@ describe.skipIf(!hasDb)("column-level security", () => {
         itemId: email,
       });
       expect((await save(staff, add(`${email}~max`))).status).toBe(400);
+      const titled = (d: Any) => {
+        d.blocks[1].title = email;
+        return d;
+      };
+      expect((await save(staff, titled)).status).toBe(200);
+      // A title isn't a use, so it doesn't let the field in.
+      expect((await save(staff, add(email))).status).toBe(400);
       const calc = (d: Any) => ({
         ...d,
         calculations: [{ id: "rc:x", label: "X", role: "dimension", formula: `upper([${email}])` }],
@@ -564,6 +588,8 @@ describe.skipIf(!hasDb)("column security in alerts and deliveries", () => {
     const again = await x.save(s, editor.cookie, { alert: alert({ values: [5] }) });
     expect(again.status).toBe(400);
     expect((await readJson(again)).error.message).toContain("in full");
+    // Nor kept by leaving it out, which would evaluate it as this saver.
+    expect((await x.save(s, editor.cookie)).status).toBe(400);
     const listed = await readJson(
       await x.req(`/api/reports/${report}/schedules`, { cookie: editor.cookie }),
     );

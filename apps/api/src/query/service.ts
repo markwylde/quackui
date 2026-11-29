@@ -356,7 +356,7 @@ export class QueryService {
     const loaded = await this.load(actor, modelId);
     const { compiled, resolvedPeriods } = this.compile(loaded, spec);
     return {
-      sql: compiled.sql,
+      sql: compiled.shownSql,
       params: compiled.shownParams,
       modelVersion: loaded.version,
       ...periodsOf(resolvedPeriods),
@@ -623,7 +623,7 @@ export class QueryService {
       rowCount: rows.length,
       truncated,
       ...(limitedPartitions ? { limitedPartitions } : {}),
-      sql: compiled.sql,
+      sql: compiled.shownSql,
       params: compiled.shownParams,
       durationMs: Math.round(performance.now() - started),
       cached: false,
@@ -649,7 +649,7 @@ export class QueryService {
   } {
     const { compiled, resolvedPeriods } = this.compile(loaded, spec, asOf);
     return {
-      sql: compiled.sql,
+      sql: compiled.shownSql,
       params: compiled.shownParams,
       resolvedPeriods,
       run: async (signal) => ({

@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Protected columns
-Admins SHALL be able to protect columns of a source, grant groups **full** or **masked** access to each, change those grants and remove a protection. A protection SHALL apply to every model over that source and to every field that reads the column. Only columns in the source's catalog SHALL be newly protected. Only admins SHALL read or change protections.
+Admins SHALL be able to protect columns of a source, grant groups **full** or **masked** access to each, change those grants and remove a protection. A protection SHALL apply to every model over that source and to every field that reads the column. Only columns in the source's catalog SHALL be newly protected. Only admins SHALL read or change protections. A change that states the policy revision it was based on SHALL be refused with 409 `stale_revision` when the revision has changed.
 
 #### Scenario: Every field of a column
 - **WHEN** an admin protects `employees.salary`, which backs a dimension and a Sum measure in one model and an Average in another
@@ -29,7 +29,7 @@ Columns that aren't protected SHALL be full for everyone with model use. On a pr
 - **THEN** its former members lose the column
 
 ### Requirement: Hidden fields
-A field that reads a hidden column, or depends on one through a calculation or a semi-additive dimension, SHALL be absent for that user from model responses of every version, and a query, filter, sort, partition or formula naming it SHALL get the same answer as for an unknown field. Hierarchies SHALL lose hidden levels. The names of join key columns MAY be returned with joins. Joins and row rules that use the column SHALL keep working and SHALL NOT return its values.
+A field that reads a hidden column, or depends on one through a calculation or a semi-additive dimension, SHALL be absent for that user from model responses of every version, and a query, filter, sort, partition or formula naming it SHALL get the same answer as for an unknown field. Hierarchies SHALL lose hidden levels. The names of join key columns MAY be returned with joins. Joins and row rules that use the column SHALL keep working and SHALL NOT return its values. SQL shown with a query SHALL NOT include row rules on columns the user lacks in full.
 
 #### Scenario: Guessed id
 - **WHEN** a user queries, filters by or lists values of a hidden field by its id, or aggregates it as `<id>~max`
@@ -78,7 +78,7 @@ The server SHALL apply column access to every read of a model's data: queries, b
 - **THEN** its cells hold "•••"
 
 ### Requirement: Saved runs and schedules under column security
-A run SHALL read columns as the user it executes as, evaluated when execution starts and used for the whole run. A block using a field hidden from that user SHALL fail, and the rest of the run SHALL continue. Run data SHALL be readable only under the access key, which covers column access. Deliveries SHALL carry what the run read, and say when it has masked columns. An alert on a masked measure SHALL be `not_evaluated` with reason `masked`, and saving one SHALL be refused for a saver who does not have the measure in full.
+A run SHALL read columns as the user it executes as, evaluated when execution starts and used for the whole run. A block using a field hidden from that user SHALL fail, and the rest of the run SHALL continue. Run data SHALL be readable only under the access key, which covers column access. Deliveries SHALL carry what the run read, and say when it has masked columns. An alert on a masked measure SHALL be `not_evaluated` with reason `masked`, and saving one SHALL be refused for a saver who does not have the measure in full, as SHALL saving an enabled schedule that keeps one.
 
 #### Scenario: Scheduled as owner
 - **WHEN** a schedule's owner has salary masked

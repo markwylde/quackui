@@ -27,6 +27,8 @@ export type Compiled = {
   params: FilterValue[];
   /** `params` as shown to the caller: values of row rules on columns withheld from them aren't. */
   shownParams: FilterValue[];
+  /** `sql` as shown to the caller: without row rules on columns withheld from them. */
+  shownSql: string;
   columns: CompiledColumn[];
   /** The most rows to return; the query reads one more to tell whether it was cut. */
   limit: number;
@@ -52,6 +54,13 @@ export class Params {
     } finally {
       this.withholding = false;
     }
+  }
+  /** Predicates that name a withheld column; their parameters are theirs alone. */
+  readonly redacted = new Set<string>();
+  shownSql(sql: string): string {
+    let out = sql;
+    for (const r of this.redacted) out = out.replaceAll(r, "TRUE /* row security */");
+    return out;
   }
   get shown(): FilterValue[] {
     return this.values.map((v, i) => (this.secret.has(i + 1) ? MASK : v));
@@ -355,11 +364,13 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
   if (plan.row.kind === "none") where.push("FALSE");
   else if (plan.row.kind === "anyOf") {
     const rules = plan.row.rules.map((rule) => {
-      const conds = rule.map(({ dim, values }) =>
-        plan.withheld.has(columnKey(dim.table, dim.column))
-          ? p.withheld(() => dimFilter(dim, { field: dim.id, op: "in", values }))
-          : dimFilter(dim, { field: dim.id, op: "in", values }),
-      );
+      const conds = rule.map(({ dim, values }) => {
+        const predicate = () => dimFilter(dim, { field: dim.id, op: "in", values });
+        if (!plan.withheld.has(columnKey(dim.table, dim.column))) return predicate();
+        const secret = p.withheld(predicate);
+        p.redacted.add(secret);
+        return secret;
+      });
       return conds.length === 1 ? (conds[0] as string) : `(${conds.join(" AND ")})`;
     });
     where.push(rules.length === 1 ? (rules[0] as string) : `(${rules.join(" OR ")})`);
@@ -543,6 +554,7 @@ export function render(plan: Plan): Compiled {
     sql,
     params: p.values,
     shownParams: p.shown,
+    shownSql: p.shownSql(sql),
     columns,
     limit: plan.spec.limit,
     ...(partition === undefined

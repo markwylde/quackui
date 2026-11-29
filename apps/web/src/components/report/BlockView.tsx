@@ -261,7 +261,7 @@ export const BlockResultView = memo(function BlockResultView({
   title,
   results: raw,
   label,
-  drill: drillHandler,
+  drill,
   edit,
   slotMemory,
   scale,
@@ -284,6 +284,20 @@ export const BlockResultView = memo(function BlockResultView({
     [raw, effective.type],
   );
   const main = results.main;
+  // A masked value can't be filtered on, so it is neither drilled nor carried into a drill.
+  const drillHandler = useMemo(() => {
+    const masked = new Set(raw.main.columns.filter((c) => c.masked).map((c) => c.id));
+    if (!drill || !masked.size) return drill;
+    return {
+      can: (field: string) => !masked.has(field) && drill.can(field),
+      drill: (field: string, value: ResultValue, row: Record<string, ResultValue>) =>
+        drill.drill(
+          field,
+          value,
+          Object.fromEntries(Object.entries(row).filter(([id]) => !masked.has(id))),
+        ),
+    } satisfies DrillHandler;
+  }, [drill, raw]);
   const grid = useMemo(
     () => (effective.type === "crosstab" ? pivot(effective, results) : null),
     [effective, results],
