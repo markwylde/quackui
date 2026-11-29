@@ -1,5 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
-import { type DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
+import { DuckDBInstance } from "@duckdb/node-api";
 import {
   CATALOG_EVIDENCE_VERSION,
   type Catalog,
@@ -12,7 +11,8 @@ import {
   tableKey,
 } from "@quackui/shared";
 import { hierarchyChains } from "./chains.ts";
-import { hasDuckDBHeader, isContained } from "./discover.ts";
+import type { SourceFormat } from "./discover.ts";
+import { IntrospectError, ident, openSources, parquetTable } from "./open.ts";
 import { isSupportedType, kindOfType } from "./types.ts";
 
 export const SAMPLE_ROWS = 100_000;
@@ -29,21 +29,15 @@ export type IntrospectOptions = {
 
 export type IntrospectResult = { catalog: Catalog; stats: CatalogStats };
 
-export class IntrospectError extends Error {}
-
-const ident = (s: string) => `"${s.replaceAll('"', '""')}"`;
-const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
+export { IntrospectError };
 
 type Row = Record<string, unknown>;
 
 /**
- * Read the catalog and statistics of a DuckDB file without modifying it. The file is attached
- * READ_ONLY into a private in-memory instance with extension autoloading and external access off.
+ * Read the catalog and statistics of a source file without modifying it, in a private in-memory
+ * instance with extension autoloading off and no external access beyond that file.
  */
 export async function introspect(path: string, opts: IntrospectOptions): Promise<IntrospectResult> {
-  const real = resolveContained(path, opts.roots);
-  if (!hasDuckDBHeader(real)) throw new IntrospectError("Not a DuckDB database file");
-
   const db = await DuckDBInstance.create(":memory:", {
     autoload_known_extensions: "false",
     autoinstall_known_extensions: "false",
@@ -54,12 +48,10 @@ export async function introspect(path: string, opts: IntrospectOptions): Promise
   const all = async (sql: string): Promise<Row[]> =>
     (await con.runAndReadAll(sql)).getRowObjectsJson() as Row[];
   try {
-    await opts.beforeOpen?.();
-    await attachContained(con, real, opts.roots, "src");
-    await con.run("SET enable_external_access = false");
-    await con.run("SET lock_configuration = true");
+    const source = { alias: "src", path, roots: opts.roots };
+    const [format] = await openSources(con, [source], opts.beforeOpen);
 
-    const tables = await readStructure(all);
+    const tables = await readStructure(all, format);
     const stats: CatalogStats = {
       evidenceVersion: CATALOG_EVIDENCE_VERSION,
       columns: {},
@@ -90,18 +82,21 @@ export async function introspect(path: string, opts: IntrospectOptions): Promise
   }
 }
 
-/** Cheap check that a file opens read-only as a DuckDB database. Returns the table count. */
+/** Cheap check that a file opens read-only as a source. Returns the table count. */
 export async function probe(path: string, opts: IntrospectOptions): Promise<number> {
-  const real = resolveContained(path, opts.roots);
-  if (!hasDuckDBHeader(real)) throw new IntrospectError("Not a DuckDB database file");
   const db = await DuckDBInstance.create(":memory:", {
     autoload_known_extensions: "false",
     autoinstall_known_extensions: "false",
   });
   const con = await db.connect();
   try {
-    await opts.beforeOpen?.();
-    await attachContained(con, real, opts.roots, "src");
+    const source = { alias: "src", path, roots: opts.roots };
+    const [format] = await openSources(con, [source], opts.beforeOpen);
+    if (format === "parquet") {
+      // Opening reads only the footer; a row shows whether the data itself can be read.
+      await con.run(`SELECT * FROM src.main.${ident(parquetTable(path))} LIMIT 1`);
+      return 1;
+    }
     const r = await con.runAndReadAll(
       "SELECT count(*)::INTEGER AS n FROM duckdb_tables() WHERE database_name = 'src'",
     );
@@ -112,73 +107,18 @@ export async function probe(path: string, opts: IntrospectOptions): Promise<numb
   }
 }
 
-/**
- * Attach a DuckDB file read-only under `alias`, refusing anything that resolves (now or during
- * the open) outside `roots`. Shared by introspection and the query engine.
- */
-export async function attachReadOnly(
-  con: DuckDBConnection,
-  path: string,
-  roots: string[],
-  alias: string,
-): Promise<void> {
-  const real = resolveContained(path, roots);
-  if (!hasDuckDBHeader(real)) throw new IntrospectError("Not a DuckDB database file");
-  await attachContained(con, real, roots, alias);
-}
-
-/** Resolve every symlink once and require the real path to sit inside a root. */
-function resolveContained(path: string, roots: string[]): string {
-  let real: string;
-  try {
-    real = realpathSync(path);
-  } catch {
-    throw new IntrospectError("File not found");
-  }
-  if (!isContained(real, roots)) throw new IntrospectError("File is outside the allowed folders");
-  return real;
-}
-
-/**
- * Attach the already-resolved real path (so swapping the original path for a symlink has no
- * effect), then confirm the path still resolves to itself inside a root and is the same file.
- */
-async function attachContained(
-  con: DuckDBConnection,
-  real: string,
-  roots: string[],
-  alias: string,
-) {
-  const before = statSync(real, { throwIfNoEntry: false });
-  try {
-    await con.run(`ATTACH ${lit(real)} AS ${ident(alias)} (READ_ONLY)`);
-  } catch (e) {
-    throw new IntrospectError(`Could not open the database: ${(e as Error).message}`);
-  }
-  let after: ReturnType<typeof statSync> | undefined;
-  let stillReal = false;
-  try {
-    stillReal = realpathSync(real) === real;
-    after = statSync(real, { throwIfNoEntry: false });
-  } catch {
-    stillReal = false;
-  }
-  if (
-    !stillReal ||
-    !after ||
-    !before ||
-    after.ino !== before.ino ||
-    after.dev !== before.dev ||
-    !isContained(real, roots)
-  )
-    throw new IntrospectError("File is outside the allowed folders");
-}
-
-async function readStructure(all: (sql: string) => Promise<Row[]>): Promise<CatalogTable[]> {
+async function readStructure(
+  all: (sql: string) => Promise<Row[]>,
+  format: SourceFormat | undefined,
+): Promise<CatalogTable[]> {
+  // A DuckDB file's own views are not listed; a Parquet source is exactly one view.
   const tableRows = await all(
-    `SELECT schema_name, table_name, comment FROM duckdb_tables()
-     WHERE database_name = 'src' AND NOT internal AND NOT temporary
-     ORDER BY schema_name, table_name`,
+    format === "parquet"
+      ? `SELECT schema_name, view_name AS table_name, comment FROM duckdb_views()
+         WHERE database_name = 'src' AND NOT internal`
+      : `SELECT schema_name, table_name, comment FROM duckdb_tables()
+         WHERE database_name = 'src' AND NOT internal AND NOT temporary
+         ORDER BY schema_name, table_name`,
   );
   const colRows = await all(
     `SELECT schema_name, table_name, column_name, data_type, is_nullable, comment

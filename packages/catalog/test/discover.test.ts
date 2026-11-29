@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discover, hasDuckDBHeader } from "../src/index.ts";
+import { detectFormat, discover } from "../src/index.ts";
 import { smallSamples } from "./fixtures.ts";
 
 test("discovers nested DuckDB files and skips impostors, hidden entries and escaping links", async () => {
@@ -26,7 +26,7 @@ test("discovers nested DuckDB files and skips impostors, hidden entries and esca
 
   const found = discover(root).map((c) => c.relativePath);
   expect(found).toEqual(["finance/2024/ledger.duckdb", "inside-link.ddb"]);
-  expect(hasDuckDBHeader(join(root, "app.db"))).toBe(false);
+  expect(detectFormat(join(root, "app.db"))).toBeNull();
 });
 
 test("a missing root yields nothing", () => {

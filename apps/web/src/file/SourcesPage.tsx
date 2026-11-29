@@ -5,7 +5,7 @@ import { type ChangeEvent, useCallback, useEffect, useLayoutEffect, useRef, useS
 import { hasRole } from "@/auth";
 import { askToDelete, useDecisions } from "@/browser/decisions";
 import { useFileListCommands } from "@/browser/file-list";
-import { SOURCE_STATUS, SourceStatusBadge, sourceWhere, when } from "@/components/status";
+import { plural, SOURCE_STATUS, SourceStatusBadge, sourceWhere, when } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
@@ -238,7 +238,7 @@ export function SourcesPage() {
   return (
     <FilePage
       title="Sources"
-      sub="DuckDB files in the data folder, plus uploads. Rescan to pick up new or changed files."
+      sub="DuckDB and Parquet files in the data folder, plus uploads. Rescan to pick up new or changed files."
       actions={
         isAdmin && (
           <>
@@ -251,9 +251,9 @@ export function SourcesPage() {
             <input
               ref={fileInput}
               type="file"
-              accept=".duckdb,.ddb,.db"
+              accept=".duckdb,.ddb,.db,.parquet"
               className="hidden"
-              aria-label="DuckDB file to upload"
+              aria-label="Data file to upload"
               onChange={onFile}
             />
           </>
@@ -303,7 +303,7 @@ export function SourcesPage() {
       {list.error && <Alert>{message(list.error, "Couldn’t load sources")}</Alert>}
       {list.data?.scanning && (
         <p role="status" className="text-fg-3">
-          Scanning the data folder for DuckDB files…
+          Scanning the data folder…
         </p>
       )}
       <DataGrid
@@ -323,7 +323,7 @@ export function SourcesPage() {
             <>
               <Database aria-hidden className="size-6 text-fg-faint" strokeWidth={1.5} />
               <span>
-                No DuckDB files yet. Put files in the data folder
+                No DuckDB or Parquet files yet. Put files in the data folder
                 {isAdmin ? " and rescan, or upload one" : ""}.
               </span>
             </>
@@ -372,7 +372,7 @@ function SourcePreview({
   const meta = [
     source.location === "data" ? `data/${source.relativePath}` : "Uploaded",
     formatBytes(source.sizeBytes),
-    source.tableCount !== null ? `${source.tableCount} tables` : null,
+    source.tableCount !== null ? plural(source.tableCount, "table") : null,
     source.lastScannedAt ? `scanned ${timeAgo(source.lastScannedAt)}` : null,
   ]
     .filter(Boolean)

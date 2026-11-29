@@ -1,9 +1,10 @@
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
+  detectFormat,
   discover,
   fingerprint,
-  hasDuckDBHeader,
+  formatOfName,
   type IntrospectResult,
   isContained,
 } from "@quackui/catalog";
@@ -169,7 +170,13 @@ export class SourcesService {
         const path = this.pathOf(r);
         try {
           const st = statSync(path);
-          if (st.isFile() && isContained(path, this.rootsFor(r)) && hasDuckDBHeader(path))
+          const format = formatOfName(path);
+          if (
+            st.isFile() &&
+            isContained(path, this.rootsFor(r)) &&
+            format !== null &&
+            detectFormat(path) === format
+          )
             present = { size: st.size, mtime: Math.floor(st.mtimeMs) };
         } catch {
           present = null;

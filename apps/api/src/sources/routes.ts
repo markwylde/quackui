@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { hasDuckDBHeader } from "@quackui/catalog";
+import { detectFormat, formatOfName, SOURCE_EXTENSIONS, type SourceFormat } from "@quackui/catalog";
 import { tableKey, UPLOAD_NAME_MAX } from "@quackui/shared";
 import { withheldColumns } from "../access/columns.ts";
 import { type Actor, isAdmin, requireSource, usableSources } from "../access/index.ts";
@@ -20,15 +20,21 @@ function sourceId(params: Record<string, string>): string {
   return id.toLowerCase();
 }
 
-/** `../../etc/x.csv` -> `x.csv.duckdb`; keeps letters, digits, dot, dash, underscore and space. */
-export function sanitizeUploadName(raw: string): string {
+/**
+ * `../../etc/x.csv` -> `x.csv.duckdb`; keeps letters, digits, dot, dash, underscore and space, and
+ * makes the extension match the format the contents were found to be.
+ */
+export function sanitizeUploadName(raw: string, format: SourceFormat): string {
   const last = raw.split(/[\\/]/).pop() ?? "";
   let name = last
     .replace(/[^A-Za-z0-9._ -]/g, "_")
     .replace(/^[.\s]+/, "")
     .trim();
   if (!name) name = "upload";
-  if (!/\.(duckdb|ddb|db)$/i.test(name)) name = `${name.slice(0, UPLOAD_NAME_MAX - 7)}.duckdb`;
+  if (formatOfName(name) !== format) {
+    const ext = SOURCE_EXTENSIONS[format][0];
+    name = `${name.slice(0, UPLOAD_NAME_MAX - ext.length)}${ext}`;
+  }
   if (name.length > UPLOAD_NAME_MAX) {
     const ext = name.slice(name.lastIndexOf("."));
     name = name.slice(0, UPLOAD_NAME_MAX - ext.length) + ext;
@@ -59,7 +65,6 @@ export function sourceRoutes(handler: Handler) {
       POST: handler({ access: "admin" }, async (ctx) => {
         const { sql, config, sources } = ctx.deps;
         const max = config.maxUploadBytes;
-        const name = sanitizeUploadName(new URL(ctx.req.url).searchParams.get("name") ?? "");
         const declared = Number(ctx.req.headers.get("content-length") ?? Number.NaN);
         if (declared > max)
           throw errors.tooLarge(`Uploads are limited to ${Math.round(max / 1048576)} MB`);
@@ -84,7 +89,13 @@ export function sourceRoutes(handler: Handler) {
           }
           if (ctx.req.signal.aborted || (Number.isFinite(declared) && bytes !== declared))
             throw errors.badRequest("Upload transfer was interrupted");
-          if (!hasDuckDBHeader(tmp)) throw errors.badRequest("That file is not a DuckDB database");
+          const format = detectFormat(tmp);
+          if (!format)
+            throw errors.badRequest("That file is not a DuckDB database or Parquet file");
+          const name = sanitizeUploadName(
+            new URL(ctx.req.url).searchParams.get("name") ?? "",
+            format,
+          );
           try {
             await runCatalogWorker<number>(
               { op: "probe", path: tmp, roots: [incoming] },
@@ -92,7 +103,7 @@ export function sourceRoutes(handler: Handler) {
             );
           } catch (err) {
             throw errors.badRequest(
-              `That file could not be opened as a DuckDB database: ${(err as Error).message}`,
+              `That file could not be opened as a ${format === "parquet" ? "Parquet file" : "DuckDB database"}: ${(err as Error).message}`,
             );
           }
           if (ctx.req.signal.aborted) throw errors.badRequest("Upload transfer was interrupted");

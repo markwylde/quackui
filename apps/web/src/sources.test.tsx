@@ -87,7 +87,7 @@ const draft = {
   review: { offered: [], dismissed: [], inventories: [] },
 };
 const chooseUpload = (name = upload.name) =>
-  fireEvent.change(screen.getByLabelText("DuckDB file to upload"), {
+  fireEvent.change(screen.getByLabelText("Data file to upload"), {
     target: { files: [new File(["DuckDB"], name)] },
   });
 
@@ -116,6 +116,20 @@ describe("Sources", () => {
     expect((await within(preview()).findByRole("alert")).textContent).toContain(
       "Could not open the database: corrupt",
     );
+  });
+
+  test("takes Parquet files too, and counts a single table", async () => {
+    const orders = { ...upload, name: "orders.parquet", tableCount: 1, status: "ready" } as const;
+    mockApi({
+      "GET /api/auth/me": { body: { user: admin } },
+      "GET /api/health": healthReady,
+      "GET /api/sources": { body: { sources: [orders], scanning: false } },
+    });
+    renderApp("/sources");
+    await screen.findByRole("row", { name: /^orders.parquet/ });
+    const input = screen.getByLabelText("Data file to upload") as HTMLInputElement;
+    expect(input.accept.split(",")).toEqual([".duckdb", ".ddb", ".db", ".parquet"]);
+    expect(preview().textContent).toMatch(/\b1 table\b/);
   });
 
   test("opens one stamped draft when an unfiltered uploaded source is ready", async () => {

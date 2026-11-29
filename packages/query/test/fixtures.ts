@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
-import { attachReadOnly, infer, introspect, type SourceCatalogs } from "@quackui/catalog";
+import { infer, introspect, openSources, type SourceCatalogs } from "@quackui/catalog";
 import { ensureSamples } from "@quackui/seed";
 import type { ModelDefinition, QuerySpecInput } from "@quackui/shared";
 import {
@@ -69,8 +69,10 @@ export async function runSql(
   const con = await db.connect();
   try {
     await con.run("SET TimeZone = 'UTC'");
-    for (const [alias, file] of Object.entries(f.files))
-      await attachReadOnly(con, file, [f.root], alias);
+    await openSources(
+      con,
+      Object.entries(f.files).map(([alias, path]) => ({ alias, path, roots: [f.root] })),
+    );
     const stmt = await con.prepare(sql);
     params.forEach((p, i) => {
       if (typeof p === "number")

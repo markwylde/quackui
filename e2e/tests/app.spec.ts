@@ -152,7 +152,7 @@ test("a viewer gets the viewer's File menu, can't reach Users and reads models o
   await expect(page.getByText("You're not authorised to view this page")).toBeVisible();
 
   await openFile(page, "Sources");
-  await expect(page.getByLabel("DuckDB file to upload")).toHaveCount(0);
+  await expect(page.getByLabel("Data file to upload")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Rescan/ })).toHaveCount(0);
   // No model is shared with them yet, so no source is either.
   await expect(page.getByRole("table", { name: "Sources" })).not.toContainText("retail.duckdb");

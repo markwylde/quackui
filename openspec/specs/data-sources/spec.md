@@ -1,7 +1,7 @@
 # data-sources Specification
 
 ## Purpose
-Makes DuckDB files available to QuackUI as Sources: found on the data folder or uploaded, introspected read-only, fingerprinted, and browsable, so models can be built on them.
+Makes DuckDB and Parquet files available to QuackUI as Sources: found on the data folder or uploaded, introspected read-only, fingerprinted, and browsable, so models can be built on them.
 
 ## Requirements
 

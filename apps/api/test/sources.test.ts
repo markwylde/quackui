@@ -30,11 +30,17 @@ import {
 import { hasDb, readJson } from "./harness.ts";
 
 test("upload names are sanitised", () => {
-  expect(sanitizeUploadName("Sales 2024.duckdb")).toBe("Sales 2024.duckdb");
-  expect(sanitizeUploadName("../../etc/passwd")).toBe("passwd.duckdb");
-  expect(sanitizeUploadName(".hidden.db")).toBe("hidden.db");
-  expect(sanitizeUploadName("")).toBe("upload.duckdb");
-  expect(sanitizeUploadName(`${"x".repeat(300)}.duckdb`)).toHaveLength(200);
+  expect(sanitizeUploadName("Sales 2024.duckdb", "duckdb")).toBe("Sales 2024.duckdb");
+  expect(sanitizeUploadName("../../etc/passwd", "duckdb")).toBe("passwd.duckdb");
+  expect(sanitizeUploadName(".hidden.db", "duckdb")).toBe("hidden.db");
+  expect(sanitizeUploadName("", "duckdb")).toBe("upload.duckdb");
+  expect(sanitizeUploadName(`${"x".repeat(300)}.duckdb`, "duckdb")).toHaveLength(200);
+  expect(sanitizeUploadName("Orders [1]*.PARQUET", "parquet")).toBe("Orders _1__.PARQUET");
+  expect(sanitizeUploadName("", "parquet")).toBe("upload.parquet");
+  // The contents decide, whatever the name claims.
+  expect(sanitizeUploadName("data.duckdb", "parquet")).toBe("data.duckdb.parquet");
+  expect(sanitizeUploadName("data.parquet", "duckdb")).toBe("data.parquet.duckdb");
+  expect(sanitizeUploadName("x".repeat(300), "parquet")).toMatch(/^x{192}\.parquet$/);
 });
 
 test("the incoming sweep removes only old partial uploads", () => {

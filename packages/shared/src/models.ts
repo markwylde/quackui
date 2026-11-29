@@ -287,7 +287,7 @@ export type UpdateModelRequest = z.infer<typeof UpdateModelRequestSchema>;
 
 /** Default alias for a source file name: `Sales 2024.duckdb` -> `sales_2024`. */
 export function defaultAlias(fileName: string): string {
-  const base = (fileName.split("/").pop() ?? fileName).replace(/\.(duckdb|ddb|db)$/i, "");
+  const base = (fileName.split("/").pop() ?? fileName).replace(/\.(duckdb|ddb|db|parquet)$/i, "");
   let a = base
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, "_")

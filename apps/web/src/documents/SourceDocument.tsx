@@ -4,7 +4,7 @@ import { Boxes, KeyRound, Link2, PanelLeft, RefreshCw, Table2 } from "lucide-rea
 import { useState } from "react";
 import { hasRole } from "@/auth";
 import { useSourceCommands } from "@/browser/source";
-import { SOURCE_STATUS, SourceStatusBadge, sourceWhere } from "@/components/status";
+import { plural, SOURCE_STATUS, SourceStatusBadge, sourceWhere } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { ApiError, api } from "@/lib/api";
@@ -269,7 +269,7 @@ export function SourceDocument() {
                   text: SOURCE_STATUS[source.status].label,
                   tone: ready ? "ok" : source.status === "pending" ? "busy" : "bad",
                 },
-                { text: `${tables.length} tables` },
+                { text: plural(tables.length, "table") },
                 { text: formatBytes(source.sizeBytes) },
               ]
             : []

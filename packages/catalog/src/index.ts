@@ -1,16 +1,17 @@
 export { CHAINS, matchCalendar, matchChain } from "./chains.ts";
 export {
   type Candidate,
-  DUCKDB_EXTENSIONS,
+  detectFormat,
   discover,
-  hasDuckDBHeader,
+  formatOfName,
   isContained,
+  SOURCE_EXTENSIONS,
+  type SourceFormat,
 } from "./discover.ts";
 export { fingerprint } from "./fingerprint.ts";
 export { joinGraphProblems, reachable, refKey } from "./graph.ts";
 export { humanize, infer } from "./infer.ts";
 export {
-  attachReadOnly,
   EXACT_FD_MAX_ROWS,
   IntrospectError,
   type IntrospectResult,
@@ -18,6 +19,7 @@ export {
   probe,
   SAMPLE_ROWS,
 } from "./introspect.ts";
+export { openSources, type SourceFile } from "./open.ts";
 export {
   initialDraft,
   type PublishedDefinition,

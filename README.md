@@ -1,6 +1,6 @@
 # QuackUI
 
-Self-hosted reporting on DuckDB. Point it at DuckDB files, build a model,
+Self-hosted reporting on DuckDB. Point it at DuckDB or Parquet files, build a model,
 then drag fields onto a page to make tables, crosstabs and charts.
 
 ![The report builder](docs/report-builder.png)
@@ -29,7 +29,8 @@ before exposing a new install to others; a password you set there need not be ch
 reset passwords set in File › Users must also be changed at the next password sign-in, and until
 then the API answers 403 `password_change_required`.
 
-Put your own `.duckdb` files in `./data`. Settings are in [`.env.example`](.env.example).
+Put your own `.duckdb` or `.parquet` files in `./data`, or upload them in File › Sources. Each
+Parquet file is a source with one table. Settings are in [`.env.example`](.env.example).
 
 The web service sends a Content Security Policy, `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: same-origin` with every response it serves or proxies. Scripts come only from
@@ -96,9 +97,9 @@ filtered on the server; admins are not restricted.
 - **Overlaps.** Row security protects only queries through the secured model. When another model
   that groups can use reads the same table of the same source, QuackUI asks an admin to
   acknowledge the overlap before turning security on, granting use or saving the model. A copy of
-  the same data in another DuckDB file or source is **not** detected.
+  the same data in another file or source is **not** detected.
 - **Not covered:** protection from admins or anyone with access
-  to the DuckDB files, and inference from aggregates over the rows you may see.
+  to the source files, and inference from aggregates over the rows you may see.
 
 Row security adds a database migration. Rolling QuackUI back to a version without it would show
 every row to everyone who can use a secured model: before any rollback, remove model use from
@@ -128,7 +129,7 @@ that reads it. Admins always see everything.
   saved until an admin protects the new column and removes the old protection.
 - **Statistics** of protected columns are hidden from users without full access.
 - **Not covered:** views and copies of a column (protect those too), a joined column that holds the
-  same values (the editor warns), protection from admins or anyone with access to the DuckDB files,
+  same values (the editor warns), protection from admins or anyone with access to the source files,
   and inference from other columns, row counts or join results.
 
 Column security adds a database migration. Rolling QuackUI back to a version without it would show
