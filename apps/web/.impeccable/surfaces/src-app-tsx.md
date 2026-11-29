@@ -27,7 +27,6 @@ FIRST VIEWPORT:
 - 40px dark title bar: logo, quick access in Editing, centred 520px search, role badge, user.
 - 32px ribbon tab row: yellow File button, tabs with a 3px #E2B21A underline when active, and the tinted contextual group; Reading|Editing on the right.
 - 92px command band: groups of 66px tall icon-over-label buttons or stacks of 22px small commands, each group labelled at the bottom in 11px.
-- 36px message bar.
 - Dockview area: left 248px, centre document, right 280px, bottom 160px. Every tab strip is 30px with a 2px yellow top rule when active.
 - 26px status bar.
 - In File: the title bar, a 230px dark File menu (38px items, 3px yellow inset rule when active, and a Back card at the top), and a page padded 24px top and bottom, 36px left and 28px right. The page has a 24px h1 with a sub line and actions aligned right, then filters at 30px tall, a bordered grid list with 9px×14px rows, and a 400px white preview padded 20px×22px.

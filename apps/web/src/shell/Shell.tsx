@@ -13,7 +13,6 @@ import { cn } from "@/lib/utils";
 import { type ShellApi, ShellContext } from "./context";
 import { FileView } from "./FileView";
 import { GuardProvider, useGuard } from "./guard";
-import { MessageBar } from "./MessageBar";
 import { Palette } from "./Palette";
 import { type Command, RibbonHostContext } from "./Ribbon";
 import { docUrl, FILE_PATH, parseRoute } from "./routes";
@@ -229,7 +228,6 @@ function Window({ user }: { user: User }) {
     <ShellContext.Provider value={shell}>
       <RibbonHostContext.Provider value={ribbonHost}>
         <div className="flex h-full min-h-0 flex-col bg-canvas text-fg">
-          <MessageBar />
           <TitleBar workspace={inWorkspace} />
           <div ref={ribbonRef} className={cn("shrink-0", !inWorkspace && "hidden")} />
           <div className="flex min-h-0 flex-1">

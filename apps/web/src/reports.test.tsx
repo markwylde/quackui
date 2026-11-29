@@ -1149,6 +1149,27 @@ describe("Report builder", () => {
     ).toHaveLength(0);
   });
 
+  test("signing out through a command asks about unsaved changes", async () => {
+    api(editor, oneTable);
+    const user = userEvent.setup();
+    renderApp(`/reports/${REPORT}/edit`);
+    await screen.findByLabelText("Report name");
+    await addField(user, "Columns", "Category");
+    let out: unknown;
+    await act(async () => {
+      out = await browserCommands.facade.invoke("auth.signOut");
+    });
+    expect(out).toMatchObject({ ok: true, value: { state: "pending" } });
+    expect(
+      await screen.findByRole("dialog", { name: "Save changes to Sales overview?" }),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(await browserCommands.facade.invoke("auth.inspect")).toMatchObject({
+      value: { id: editor.id },
+    });
+  });
+
   test("going back with unsaved changes asks first", async () => {
     api(editor, oneTable);
     const user = userEvent.setup();

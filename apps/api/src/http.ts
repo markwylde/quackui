@@ -1,4 +1,4 @@
-import type { Role, User } from "@quackui/shared";
+import { PASSWORD_CHANGE_REQUIRED, type Role, type User } from "@quackui/shared";
 import type { Server, SQL } from "bun";
 import type { z } from "zod";
 import type { OidcService } from "./auth/oidc.ts";
@@ -27,6 +27,8 @@ export const errors = {
   badRequest: (msg: string, details?: unknown) => new HttpError(400, "bad_request", msg, details),
   unauthorized: (msg = "Not signed in") => new HttpError(401, "unauthorized", msg),
   forbidden: (msg = "Forbidden") => new HttpError(403, "forbidden", msg),
+  passwordChangeRequired: () =>
+    new HttpError(403, PASSWORD_CHANGE_REQUIRED, "Change your password to continue"),
   notFound: (msg = "Not found") => new HttpError(404, "not_found", msg),
   conflict: (msg: string) => new HttpError(409, "conflict", msg),
   tooMany: (msg: string) => new HttpError(429, "rate_limited", msg),
@@ -136,6 +138,8 @@ type Access = "public" | "optional" | Role;
 
 type HandlerOpts<B extends z.ZodType | undefined> = {
   access: Access;
+  /** Serve a session that must change its password; every other route that reads the session refuses it. */
+  allowPasswordChangePending?: boolean;
   body?: B;
   /** Read a missing or empty body as `{}` (for endpoints whose body was added later). */
   allowEmptyBody?: boolean;
@@ -202,6 +206,9 @@ export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
         checkOrigin(req, publicOrigin);
         if (opts.access !== "public") {
           ctx.user = await sessionResolver(ctx);
+          if (ctx.user?.mustChangePassword && !opts.allowPasswordChangePending) {
+            throw errors.passwordChangeRequired();
+          }
           if (opts.access !== "optional") {
             if (!ctx.user) throw errors.unauthorized();
             if (!hasRole(ctx.user, opts.access)) throw errors.forbidden("Insufficient role");

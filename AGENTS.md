@@ -38,7 +38,7 @@ scripts/bun.sh run lint
 
 # whole stack
 docker compose up -d --build
-scripts/smoke.sh
+SMOKE_NEW_PASSWORD=... scripts/smoke.sh   # fresh stack: changes the default admin password; later SMOKE_PASSWORD=...
 scripts/e2e.sh               # Playwright in Docker against an isolated stack
 scripts/entrypoint-test.sh   # API entrypoint storage/permission checks
 

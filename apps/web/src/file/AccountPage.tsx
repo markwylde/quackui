@@ -1,8 +1,8 @@
-import { isSsoErrorCode, PASSWORD_MIN_LENGTH, SSO_ERROR_MESSAGES } from "@quackui/shared";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { isSsoErrorCode, SSO_ERROR_MESSAGES } from "@quackui/shared";
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useSearchParams } from "react-router";
-import { changePassword, linkSso } from "@/browser/session";
+import { linkSso } from "@/browser/session";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useShell } from "@/shell/context";
 import { FilePage } from "@/shell/ListPreview";
 import { ROLE_LABEL } from "@/shell/TitleBar";
+import { ChangePasswordForm } from "./ChangePasswordForm";
 import { FormPanel } from "./parts";
 
 /** File › Account: your details, password, single sign-on, theme and sign out. */
@@ -30,7 +31,7 @@ export function AccountPage() {
       <div className="flex flex-wrap items-start gap-3.5">
         <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-3.5">
           {user.hasPassword ? (
-            <PasswordForm mustChange={user.mustChangePassword} />
+            <PasswordForm />
           ) : (
             <FormPanel title="Password">
               <p className="-mt-1.5 text-fg-3">
@@ -70,92 +71,12 @@ export function AccountPage() {
   );
 }
 
-function PasswordForm({ mustChange }: { mustChange: boolean }) {
-  const qc = useQueryClient();
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState<string | null>(null);
+function PasswordForm() {
   const [done, setDone] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const mismatch = confirm.length > 0 && next !== confirm;
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setDone(false);
-    if (next !== confirm) return;
-    setBusy(true);
-    try {
-      await changePassword(qc, { currentPassword: current, newPassword: next });
-      setDone(true);
-      setCurrent("");
-      setNext("");
-      setConfirm("");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <FormPanel title="Change password">
-      <form onSubmit={onSubmit} className="flex flex-col gap-3.5">
-        {mustChange && !done && (
-          <Alert tone="warning">
-            You’re using a password someone else set. Choose your own to continue safely.
-          </Alert>
-        )}
-        {error && <Alert>{error}</Alert>}
-        {done && <Alert tone="info">Password changed. Your other sessions were signed out.</Alert>}
-        <Field label="Current password" id="current">
-          <Input
-            id="current"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={current}
-            onChange={(e) => setCurrent(e.target.value)}
-          />
-        </Field>
-        <Field label="New password" id="new" hint={`At least ${PASSWORD_MIN_LENGTH} characters.`}>
-          <Input
-            id="new"
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={PASSWORD_MIN_LENGTH}
-            value={next}
-            onChange={(e) => setNext(e.target.value)}
-          />
-        </Field>
-        <div className="flex flex-col gap-1">
-          <Field label="Confirm new password" id="confirm">
-            <Input
-              id="confirm"
-              type="password"
-              autoComplete="new-password"
-              required
-              aria-invalid={mismatch || undefined}
-              aria-describedby={mismatch ? "confirm-error" : undefined}
-              className={mismatch ? "border-bad" : undefined}
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-            />
-          </Field>
-          {mismatch && (
-            <p id="confirm-error" className="text-xs text-bad">
-              The new passwords don’t match.
-            </p>
-          )}
-        </div>
-        <div>
-          <Button type="submit" disabled={busy || mismatch}>
-            {busy ? "Saving…" : "Change password"}
-          </Button>
-        </div>
-      </form>
+      {done && <Alert tone="info">Password changed. Your other sessions were signed out.</Alert>}
+      <ChangePasswordForm onSubmitted={() => setDone(false)} onChanged={() => setDone(true)} />
     </FormPanel>
   );
 }

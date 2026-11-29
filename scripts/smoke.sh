@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end smoke test of the Docker stack: health, sample data, login, /me.
+# SMOKE_PASSWORD is the admin's current password. If it must be changed (the default on a fresh
+# stack), SMOKE_NEW_PASSWORD becomes the admin's real password; pass that as SMOKE_PASSWORD after.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -13,6 +15,8 @@ SAMPLES="${QUACKUI_SAMPLES:-true}"
 TIMEOUT="${SMOKE_TIMEOUT:-300}"
 
 fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
+# A JSON string literal, for credentials (sed sees one line; passwords have no newlines).
+json_string() { printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g')"; }
 json_field() { sed -n "s/.*\"$1\":{\"status\":\"\([a-z]*\)\".*/\1/p"; }
 
 echo "==> docker compose up -d --wait"
@@ -38,12 +42,25 @@ echo "==> login as $EMAIL"
 jar="$(mktemp)"
 trap 'rm -f "$jar"' EXIT
 code="$(curl -sS -o /dev/null -w '%{http_code}' -c "$jar" -H "Origin: $BASE" -H 'Content-Type: application/json' \
-  --data "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" "$BASE/api/auth/login")"
+  --data "{\"email\":$(json_string "$EMAIL"),\"password\":$(json_string "$PASSWORD")}" "$BASE/api/auth/login")"
 [ "$code" = "200" ] || fail "login returned $code"
 
 echo "==> GET /api/auth/me"
 me="$(curl -fsS -b "$jar" "$BASE/api/auth/me")" || fail "/api/auth/me failed"
 printf '%s' "$me" | grep -q "\"email\":\"$EMAIL\"" || fail "unexpected /me: $me"
+
+if printf '%s' "$me" | grep -q '"mustChangePassword":true'; then
+  echo "==> the required password change is enforced"
+  code="$(curl -sS -o /dev/null -w '%{http_code}' -b "$jar" "$BASE/api/users")"
+  [ "$code" = "403" ] || fail "restricted /api/users returned $code"
+  [ -n "${SMOKE_NEW_PASSWORD:-}" ] || fail "$EMAIL must change its password. Set SMOKE_NEW_PASSWORD to \
+change it for real (then pass it as SMOKE_PASSWORD), or change it in the browser and set SMOKE_PASSWORD."
+  code="$(curl -sS -o /dev/null -w '%{http_code}' -b "$jar" -H "Origin: $BASE" -H 'Content-Type: application/json' \
+    --data "{\"currentPassword\":$(json_string "$PASSWORD"),\"newPassword\":$(json_string "$SMOKE_NEW_PASSWORD")}" \
+    "$BASE/api/auth/password")"
+  [ "$code" = "200" ] || fail "password change returned $code"
+  echo "    password changed; pass it as SMOKE_PASSWORD next time"
+fi
 
 echo "==> anonymous request is rejected"
 code="$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/api/users")"
@@ -62,7 +79,7 @@ if [ "$SAMPLES" != "false" ]; then
   deadline=$(( $(date +%s) + TIMEOUT ))
   while :; do
     sources="$(curl -fsS -b "$jar" "$BASE/api/sources" || true)"
-    ready="$(printf '%s' "$sources" | grep -o '"relativePath":"samples/[a-z_]*\.duckdb"[^}]*"status":"ready"' | wc -l)"
+    ready="$(printf '%s' "$sources" | grep -o '"relativePath":"samples/[a-z_]*\.duckdb"[^}]*"status":"ready"' | wc -l || true)"
     [ "$ready" -ge 2 ] && { echo "    retail and web_analytics ready"; break; }
     [ "$(date +%s)" -lt "$deadline" ] || fail "sample sources not ready: $sources"
     sleep 2

@@ -1,4 +1,4 @@
-import type { Role, User } from "@quackui/shared";
+import { PASSWORD_CHANGE_REQUIRED, type Role, type User } from "@quackui/shared";
 import { useLayoutEffect } from "react";
 import { z } from "zod";
 import { hasRole } from "@/auth";
@@ -22,6 +22,13 @@ export function commandBinding<T>() {
   };
 }
 
+let restricted = () => false;
+
+/** While this says the session must change its password, only `whileRestricted` commands can run. */
+export function restrictCommands(when: () => boolean) {
+  restricted = when;
+}
+
 export function commandsFor<T>(
   binding: { get: () => T | undefined },
   readiness: (context: T) => ReturnType<typeof unavailable> = () => available,
@@ -41,7 +48,11 @@ export function commandsFor<T>(
     effects: string,
     example: z.input<S> | string,
     execute: (context: T, input: z.output<S>) => unknown,
-    requirements: { role?: Role; user?: (context: T) => User | null | undefined } = {},
+    requirements: {
+      role?: Role;
+      user?: (context: T) => User | null | undefined;
+      whileRestricted?: boolean;
+    } = {},
   ) {
     browserCommands.register(
       id,
@@ -68,6 +79,8 @@ export function commandsFor<T>(
         return execute(context, input);
       },
       () => {
+        if (restricted() && !requirements.whileRestricted)
+          return unavailable(PASSWORD_CHANGE_REQUIRED, "Change your password first.");
         const context = binding.get();
         if (!context) return unavailable("context_unavailable", "Open the required workspace.");
         if (requirements.role) {

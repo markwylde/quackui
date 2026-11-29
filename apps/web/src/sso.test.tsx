@@ -19,7 +19,7 @@ const ssoUser: User = {
   displayName: "Sam Sso",
   hasPassword: false,
   ssoLinked: true,
-  mustChangePassword: true,
+  mustChangePassword: false,
 };
 
 describe("login page", () => {
@@ -99,8 +99,6 @@ describe("account", () => {
     expect(screen.queryByRole("button", { name: "Change password" })).toBeNull();
     expect(screen.getByText(/this account has no password/)).toBeTruthy();
     expect(screen.getByText(/Linked\. You can sign in with “Sign in with Acme”/)).toBeTruthy();
-    // No default-password banner for an account without a password.
-    expect(screen.queryByText(/still using the default admin password/)).toBeNull();
   });
 
   test("a failed link shows its fixed message", async () => {

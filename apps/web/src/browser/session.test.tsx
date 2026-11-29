@@ -10,7 +10,7 @@ const credentials = { email: admin.email, password: "example-password" };
 
 test("session commands share sign-in, password changes and sign-out with the shell", async () => {
   const current = { ...admin, mustChangePassword: true };
-  mockApi({
+  const calls = mockApi({
     "GET /api/auth/me": { status: 401 },
     "POST /api/auth/login": { body: { user: current } },
     "POST /api/auth/password": { body: { user: admin } },
@@ -27,14 +27,22 @@ test("session commands share sign-in, password changes and sign-out with the she
   await act(async () => {
     expect(await invoke("auth.signIn", credentials)).toEqual({ ok: true, value: current });
   });
-  expect(await screen.findByText(/still using the default admin password/)).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeTruthy();
   expect(help("auth.signIn")).toMatchObject({ available: false });
-  expect(
-    await invoke("users.update", { userId: admin.id, changes: { role: "viewer" } }),
-  ).toMatchObject({
-    ok: false,
-    error: { code: "conflict" },
-  });
+  const before = calls.length;
+  for (const id of ["users.list", "workspace.inspect", "workspace.openFile", "samples.inspect"]) {
+    expect(help(id)).toMatchObject({
+      available: false,
+      reason: { code: "password_change_required" },
+    });
+    expect(await invoke(id)).toMatchObject({
+      ok: false,
+      error: { code: "password_change_required" },
+    });
+  }
+  expect(calls.length).toBe(before);
+  expect(await invoke("auth.inspect")).toEqual({ ok: true, value: current });
+  expect(help("auth.signOut")).toMatchObject({ available: true });
   await act(async () => {
     expect(
       await invoke("auth.changePassword", {
@@ -42,15 +50,66 @@ test("session commands share sign-in, password changes and sign-out with the she
         newPassword: "changed-example",
       }),
     ).toEqual({ ok: true, value: admin });
+    // Straight after, before the window has rendered.
+    expect(await invoke("users.list")).toMatchObject({ ok: true });
   });
-  await waitFor(() =>
-    expect(!!screen.queryByText(/still using the default admin password/)).toBe(false),
-  );
+  expect(await screen.findByRole("navigation", { name: "File" })).toBeTruthy();
+  expect(help("workspace.inspect")).toMatchObject({ available: true });
+  expect(
+    await invoke("users.update", { userId: admin.id, changes: { role: "viewer" } }),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "conflict" },
+  });
   await act(async () => {
     expect(await invoke("auth.signOut")).toMatchObject({ ok: true });
   });
   expect(await screen.findByRole("heading", { name: "Sign in to QuackUI" })).toBeTruthy();
   expect(await invoke("auth.inspect")).toEqual({ ok: true, value: null });
+});
+
+test("a session that must change its password can sign out through commands", async () => {
+  let signedOut = false;
+  mockApi({
+    "GET /api/auth/me": () =>
+      signedOut ? { status: 401 } : { body: { user: { ...admin, mustChangePassword: true } } },
+    "POST /api/auth/logout": () => {
+      signedOut = true;
+      return { status: 204 };
+    },
+  });
+  renderApp("/reports");
+  await screen.findByRole("heading", { name: "Choose a new password" });
+  await act(async () => {
+    expect(await invoke("auth.signOut")).toMatchObject({ ok: true });
+  });
+  expect(await screen.findByRole("heading", { name: "Sign in to QuackUI" })).toBeTruthy();
+  expect(await invoke("auth.inspect")).toEqual({ ok: true, value: null });
+});
+
+test("updating yourself through commands refetches the session instead of trusting the account", async () => {
+  const other = { ...admin, displayName: "Renamed" };
+  let user = admin;
+  mockApi({
+    "GET /api/auth/me": () => ({ body: { user } }),
+    "GET /api/reports": { body: { reports: [] } },
+    "GET /api/health": healthReady,
+    [`PATCH /api/users/${admin.id}`]: () => {
+      user = other;
+      return { body: { user: { ...other, mustChangePassword: true } } };
+    },
+  });
+  renderApp("/reports");
+  await screen.findByRole("heading", { name: "Reports" });
+  await act(async () => {
+    expect(
+      await invoke("users.update", { userId: admin.id, changes: { role: "admin" } }),
+    ).toMatchObject({ ok: true });
+  });
+  await waitFor(async () =>
+    expect(await invoke("auth.inspect")).toEqual({ ok: true, value: other }),
+  );
+  expect(screen.queryByRole("heading", { name: "Choose a new password" })).toBeNull();
 });
 
 test("credential failures return no submitted or server-echoed passwords", async () => {

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   ADMIN,
   ADMIN_NEW_PASSWORD,
+  choosePassword,
   EDITOR,
   fileMenu,
   openFile,
@@ -26,16 +27,31 @@ test("anonymous visitors sign in and return to where they were going", async ({ 
 
   await page.getByLabel("Password").fill(ADMIN.password);
   await page.getByRole("button", { name: "Sign in" }).click();
+
+  // The default password must be changed before anything else shows or answers.
+  const gate = page.getByRole("heading", { name: "Choose a new password" });
+  await expect(gate).toBeVisible();
+  await expect(fileMenu(page)).toHaveCount(0);
+  expect((await page.request.get("/api/users")).status()).toBe(403);
+  await page.goto("/admin/users");
+  await expect(gate).toBeVisible();
+  await page.goto("/runs");
+  await expect(gate).toBeVisible();
+  await shot(page, "01-change-password");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await page.waitForTimeout(400); // let the colour transitions finish
+  await shot(page, "01-change-password-dark");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  await choosePassword(page, ADMIN.password, ADMIN.password);
+  await expect(page.getByRole("alert")).toContainText("must be different");
+  await choosePassword(page, ADMIN.password, ADMIN_NEW_PASSWORD);
   await expect(page).toHaveURL(/\/runs$/);
   await expect(page.getByRole("heading", { level: 1, name: "Runs" })).toBeVisible();
 });
 
-test("an admin lands on File › Home with every File page and the password message", async ({
-  page,
-}) => {
-  await signIn(page, ADMIN.email, ADMIN.password);
+test("an admin lands on File › Home with every File page", async ({ page }) => {
+  await signIn(page, ADMIN.email, ADMIN_NEW_PASSWORD);
   await expect(page).toHaveURL(/\/home$/);
-  await expect(page.getByText("still using the default admin password")).toBeVisible();
   await expect(fileMenu(page).getByRole("link")).toHaveText([
     "Home",
     "New",
@@ -71,7 +87,7 @@ test("an admin lands on File › Home with every File page and the password mess
 test("an admin adds users in File › Users; duplicates and the last admin are refused", async ({
   page,
 }) => {
-  await signIn(page, ADMIN.email, ADMIN.password);
+  await signIn(page, ADMIN.email, ADMIN_NEW_PASSWORD);
   await openFile(page, "Users");
 
   for (const [u, role] of [
@@ -83,7 +99,7 @@ test("an admin adds users in File › Users; duplicates and the last admin are r
     await dialog.getByLabel("Name").fill(u.name);
     await dialog.getByLabel("Email").fill(u.email);
     await dialog.getByLabel("Role").selectOption(role);
-    await dialog.getByLabel("Initial password").fill(u.password);
+    await dialog.getByLabel("Initial password").fill(u.initialPassword);
     await dialog.getByRole("button", { name: "Add user" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(
@@ -116,7 +132,11 @@ test("an admin adds users in File › Users; duplicates and the last admin are r
 test("a viewer gets the viewer's File menu, can't reach Users and reads models only", async ({
   page,
 }) => {
-  await signIn(page, VIEWER.email, VIEWER.password);
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(VIEWER.email);
+  await page.getByLabel("Password").fill(VIEWER.initialPassword);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await choosePassword(page, VIEWER.initialPassword, VIEWER.password);
   await expect(fileMenu(page).getByRole("link")).toHaveText([
     "Home",
     "Reports",
@@ -125,7 +145,6 @@ test("a viewer gets the viewer's File menu, can't reach Users and reads models o
     "Runs",
     "Account",
   ]);
-  await expect(page.getByText("still using the default admin password")).toHaveCount(0);
   await page.goto("/admin/users");
   await expect(page.getByText("You're not authorised to view this page")).toBeVisible();
   await page.goto("/new");
@@ -141,11 +160,16 @@ test("a viewer gets the viewer's File menu, can't reach Users and reads models o
 test("disabling a user signs them out and blocks sign-in", async ({ browser }) => {
   const editorCtx = await browser.newContext();
   const editor = await editorCtx.newPage();
-  await signIn(editor, EDITOR.email, EDITOR.password);
+  await editor.goto("/login");
+  await editor.getByLabel("Email").fill(EDITOR.email);
+  await editor.getByLabel("Password").fill(EDITOR.initialPassword);
+  await editor.getByRole("button", { name: "Sign in" }).click();
+  await choosePassword(editor, EDITOR.initialPassword, EDITOR.password);
+  await expect(editor.getByRole("button", { name: /^Search reports/ })).toBeVisible();
 
   const adminCtx = await browser.newContext();
   const admin = await adminCtx.newPage();
-  await signIn(admin, ADMIN.email, ADMIN.password);
+  await signIn(admin, ADMIN.email, ADMIN_NEW_PASSWORD);
   await openFile(admin, "Users");
   await admin.getByRole("row", { name: new RegExp(EDITOR.name) }).click();
   await admin
@@ -171,23 +195,26 @@ test("disabling a user signs them out and blocks sign-in", async ({ browser }) =
   await adminCtx.close();
 });
 
-test("File › Account: change the default password and switch to the dark theme", async ({
-  page,
-}) => {
-  await signIn(page, ADMIN.email, ADMIN.password);
-  // The message bar's Change password goes to File › Account.
-  await page.getByRole("link", { name: "Change password" }).click();
-  await expect(page).toHaveURL(/\/account$/);
+test("File › Account: change the password and switch to the dark theme", async ({ page }) => {
+  // Later specs sign in with ADMIN_NEW_PASSWORD, so this ends back on it.
+  const other = "another-admin-password";
+  await signIn(page, ADMIN.email, ADMIN_NEW_PASSWORD);
+  await openFile(page, "Account");
 
   await page.getByLabel("Current password").fill("wrong-password");
+  await page.getByLabel("New password", { exact: true }).fill(other);
+  await page.getByLabel("Confirm new password").fill(other);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("alert")).toContainText("Current password is incorrect");
+  await page.getByLabel("Current password").fill(ADMIN_NEW_PASSWORD);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByText("Password changed.")).toBeVisible();
+  await page.getByLabel("Current password").fill(other);
   await page.getByLabel("New password", { exact: true }).fill(ADMIN_NEW_PASSWORD);
   await page.getByLabel("Confirm new password").fill(ADMIN_NEW_PASSWORD);
   await page.getByRole("button", { name: "Change password" }).click();
-  await expect(page.getByRole("alert")).toContainText("Current password is incorrect");
-  await page.getByLabel("Current password").fill(ADMIN.password);
-  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByLabel("Current password")).toHaveValue("");
   await expect(page.getByText("Password changed.")).toBeVisible();
-  await expect(page.getByText("still using the default admin password")).toHaveCount(0);
 
   const html = page.locator("html");
   await expect(html).not.toHaveClass(/\bdark\b/);

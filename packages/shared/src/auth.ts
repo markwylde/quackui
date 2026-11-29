@@ -12,12 +12,16 @@ export const PasswordSchema = z
 
 export const EmailSchema = z.string().trim().toLowerCase().pipe(z.email().max(320));
 
+/** Error code (403) for a session that must change its password before anything else. */
+export const PASSWORD_CHANGE_REQUIRED = "password_change_required";
+
 export const UserSchema = z.object({
   id: z.string(),
   email: z.string(),
   displayName: z.string(),
   role: RoleSchema,
   disabled: z.boolean(),
+  /** The password must be changed. For the signed-in user: this session can do nothing else first. */
   mustChangePassword: z.boolean(),
   /** False for accounts created by single sign-on until an admin sets a password. */
   hasPassword: z.boolean(),
@@ -36,10 +40,15 @@ export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 export const MeResponseSchema = z.object({ user: UserSchema });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
-export const ChangePasswordRequestSchema = z.object({
-  currentPassword: z.string().min(1).max(1024),
-  newPassword: PasswordSchema,
-});
+export const ChangePasswordRequestSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(1024),
+    newPassword: PasswordSchema,
+  })
+  .refine((v) => v.newPassword !== v.currentPassword, {
+    path: ["newPassword"],
+    message: "The new password must be different from the current one",
+  });
 export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
 
 /** Sign-in methods the login page offers. */

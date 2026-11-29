@@ -21,7 +21,7 @@ import {
   sourceByPath,
   startSourcesApp,
 } from "./fixtures.ts";
-import { hasDb, readJson } from "./harness.ts";
+import { hasDb, readJson, settlePasswords } from "./harness.ts";
 
 const D = (t: string, c: string) => `d:retail.main.${t}.${c}`;
 const M = (t: string, c: string, a: string) => `m:retail.main.${t}.${c}.${a}`;
@@ -162,6 +162,7 @@ describe.skipIf(!hasDb)("report export", () => {
         cookie: app.admin,
       }),
     );
+    await settlePasswords(app.sql);
     limited = (await app.login(email, "password-123")).cookie ?? "";
     const g = await readJson(
       await app.req("/api/groups", { json: { name: "UK" }, cookie: app.admin }),

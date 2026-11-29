@@ -44,6 +44,12 @@ test("browser commands build a report in the shared tab, run it and schedule it"
       const quack = Reflect.get(globalThis, "quack");
       for (const password of passwords) {
         const result = await quack.invoke("auth.signIn", { email, password });
+        // A fresh stack (this file run alone) still has the default password to change.
+        if (result.ok && result.value.mustChangePassword)
+          return quack.invoke("auth.changePassword", {
+            currentPassword: password,
+            newPassword: passwords[0],
+          });
         if (result.ok) return result;
       }
       return { ok: false };

@@ -13,8 +13,9 @@ import { z } from "zod";
 import { ME_KEY, useMe } from "@/auth";
 import { ApiError, api, ssoStartUrl } from "@/lib/api";
 import { USERS_KEY } from "@/lib/keys";
-import { commandBinding, commandsFor } from "./binding";
+import { commandBinding, commandsFor, restrictCommands } from "./binding";
 import { available, CommandError, noInput, unavailable } from "./commands";
+import { getBrowserWorkspace } from "./workspace";
 
 export function safeNext(next: string | null): string {
   return next?.startsWith("/") && !next.startsWith("//") && !next.startsWith("/login")
@@ -45,8 +46,22 @@ export async function changePassword(
   input: z.output<typeof ChangePasswordRequestSchema>,
 ) {
   const user = await api.changePassword(input);
+  // A read that started before the change must not bring the requirement back.
+  await qc.cancelQueries({ queryKey: ME_KEY });
   qc.setQueryData(ME_KEY, user);
   return user;
+}
+
+/** Sign out when there is no workspace, so no unsaved documents to ask about. */
+export async function signOutRestricted(qc: QueryClient, navigate: ReturnType<typeof useNavigate>) {
+  try {
+    await api.logout();
+  } finally {
+    // Leave the protected page first so the sign-in gate doesn't record it as `next`.
+    await navigate("/login", { replace: true });
+    qc.setQueryData(ME_KEY, null);
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== ME_KEY[0] });
+  }
 }
 
 const session = commandBinding<{
@@ -59,8 +74,18 @@ const define = commandsFor(session);
 const defineSignIn = commandsFor(session, ({ user }) =>
   user ? unavailable("already_authenticated", "Sign out before switching accounts.") : available,
 );
-const viewer = { role: "viewer", user: ({ user }: { user?: User | null }) => user } as const;
+// Read from the cache, not the last render, so a command can follow a sign-in or password change.
+const currentUser = (qc: QueryClient) => qc.getQueryData<User | null>(ME_KEY);
+restrictCommands(() => {
+  const qc = session.get()?.qc;
+  return (qc && currentUser(qc)?.mustChangePassword) ?? false;
+});
+const viewer = {
+  role: "viewer",
+  user: ({ qc }: { qc: QueryClient }) => currentUser(qc),
+} as const;
 const admin = { ...viewer, role: "admin" } as const;
+const restricted = { whileRestricted: true } as const;
 const userId = "00000000-0000-4000-8000-000000000001";
 
 async function credentials<T>(action: () => Promise<T>) {
@@ -82,6 +107,7 @@ define(
   "Reads session state",
   {},
   ({ user }) => user ?? null,
+  restricted,
 );
 defineSignIn(
   "auth.signIn",
@@ -106,6 +132,7 @@ define(
   "Reads sign-in options",
   {},
   () => api.authOptions(),
+  restricted,
 );
 defineSignIn(
   "auth.signInWithSso",
@@ -142,7 +169,22 @@ define(
   "Changes your password and ends other sessions",
   { currentPassword: "old-example", newPassword: "new-example" },
   ({ qc }, input) => credentials(() => changePassword(qc, input)),
-  viewer,
+  { ...viewer, ...restricted },
+);
+define(
+  "auth.signOut",
+  noInput,
+  "Sign out",
+  "Pending operation if there are unsaved changes",
+  "Ends the signed-in session",
+  {},
+  ({ qc, navigate }) => {
+    const workspace = getBrowserWorkspace();
+    if (workspace && !currentUser(qc)?.mustChangePassword)
+      return workspace.decisions.run((prompt) => workspace.shell.signOut(prompt));
+    return signOutRestricted(qc, navigate);
+  },
+  { ...viewer, ...restricted },
 );
 define(
   "samples.inspect",
@@ -167,7 +209,9 @@ define(
 
 async function updateUsers(qc: QueryClient, action: () => Promise<User>) {
   const user = await action();
-  if (qc.getQueryData<User>(ME_KEY)?.id === user.id) qc.setQueryData(ME_KEY, user);
+  // Refetched, not replaced: `me` describes this session, the response describes the account.
+  if (qc.getQueryData<User>(ME_KEY)?.id === user.id)
+    await qc.invalidateQueries({ queryKey: ME_KEY });
   await qc.invalidateQueries({ queryKey: USERS_KEY });
   return user;
 }
