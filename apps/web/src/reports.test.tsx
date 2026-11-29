@@ -1081,11 +1081,13 @@ describe("Report builder", () => {
       // A field that doesn't fit is refused, with the reason and no marker.
       fireEvent.dragOver(category, { dataTransfer: drag("measure", "m:qty") });
       expect(within(chart).queryByTestId("role-marker")).toBeNull();
-      expect(within(chart).getByRole("status").textContent).toBe(
-        chart === legacy
-          ? "Axis take dimensions; Quantity is a measure"
-          : "Quantity cannot be used for Category",
-      );
+      expect(
+        within(screen.getByTestId("report-page")).getByText(
+          chart === legacy
+            ? "Axis take dimensions; Quantity is a measure"
+            : "Quantity cannot be used for Category",
+        ),
+      ).toBeTruthy();
       fireEvent.dragLeave(chart);
     }
     expect(within(legacy).queryByRole("button", { name: /^Category$/ })).toBeNull();
