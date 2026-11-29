@@ -700,7 +700,7 @@ export function RowSecurityDialog({
   });
   const groups = useQuery({ queryKey: GROUPS_KEY, queryFn: api.listGroups });
   const attributes = useQuery({ queryKey: ATTRIBUTES_KEY, queryFn: api.listAttributes });
-  const error = q.error ?? groups.error;
+  const error = q.error ?? groups.error ?? attributes.error;
   return (
     <Dialog
       open
@@ -711,13 +711,13 @@ export function RowSecurityDialog({
     >
       {error ? (
         <Alert>{message(error, "Couldn’t load row security")}</Alert>
-      ) : q.data && groups.data ? (
+      ) : q.data && groups.data && attributes.data ? (
         <Editor
           model={model}
           definition={definition}
           data={q.data}
           groups={groups.data}
-          attributes={attributes.data ?? []}
+          attributes={attributes.data}
         />
       ) : (
         <p className="text-fg-4">Loading…</p>

@@ -42,11 +42,15 @@ At each SSO sign-in or link, the user's values of every mapped attribute SHALL b
 - **THEN** no values change
 
 ### Requirement: Superseded claims
-A sign-in whose claims were read before another sign-in of the same identity changed its values, or before an admin removed them or changed a mapping, SHALL NOT overwrite the newer state. If its claims would change the values it SHALL be refused as failed, creating no session.
+A sign-in whose claims were read before another sign-in of the same identity completed, or before an admin removed them or changed a mapping, SHALL NOT overwrite the newer state. If its claims would change the values it SHALL be refused as failed, creating no session.
 
 #### Scenario: Callbacks finish out of order
 - **WHEN** a callback reads "UK", a second reads "France" and completes, and the first then completes
 - **THEN** the first is refused and the values stay "France"
+
+#### Scenario: Newer sign-in found the claim gone
+- **WHEN** a user has no values, a callback reads "UK", a second reads no claim and completes, and the first then completes
+- **THEN** the first is refused and the user still has no values
 
 #### Scenario: Concurrent sign-ins that agree
 - **WHEN** two concurrent first sign-ins of one person carry the same claims

@@ -90,6 +90,10 @@ describe("claims", () => {
     expect(of({ email: "a@x.io", email_verified: true })).toBe("a@x.io");
     expect(of({ email: "a@x.io", email_verified: false })).toBeUndefined();
     expect(of({ email: "a@x.io" }, { email_verified: true })).toBeUndefined();
+    // The ID token's claim wins even when it has no address, and the text is used as sent.
+    expect(of({ email: null }, { email: "a@x.io", email_verified: true })).toBeUndefined();
+    expect(of({ email: "Ann.B@x.io", email_verified: true })).toBe("Ann.B@x.io");
+    expect(of({}, { email: "Ann.B@x.io", email_verified: true })).toBe("Ann.B@x.io");
   });
 
   test("an incomplete ID token pair is replaced whole by UserInfo, never mixed", () => {

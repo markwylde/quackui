@@ -2,9 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { UserAttribute, UserAttributeValues } from "@quackui/shared";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { browserCommands } from "./browser/commands";
+import { lineOf, readValues } from "./file/UserAttributes";
 import { admin, healthReady, mockApi, renderApp, viewer } from "./test/utils";
 
 afterEach(() => cleanup());
+const { invoke, help } = browserCommands.facade;
 
 const REGION = "00000000-2222-4222-8222-000000000001";
 const COST = "00000000-2222-4222-8222-000000000002";
@@ -92,6 +95,14 @@ describe("File › Attributes", () => {
   });
 });
 
+test("text values survive the editor exactly", () => {
+  const values = ["UK", " UK ", "a\nb", '"quoted"', "Paris, TX", "   ", "a\r"];
+  expect(readValues("text", values.map(lineOf).join("\n"))).toEqual(values);
+  expect(readValues("text", " UK \n\nFR")).toEqual(["UK", "FR"]);
+  expect(readValues("text", '"open')).toContain("isn’t a quoted text");
+  expect(readValues("text", " ")).toEqual([]);
+});
+
 describe("File › Users attributes", () => {
   const value = (a: UserAttribute, values: UserAttributeValues["values"]): UserAttributeValues => ({
     attributeId: a.id,
@@ -141,5 +152,48 @@ describe("File › Users attributes", () => {
       expect(screen.queryByRole("button", { name: "Remove Cost centre" })).toBeNull(),
     );
     expect(calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({ values: [] });
+  });
+});
+
+describe("attribute commands", () => {
+  test("changing the claim waits for a decision; renaming doesn't", async () => {
+    const calls = api([cost], {
+      [`PATCH /api/attributes/${COST}`]: { body: { attribute: cost } },
+    });
+    renderApp("/admin/attributes");
+    await screen.findByRole("row", { name: "Cost centre" });
+    const patches = () => calls.filter((c) => c.method === "PATCH").map((c) => c.body);
+    const rename = { attributeId: COST, name: "Cost", claim: "cost_centre" };
+    expect(await invoke("attributes.update", rename)).toMatchObject({
+      ok: true,
+      value: { saved: true },
+    });
+    expect(patches()).toHaveLength(1);
+    const decide = async (button: string) => {
+      const r = await invoke("attributes.update", { attributeId: COST, claim: null });
+      expect(r).toMatchObject({ ok: true, value: { state: "pending" } });
+      const d = await screen.findByRole("dialog");
+      await userEvent.click(within(d).getByRole("button", { name: button }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await decide("Cancel");
+    expect(patches()).toHaveLength(1);
+    await decide("Change and remove values");
+    await waitFor(() => expect(patches()[1]).toEqual({ claim: null }));
+  });
+
+  test("a viewer can't use them", async () => {
+    mockApi({ "GET /api/auth/me": { body: { user: viewer } }, "GET /api/health": healthReady });
+    renderApp("/home");
+    await waitFor(() => expect(help("tokens.list")).toMatchObject({ available: true }));
+    for (const id of [
+      "attributes.list",
+      "attributes.create",
+      "attributes.update",
+      "attributes.delete",
+      "users.attributes",
+      "users.setAttribute",
+    ])
+      expect(help(id)).toMatchObject({ available: false });
   });
 });

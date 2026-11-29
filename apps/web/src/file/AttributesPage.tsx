@@ -12,7 +12,7 @@ import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
-import { ATTRIBUTES_KEY } from "@/lib/keys";
+import { ATTRIBUTES_KEY, rowPreviews } from "@/lib/keys";
 import {
   Cell,
   type Column,
@@ -210,6 +210,7 @@ function AttributeDialog({
     onSuccess: async (a) => {
       await qc.invalidateQueries({ queryKey: ATTRIBUTES_KEY });
       await qc.invalidateQueries({ queryKey: ["users"] });
+      await qc.invalidateQueries(rowPreviews);
       onDone?.(a);
       onClose();
     },

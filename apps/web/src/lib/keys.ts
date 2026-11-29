@@ -17,6 +17,11 @@ export const ATTRIBUTES_KEY = ["attributes"] as const;
 export const userAttributesKey = (id: string) => ["users", id, "attributes"] as const;
 export const modelGrantsKey = (id: string) => ["model", id, "grants"] as const;
 export const rowSecurityKey = (id: string) => ["model", id, "row-security"] as const;
+/** Every open preview of a user's row access, which their attribute values decide. */
+export const rowPreviews = {
+  predicate: (q: { queryKey: readonly unknown[] }) =>
+    q.queryKey[0] === "model" && q.queryKey[2] === "row-security" && q.queryKey[3] === "preview",
+};
 export const columnSecurityKey = (sourceId: string) => ["column-security", sourceId] as const;
 export const DESTINATIONS_KEY = ["destinations"] as const;
 export const AUDIT_KEY = ["audit"] as const;

@@ -122,7 +122,6 @@ export async function syncAttributes(tx: SQL, input: AttributeSync): Promise<boo
   const [identity]: { superseded: boolean }[] = await tx`
     SELECT coalesce(attributes_synced_at > ${input.claimsAt}::timestamptz, false) AS superseded
     FROM user_identities WHERE issuer = ${issuer} AND subject = ${subject}`;
-  let changed = false;
   for (const a of mapped) {
     const raw = input.claims.get(a.claim as string);
     let values = attributeValuesOfClaim(a.kind, raw);
@@ -142,9 +141,9 @@ export async function syncAttributes(tx: SQL, input: AttributeSync): Promise<boo
     if (a.superseded || !identity || identity.superseded) return false;
     await storeValues(tx, a.id, user.id, values, { issuer, clientId: input.clientId });
     await recordAudit(tx, input.actor, valuesEntry(user, a, before, values), input.ip);
-    changed = true;
   }
-  if (changed)
+  // Also when nothing changed: an older callback must not bring back what this one found gone.
+  if (mapped.length)
     await tx`UPDATE user_identities SET attributes_synced_at = clock_timestamp()
       WHERE issuer = ${issuer} AND subject = ${subject}`;
   return true;

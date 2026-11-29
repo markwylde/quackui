@@ -1,4 +1,10 @@
-import { attributeValueFits, type User, type UserAttributeValues } from "@quackui/shared";
+import {
+  type AttributeKind,
+  attributeValueFits,
+  type FilterValue,
+  type User,
+  type UserAttributeValues,
+} from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { parseValues } from "@/components/access/RowSecurityDialog";
@@ -8,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
-import { ATTRIBUTES_KEY, userAttributesKey } from "@/lib/keys";
+import { ATTRIBUTES_KEY, rowPreviews, userAttributesKey } from "@/lib/keys";
 import { PreviewSection } from "@/shell/ListPreview";
 
 const message = (err: unknown) => (err instanceof ApiError ? err.message : "Something went wrong");
@@ -21,6 +27,7 @@ function useSetValues(userId: string) {
     onSuccess: async (data) => {
       qc.setQueryData(userAttributesKey(userId), data);
       await qc.invalidateQueries({ queryKey: ATTRIBUTES_KEY });
+      await qc.invalidateQueries(rowPreviews);
     },
   });
 }
@@ -93,6 +100,32 @@ export function UserAttributes({ user }: { user: User }) {
   );
 }
 
+/** Text that a plain line can't hold exactly is written as a JSON string. */
+export const lineOf = (v: FilterValue) =>
+  typeof v === "string" && (v !== v.trim() || /[\r\n]/.test(v) || v.startsWith('"'))
+    ? JSON.stringify(v)
+    : String(v);
+
+/** The values of a user's attribute as lines; the opposite of `lineOf`. */
+export function readValues(kind: AttributeKind, text: string): FilterValue[] | string {
+  if (!text.trim()) return [];
+  if (kind !== "text") return parseValues(kind, text);
+  const out: FilterValue[] = [];
+  for (const line of text.split("\n").map((l) => l.trim())) {
+    if (!line) continue;
+    if (!line.startsWith('"')) out.push(line);
+    else
+      try {
+        const value: unknown = JSON.parse(line);
+        if (typeof value !== "string") return `${line} isn’t a quoted text`;
+        out.push(value);
+      } catch {
+        return `${line} isn’t a quoted text`;
+      }
+  }
+  return out;
+}
+
 function ValuesDialog({
   user,
   attribute,
@@ -102,12 +135,12 @@ function ValuesDialog({
   attribute: UserAttributeValues;
   onClose: () => void;
 }) {
-  const [text, setText] = useState(attribute.values.map(String).join("\n"));
+  const [text, setText] = useState(attribute.values.map(lineOf).join("\n"));
   const [problem, setProblem] = useState<string | null>(null);
   const set = useSetValues(user.id);
   const submit = () => {
     setProblem(null);
-    const values = text.trim() ? parseValues(attribute.kind, text) : [];
+    const values = readValues(attribute.kind, text);
     if (typeof values === "string") return setProblem(values);
     const wrong = values.find((v) => !attributeValueFits(attribute.kind, v));
     if (wrong !== undefined)
@@ -136,7 +169,11 @@ function ValuesDialog({
         <Field
           label="Values (one per line)"
           id="attribute-values"
-          hint="Leave empty to remove them."
+          hint={
+            attribute.kind === "text"
+              ? "Leave empty to remove them. Spaces at the ends count only inside double quotes."
+              : "Leave empty to remove them."
+          }
         >
           <textarea
             id="attribute-values"

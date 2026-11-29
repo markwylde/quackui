@@ -61,6 +61,7 @@ import {
   REPORTS_KEY,
   RUNS_KEY,
   reportKey,
+  rowPreviews,
   rowSecurityKey,
   SOURCES_KEY,
   schedulesKey,
@@ -945,16 +946,32 @@ define(
   "Rename or remap a user attribute",
   {
     ...attributeNotes,
-    description: "The attribute",
-    schema: AttributeResponseSchema.shape.attribute,
+    description: "Whether it was saved, or a pending decision when the claim changes",
+    schema: z.object({ saved: z.boolean() }),
     notes: ["Changing the claim, or removing it with null, removes every user's values at once."],
   },
-  "Renames it, or changes the claim its values come from",
+  "Renames it, or changes the claim its values come from after confirmation",
   { attributeId: exampleId, name: "Sales region" },
   async ({ qc }, { attributeId, ...body }) => {
-    const result = await changed(qc, ATTRIBUTES_KEY, api.updateAttribute(attributeId, body));
-    await qc.invalidateQueries({ queryKey: ["users"] });
-    return result;
+    const save = async () => {
+      await changed(qc, ATTRIBUTES_KEY, api.updateAttribute(attributeId, body));
+      await qc.invalidateQueries({ queryKey: ["users"] });
+      await qc.invalidateQueries(rowPreviews);
+      return { saved: true };
+    };
+    const current = (await api.listAttributes()).find((a) => a.id === attributeId);
+    if (!current || body.claim === undefined || body.claim === current.claim) return save();
+    const { decisions } = requireWorkspace();
+    return decisions.run(async (prompt) => {
+      const choice = await askToDelete(
+        prompt,
+        `attribute:${attributeId}`,
+        `Change where ${current.name} comes from?`,
+        "Every user's values of it are removed now.",
+        "Change and remove values",
+      );
+      return choice === "cancel" ? { saved: false } : save();
+    });
   },
   admin,
 );
@@ -1003,6 +1020,7 @@ define(
     const result = await api.setUserAttribute(userId, attributeId, { values });
     qc.setQueryData(userAttributesKey(userId), result);
     await qc.invalidateQueries({ queryKey: ATTRIBUTES_KEY });
+    await qc.invalidateQueries(rowPreviews);
     return result;
   },
   admin,

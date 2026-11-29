@@ -251,6 +251,29 @@ describe.skipIf(!hasDb)("user attributes", () => {
     });
   });
 
+  test("editing an attribute and setting the editor's own values can't deadlock", async () => {
+    const other = await user("admin");
+    const boss = await user("admin");
+    const id = await attribute("Contended");
+    for (let i = 0; i < 10; i++) {
+      // Another admin last edited it, so the edit writes a new `updated_by`.
+      await req(`/api/attributes/${id}`, {
+        method: "PATCH",
+        json: { name: `Contended ${i}` },
+        cookie: other.cookie,
+      });
+      const [a, b] = await Promise.all([
+        req(`/api/attributes/${id}`, {
+          method: "PATCH",
+          json: { name: `Contended ${i}b` },
+          cookie: boss.cookie,
+        }),
+        setValues(boss, id, [`v${i}`], boss.cookie),
+      ]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+    }
+  });
+
   describe("rules", () => {
     test("a condition needs an existing attribute of the same kind, and one form", async () => {
       const num = [...(await attributesById(app.sql)).values()].find((a) => a.kind === "number");
@@ -382,6 +405,12 @@ describe.skipIf(!hasDb)("user attributes", () => {
       const b = await readJson(r);
       expect([r.status, b.error.code]).toEqual([409, "attribute_in_use"]);
       expect(b.error.details.uses).toEqual([{ model: "Retail", group: "Everyone" }]);
+      // Also while the model's row security is off.
+      const security = (enabled: boolean) =>
+        req(`/api/models/${model}/row-security`, { method: "PUT", json: { enabled } });
+      await security(false);
+      expect((await req(`/api/attributes/${region}`, { method: "DELETE" })).status).toBe(409);
+      await security(true);
       const gone = await attribute("Gone");
       await setValues(ann, gone, [UK]);
       await setRule(everyone, { conditions: [{ dimension: country, attribute: gone }] });

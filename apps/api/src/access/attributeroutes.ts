@@ -135,6 +135,8 @@ export function attributeRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         try {
           await sql.begin(async (tx) => {
+            // `updated_by` locks this user's row; take it first, as everything else does (D7).
+            await tx`SELECT 1 FROM users WHERE id = ${userIdOf(ctx)} FOR KEY SHARE`;
             const [cur]: AttributeDef[] = await tx`
               SELECT id, name::text AS name, kind, claim FROM user_attributes
               WHERE id = ${id} FOR UPDATE`;

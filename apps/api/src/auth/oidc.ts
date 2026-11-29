@@ -108,7 +108,8 @@ export function resolveClaims(
   for (const claim of attributeClaims) {
     // An address decides rows only when the provider verified it.
     if (claim === "email") {
-      if (email && emailVerified) attributes.set(claim, email);
+      const missing = !Object.hasOwn(id, claim) || typeof id.email === "string";
+      if (missing && emailVerified) attributes.set(claim, source?.email);
       continue;
     }
     // The ID token's claim wins whatever it holds. Own properties only: names are free text.

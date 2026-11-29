@@ -149,6 +149,10 @@ describe.skipIf(!hasDb)("attributes from single sign-on", () => {
     };
     expect(signedIn(await sso(person("dee", { region: "UK" })))).toBe(false);
     expect(await values(email, "Region")).toBeNull();
+    // A newer sign-in found no claim, which changed nothing: the older one can't bring it back.
+    fake.state.onToken = () => sso(person("dee"));
+    expect(signedIn(await sso(person("dee", { region: "UK" })))).toBe(false);
+    expect(await values(email, "Region")).toBeNull();
     // Starting again works.
     expect(signedIn(await sso(person("dee", { region: "UK" })))).toBe(true);
     expect(await values(email, "Region")).toEqual(["UK"]);
@@ -175,6 +179,13 @@ describe.skipIf(!hasDb)("attributes from single sign-on", () => {
     expect(signedIn(await eve())).toBe(false);
     expect(await values("eve@example.com", "Region")).toBeNull();
     await req(`/api/attributes/${ids.Region}`, "PATCH", { claim: "region" });
+    await reset();
+  });
+
+  test("concurrent first sign-ins that agree both succeed", async () => {
+    const both = await Promise.all([1, 2].map(() => sso(person("hal", { region: "UK" }))));
+    expect(both.map(signedIn)).toEqual([true, true]);
+    expect(await values("hal@example.com", "Region")).toEqual(["UK"]);
     await reset();
   });
 

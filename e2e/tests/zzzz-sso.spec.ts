@@ -165,41 +165,45 @@ test("row rules use an attribute set by hand or mapped to a claim", async ({ pag
     return (await q.json()).rows;
   };
 
-  // By hand: no rows until an admin sets the value.
-  expect((await rule(idOf("Country"))).ok()).toBe(true);
-  expect(await countries()).toEqual([]);
-  await openFile(page, "Users");
-  await page.getByRole("row", { name: /^Sasha Single/ }).click();
-  await page.getByRole("button", { name: "Edit Country" }).click();
-  await page.getByRole("dialog").getByLabel("Values (one per line)").fill("United Kingdom");
-  await page.getByRole("dialog").getByRole("button", { name: "Save values" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  expect(await countries()).toEqual([["United Kingdom"]]);
+  try {
+    // By hand: no rows until an admin sets the value.
+    expect((await rule(idOf("Country"))).ok()).toBe(true);
+    expect(await countries()).toEqual([]);
+    await openFile(page, "Users");
+    await page.getByRole("row", { name: /^Sasha Single/ }).click();
+    await page.getByRole("button", { name: "Edit Country" }).click();
+    await page.getByRole("dialog").getByLabel("Values (one per line)").fill("United Kingdom");
+    await page.getByRole("dialog").getByRole("button", { name: "Save values" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await countries()).toEqual([["United Kingdom"]]);
 
-  // Mapped: the claim decides at each sign-in, and can't be edited here.
-  expect((await rule(idOf("Region"))).ok()).toBe(true);
-  expect(await countries("France")).toEqual([["France"]]);
-  await page.reload();
-  await page.getByRole("row", { name: /^Sasha Single/ }).click();
-  await expect(page.getByRole("button", { name: "Remove Region" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Edit Region" })).toHaveCount(0);
-  await both(page, "attributes-user");
+    // Mapped: the claim decides at each sign-in, and can't be edited here.
+    expect((await rule(idOf("Region"))).ok()).toBe(true);
+    expect(await countries("Germany")).toEqual([["Germany"]]);
+    await page.reload();
+    await page.getByRole("row", { name: /^Sasha Single/ }).click();
+    await expect(page.getByRole("button", { name: "Remove Region" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Edit Region" })).toHaveCount(0);
+    await both(page, "attributes-user");
 
-  // The rule editor and preview name the attribute.
-  await openFile(page, "Models");
-  await openRow(page, "Models", /^Retail/);
-  await command(page, "Home", "Row security");
-  const d = page.getByRole("dialog");
-  await expect(d).toContainText("is the user’s Region");
-  await d.getByRole("button", { name: "Edit rule for Everyone" }).click();
-  await expect(d.getByLabel("Condition 1 attribute")).toHaveValue(idOf("Region"));
-  await both(page, "attributes-rule");
+    // The rule editor and preview name the attribute.
+    await openFile(page, "Models");
+    await openRow(page, "Models", /^Retail/);
+    await command(page, "Home", "Row security");
+    const d = page.getByRole("dialog");
+    await expect(d).toContainText("is the user’s Region");
+    await d.getByRole("button", { name: "Edit rule for Everyone" }).click();
+    await expect(d.getByLabel("Condition 1 attribute")).toHaveValue(idOf("Region"));
+    await both(page, "attributes-rule");
 
-  // Without the claim: nothing.
-  expect(await countries()).toEqual([]);
-
-  // Leave Retail as later runs of this suite expect it.
-  await put({ enabled: false });
-  if (!rules.some((x: { groupId: string }) => x.groupId === everyone))
-    await page.request.delete(`/api/models/${model}/row-rules/${everyone}`, { headers: origin() });
+    // Without the claim: nothing.
+    expect(await countries()).toEqual([]);
+  } finally {
+    // Leave Retail as later runs of this suite expect it.
+    await put({ enabled: false });
+    if (!rules.some((x: { groupId: string }) => x.groupId === everyone))
+      await page.request.delete(`/api/models/${model}/row-rules/${everyone}`, {
+        headers: origin(),
+      });
+  }
 });
