@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Chart layout while editing
-On the editable canvas, showing or hiding a chart's role buttons SHALL NOT change the size, position or scroll offset of its plot or data table. This covers selecting and deselecting the chart, and starting, moving and cancelling a field drag. The role buttons SHALL be drawn in one row over the top of the chart within its block, SHALL stay in place when the block's content scrolls, SHALL be readable over the plot, and SHALL not be drawn over a block in front. Except on the buttons and the role chooser's message, the chart SHALL still take clicks and drops under the existing drop rules. Reading SHALL show no role buttons.
+On the editable canvas, showing or hiding a chart's role buttons SHALL NOT change the size, position or scroll offset of its plot or data table. This covers selecting and deselecting the chart, and starting, moving and cancelling a field drag.
 
 #### Scenario: Select and deselect a chart
 - **WHEN** an editor selects a column or doughnut chart that has data, then deselects it
@@ -10,6 +10,9 @@ On the editable canvas, showing or hiding a chart's role buttons SHALL NOT chang
 #### Scenario: Drag a field
 - **WHEN** an editor drags a field over a chart and cancels the drag
 - **THEN** the chart shows its role buttons during the drag, and its plot and bindings are unchanged
+
+### Requirement: Chart role buttons
+The role buttons SHALL be drawn in one row over the top of the chart within its block, SHALL stay in place when the block's content scrolls, SHALL be readable over the plot, and SHALL not be drawn over a block in front. Except on the buttons and the role chooser's message, the chart SHALL still take clicks and drops under the existing drop rules. Reading SHALL show no role buttons.
 
 #### Scenario: Drop on a role button
 - **WHEN** an editor drops a field on a role button that accepts it
