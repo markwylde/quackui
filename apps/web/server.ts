@@ -1,10 +1,17 @@
 /**
  * Production web server: serves the built SPA and proxies /api/* to the API service.
  * It is the only public entry point, so it sets the forwarding headers the API trusts
- * (overwriting anything the client sent).
+ * (overwriting anything the client sent). The client address comes from the connection, or from
+ * X-Forwarded-For when a trusted proxy connected.
  */
 import { normalize, resolve, sep } from "node:path";
-import { FORWARDING_HEADERS, forwardingHeaders } from "./forwarded.ts";
+import {
+  FORWARDING_HEADERS,
+  forwardingHeaders,
+  parseTrustedProxies,
+  resolveClientAddress,
+  type TrustedProxies,
+} from "./forwarded.ts";
 import { withSecurityHeaders } from "./headers.ts";
 
 const HOP_BY_HOP = [
@@ -30,6 +37,8 @@ export type WebServerOptions = {
   queryBatchTimeoutS?: number;
   /** The API's export time limit (`QUACKUI_EXPORT_TIMEOUT_S`); export routes wait a little longer. */
   exportTimeoutS?: number;
+  /** Reverse proxies whose X-Forwarded-For is believed (`QUACKUI_TRUSTED_PROXIES`). */
+  trustedProxies?: TrustedProxies | null;
 };
 
 /** Extra time the proxy allows past the API's own limit, so the API answers with its error first. */
@@ -138,7 +147,12 @@ export function createWebServer(opts: WebServerOptions) {
       // Batch queries and exports can be quiet for longer than Bun's 10 s idle timeout.
       const long = longRouteTimeout(req.method, url.pathname, opts);
       if (long !== null) server.timeout(req, 0);
-      return proxy(req, server.requestIP(req)?.address ?? "unknown", long);
+      const client = resolveClientAddress(
+        server.requestIP(req)?.address ?? "unknown",
+        req.headers.get("x-forwarded-for"),
+        opts.trustedProxies ?? null,
+      );
+      return proxy(req, client, long);
     }
     if (url.pathname === "/healthz") return new Response("ok");
     if (req.method !== "GET" && req.method !== "HEAD")
@@ -172,6 +186,7 @@ if (import.meta.main) {
     maxRequestBodySize: maxBodyFromEnv(),
     queryBatchTimeoutS: Number(process.env.QUACKUI_QUERY_BATCH_TIMEOUT_S || 120),
     exportTimeoutS: secondsFromEnv(process.env.QUACKUI_EXPORT_TIMEOUT_S, 120),
+    trustedProxies: parseTrustedProxies(process.env.QUACKUI_TRUSTED_PROXIES),
   });
   console.log(JSON.stringify({ msg: "web listening", port: server.port }));
 }

@@ -271,6 +271,18 @@ describe.skipIf(!hasDb)("single sign-on", () => {
     expect(over.status).toBe(429);
     const [{ n }] = await app.sql`SELECT count(*)::int AS n FROM oidc_flows`;
     expect(n).toBe(START_LIMIT);
+    // The refused start is not counted, so one is accepted once the others leave the window.
+    const key = `oidc-start:${ip}`;
+    const [{ kept }] =
+      await app.sql`SELECT count(*)::int AS kept FROM login_attempts WHERE key = ${key}`;
+    expect(kept).toBe(START_LIMIT);
+    await app.sql`UPDATE login_attempts SET attempted_at = now() - interval '16 minutes'
+                  WHERE key = ${key}`;
+    const later = await app.req("/api/auth/oidc/start", {
+      redirect: "manual",
+      headers: { "x-forwarded-for": ip },
+    });
+    expect(later.status).toBe(302);
     // Another IP is unaffected.
     const other = await app.req("/api/auth/oidc/start", {
       redirect: "manual",
@@ -536,6 +548,17 @@ describe.skipIf(!hasDb)("single sign-on", () => {
         expect((await link(cookie ?? "", "wrong-password", headers)).status).toBe(400);
       }
       expect((await link(cookie ?? "", "wrong-password", headers)).status).toBe(429);
+      // Starts share the limit, and refused links and starts are not counted.
+      const start = () => app.req("/api/auth/oidc/start", { redirect: "manual", headers });
+      expect((await start()).status).toBe(429);
+      const key = "oidc-start:203.0.113.77";
+      const [{ kept }] =
+        await app.sql`SELECT count(*)::int AS kept FROM login_attempts WHERE key = ${key}`;
+      expect(kept).toBe(START_LIMIT);
+      await app.sql`UPDATE login_attempts SET attempted_at = now() - interval '16 minutes'
+                    WHERE key = ${key}`;
+      expect((await link(cookie ?? "", "wrong-password", headers)).status).toBe(400);
+      expect((await start()).status).toBe(302);
     });
 
     test("a link whose session ended before the callback links nothing", async () => {

@@ -30,6 +30,18 @@ The web service sends a Content Security Policy, `X-Content-Type-Options: nosnif
 `Referrer-Policy: same-origin` with every response it serves or proxies. Scripts come only from
 QuackUI itself, and no site, including your own, can show QuackUI in a frame.
 
+### Behind a reverse proxy
+
+Set `QUACKUI_PUBLIC_URL` to the address browsers use, and `QUACKUI_TRUSTED_PROXIES` to the proxy's
+IP or CIDR range (comma separated for several) as the web container sees it. Otherwise every user
+appears to come from the proxy and shares one sign-in limit.
+
+- The proxy must append to or overwrite `X-Forwarded-For`, not pass on what the client sent.
+- List only proxies you control: a client connecting from a listed address can choose its own IP.
+- A proxy on the Docker host usually appears as the compose network's gateway (for example
+  `172.18.0.1`), and so can other connections to the published port. Bind it to loopback with
+  `QUACKUI_PORT=127.0.0.1:8080` so only the proxy can reach it.
+
 ## Who sees what
 
 - **Roles** set the most a user can do: viewers read and run, editors also build and change

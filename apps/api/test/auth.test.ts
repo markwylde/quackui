@@ -295,6 +295,42 @@ describe.skipIf(!hasDb)("login rate limiting", () => {
   });
   afterAll(() => app.close());
 
+  const attempts = async (key: string): Promise<number> =>
+    (await app.sql`SELECT count(*)::int AS n FROM login_attempts WHERE key = ${key}`)[0].n;
+  /** Move a key's recorded attempts (its oldest `limit` ones) out of the window. */
+  const expire = (key: string, limit = 1000) => app.sql`
+    UPDATE login_attempts SET attempted_at = attempted_at - interval '16 minutes'
+    WHERE id IN (SELECT id FROM login_attempts WHERE key = ${key} ORDER BY id LIMIT ${limit})`;
+
+  test("retrying while limited does not extend the limit", async () => {
+    const key = `email:${ADMIN.email}`;
+    for (let i = 0; i < EMAIL_LIMIT; i++) {
+      expect((await app.login(ADMIN.email, "bad-password", "10.7.0.1")).res.status).toBe(401);
+    }
+    for (let i = 0; i < 5; i++) {
+      expect((await app.login(ADMIN.email, ADMIN.password, "10.7.0.2")).res.status).toBe(429);
+    }
+    expect(await attempts(key)).toBe(EMAIL_LIMIT);
+    // Refused for the email, so not counted against the IP either.
+    expect(await attempts("ip:10.7.0.2")).toBe(0);
+
+    // The oldest failure expires: one more attempt is checked, then the email is limited again.
+    await expire(key, 1);
+    expect((await app.login(ADMIN.email, "bad-password", "10.7.0.1")).res.status).toBe(401);
+    expect((await app.login(ADMIN.email, "bad-password", "10.7.0.1")).res.status).toBe(429);
+
+    await expire(key);
+    expect((await app.login(ADMIN.email, ADMIN.password, "10.7.0.2")).res.status).toBe(200);
+  });
+
+  test("an attempt refused for its IP does not count against the email", async () => {
+    await app.sql`INSERT INTO login_attempts (key)
+                  SELECT 'ip:10.8.0.1' FROM generate_series(1, ${IP_LIMIT}::int)`;
+    expect((await app.login("bystander@x.io", "bad-password", "10.8.0.1")).res.status).toBe(429);
+    expect(await attempts("email:bystander@x.io")).toBe(0);
+    expect(await attempts("ip:10.8.0.1")).toBe(IP_LIMIT);
+  });
+
   test(`${EMAIL_LIMIT} failures for one email lock that email`, async () => {
     for (let i = 0; i < EMAIL_LIMIT; i++) {
       expect((await app.login("victim@x.io", "bad-password", `10.2.0.${i}`)).res.status).toBe(401);
@@ -317,12 +353,15 @@ describe.skipIf(!hasDb)("login rate limiting", () => {
   }, 30_000);
 
   test("concurrent failures are all counted", async () => {
-    await Promise.all(
+    const burst = await Promise.all(
       Array.from({ length: 25 }, () => app.login("burst@x.io", "bad-password", "10.5.5.5")),
     );
+    const count = (status: number) => burst.filter((x) => x.res.status === status).length;
+    expect([count(401), count(429)]).toEqual([EMAIL_LIMIT, 25 - EMAIL_LIMIT]);
+    expect(await attempts("ip:10.5.5.5")).toBe(EMAIL_LIMIT);
     const [r] =
       await app.sql`SELECT count(*)::int AS n FROM login_attempts WHERE key = 'email:burst@x.io'`;
-    expect(r.n).toBe(25);
+    expect(r.n).toBe(EMAIL_LIMIT);
     const statuses = (
       await Promise.all(
         Array.from({ length: 3 }, () => app.login("burst@x.io", "bad-password", "10.5.5.6")),
