@@ -6,7 +6,7 @@ Defines the authenticated web application frame — sign-in flow, navigation and
 ## Requirements
 
 ### Requirement: Sign-in gate
-The web app SHALL show the login page to anyone without a valid session and SHALL return a signed-in user to the page they originally requested. A signed-in user who requested no particular page SHALL land on File › Home.
+The web app SHALL show the login page to anyone without a valid session and SHALL return a signed-in user to the page they originally requested. A signed-in user who requested no particular page SHALL land on File › Home. While a password change is required the change-password page SHALL show instead, at the same address.
 
 #### Scenario: Anonymous visit
 - **WHEN** a visitor without a session opens `/reports`
@@ -21,7 +21,7 @@ The web app SHALL show the login page to anyone without a valid session and SHAL
 - **THEN** they land on File › Home
 
 ### Requirement: Primary navigation
-After sign-in the app SHALL be one desktop window. Navigation SHALL be the File view, whose menu lists Home, New, Reports, Models, Sources, Runs and Account. Users, Groups and Destinations SHALL appear only for admins, and New only for editors and admins. Every File page and document SHALL have its own address, so links, reloads and browser back and forward work. An unknown address SHALL show a not-found message.
+After sign-in, and any required password change, the app SHALL be one desktop window. Navigation SHALL be the File view, whose menu lists Home, New, Reports, Models, Sources, Runs and Account. Users, Groups and Destinations SHALL appear only for admins, and New only for editors and admins. Every File page and document SHALL have its own address, so links, reloads and browser back and forward work. An unknown address SHALL show a not-found message.
 
 #### Scenario: Admin navigation
 - **WHEN** an admin opens File
@@ -177,13 +177,6 @@ Search in the title bar (also Ctrl/Cmd+K) SHALL find reports, models, sources an
 #### Scenario: Open by search
 - **WHEN** a user presses Ctrl+K, types "sales ov" and presses Enter
 - **THEN** Sales overview opens as a document
-
-### Requirement: Message bars
-App-wide messages SHALL show as a bar above the title bar on every screen until resolved. The default-password message SHALL offer Change password, which opens File › Account.
-
-#### Scenario: Default password everywhere
-- **WHEN** the bootstrap admin still using the default password opens a report, then File › Runs
-- **THEN** both screens show the message bar with Change password
 
 ### Requirement: Status bar
 The workspace SHALL show a status bar for the active document. It shows facts about the document (such as block count, layout, unsaved state, problems, run status) and, for pages, Fit / Actual size and the zoom percentage.
