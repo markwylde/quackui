@@ -12,7 +12,7 @@ import { useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 import { ME_KEY, useMe } from "@/auth";
 import { ApiError, api, ssoStartUrl } from "@/lib/api";
-import { USERS_KEY } from "@/lib/keys";
+import { tokensKey, USERS_KEY, userTokensKey } from "@/lib/keys";
 import { commandBinding, commandsFor, restrictCommands } from "./binding";
 import { available, CommandError, noInput, unavailable } from "./commands";
 import { getBrowserWorkspace } from "./workspace";
@@ -236,7 +236,7 @@ define(
   z.strictObject({ userId: z.uuid(), changes: UpdateUserRequestSchema }),
   "Update a user",
   "Updated user",
-  "Updates role, status or account details",
+  "Updates role, status or account details; disabling ends sessions and revokes API tokens",
   { userId, changes: { role: "editor" } },
   ({ qc }, input) => updateUsers(qc, () => api.updateUser(input.userId, input.changes)),
   admin,
@@ -246,10 +246,65 @@ define(
   ResetPasswordRequestSchema.extend({ userId: z.uuid() }),
   "Reset a password",
   "Updated user",
-  "Sets a temporary password and ends the user's sessions",
+  "Sets a temporary password, ends the user's sessions and revokes their API tokens",
   { userId, password: "example-password" },
   ({ qc }, input) =>
     updateUsers(qc, () => credentials(() => api.resetPassword(input.userId, input.password))),
+  admin,
+);
+
+// Any script in the page can call commands, so none creates a token or returns one.
+define(
+  "tokens.list",
+  noInput,
+  "List your API tokens",
+  "Names, scopes, expiry and last use; never the tokens themselves",
+  "Reads your API tokens",
+  {},
+  () => api.listTokens(),
+  viewer,
+);
+define(
+  "tokens.revoke",
+  z.strictObject({ tokenId: z.uuid() }),
+  "Revoke one of your API tokens",
+  "No value",
+  "Scripts using the token stop working at once",
+  { tokenId: userId },
+  async ({ qc, user }, { tokenId }) => {
+    try {
+      await api.revokeToken(tokenId);
+    } finally {
+      if (user) await qc.invalidateQueries({ queryKey: tokensKey(user.id) });
+    }
+  },
+  viewer,
+);
+define(
+  "users.tokens",
+  z.strictObject({ userId: z.uuid() }),
+  "List a user's API tokens",
+  "Names, scopes, expiry and last use; never the tokens themselves",
+  "Reads another user's API tokens",
+  { userId },
+  (_ctx, input) => api.listUserTokens(input.userId),
+  admin,
+);
+define(
+  "users.revokeToken",
+  z.strictObject({ userId: z.uuid(), tokenId: z.uuid() }),
+  "Revoke a user's API token",
+  "No value",
+  "Scripts using the token stop working at once",
+  { userId, tokenId: userId },
+  async ({ qc }, input) => {
+    try {
+      await api.revokeUserToken(input.userId, input.tokenId);
+    } finally {
+      await qc.invalidateQueries({ queryKey: userTokensKey(input.userId) });
+      await qc.invalidateQueries({ queryKey: tokensKey(input.userId) });
+    }
+  },
   admin,
 );
 

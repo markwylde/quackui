@@ -15,6 +15,7 @@ export function Dialog({
   description,
   children,
   wide,
+  explicitClose,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -22,12 +23,16 @@ export function Dialog({
   description?: string;
   children: ReactNode;
   wide?: boolean;
+  /** Escape and clicks outside don't close it (what it shows can't be shown again). */
+  explicitClose?: boolean;
 }) {
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-40 bg-[#1c1b18]/35" />
         <D.Content
+          onEscapeKeyDown={explicitClose ? (e) => e.preventDefault() : undefined}
+          onInteractOutside={explicitClose ? (e) => e.preventDefault() : undefined}
           className={cn(
             "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-4rem)] -translate-x-1/2 -translate-y-1/2 flex-col border border-fg-faint bg-surface text-[13px] text-fg shadow-[0_24px_60px_rgb(0_0_0/0.28)] focus:outline-none",
             wide ? "w-[min(40rem,calc(100vw-2rem))]" : "w-[min(30rem,calc(100vw-2rem))]",

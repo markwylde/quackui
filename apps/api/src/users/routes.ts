@@ -88,7 +88,10 @@ export function userRoutes(handler: Handler) {
               auth_epoch = auth_epoch + ${disabling ? 1 : 0},
               updated_at = now()
             WHERE id = ${id} RETURNING *`;
-          if (disabling) await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+          if (disabling) {
+            await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+            await tx`DELETE FROM api_tokens WHERE user_id = ${id}`;
+          }
           // A demotion can end password sessions (admins-only password sign-in); delete them so
           // a later promotion doesn't revive them.
           else if (nextRole !== cur.role) {
@@ -111,6 +114,7 @@ export function userRoutes(handler: Handler) {
             WHERE id = ${id} RETURNING *`;
           if (!u) throw errors.notFound("User not found");
           await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+          await tx`DELETE FROM api_tokens WHERE user_id = ${id}`;
           return u;
         });
         return { user: await one(ctx, row) };

@@ -6,9 +6,18 @@
     "auth.signInWithSso",
     "auth.signOut",
     "auth.changePassword",
-    "auth.linkSso"
+    "auth.linkSso",
+    "tokens.list",
+    "tokens.revoke"
   ],
-  "File / Users": ["users.list", "users.create", "users.update", "users.resetPassword"],
+  "File / Users": [
+    "users.list",
+    "users.create",
+    "users.update",
+    "users.resetPassword",
+    "users.tokens",
+    "users.revokeToken"
+  ],
   "Home and workspace chrome": [
     "workspace.inspect",
     "workspace.openFile",

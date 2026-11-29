@@ -288,6 +288,20 @@ describe.skipIf(!hasDb)("row-level security", () => {
   });
 
   describe("enforcement", () => {
+    test("an API token sees its owner's rows", async () => {
+      const { secret } = await body(
+        req("/api/tokens", { json: { name: "t", expiresInDays: 1 }, cookie: uk.cookie }),
+      );
+      const res = await fetch(`${app.base}/api/models/${model}/query`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+        body: JSON.stringify({ spec: { dimensions: [country], measures: [qty] } }),
+      });
+      const got = (await readJson(res)).rows as unknown[][];
+      expect(got.map((r) => r[0])).toEqual([UK]);
+      expect(got).toEqual(await rows(uk.cookie, { dimensions: [country], measures: [qty] }));
+    });
+
     test("a member's total equals the total of their rows", async () => {
       const [[ukTotal]] = (await rows(admin(), {
         measures: [qty],

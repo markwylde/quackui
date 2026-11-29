@@ -20,6 +20,7 @@ import {
   type Problem,
   RefreshModelRequestSchema,
   type SourceChange,
+  scopeAllows,
   UpdateModelRequestSchema,
   uniqueAlias,
   type VersionSource,
@@ -448,6 +449,12 @@ export function modelRoutes(handler: Handler) {
       PUT: handler({ access: "admin", body: UpdateModelRequestSchema }, async (ctx, body) => {
         const id = modelId(ctx.params);
         const { sql } = ctx.deps;
+        // These decide row security, which is the admin scope's.
+        if (
+          (body.confirmRowRules || body.acknowledgeOverlap) &&
+          !scopeAllows(ctx.tokenScopes, "admin:write")
+        )
+          throw errors.forbidden("Row security decisions need an API token with admin:write");
         try {
           await sql.begin(async (tx) => {
             await lockRowSecurity(tx);

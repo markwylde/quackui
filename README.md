@@ -218,6 +218,37 @@ admin to set one first.
 restart. SSO sessions end, and mapped group memberships stay as they were (admins can remove them).
 Users created by SSO have no password until an admin sets one in File › Users.
 
+## API tokens
+
+Scripts call the API with a token from **File › Account › API tokens**. It is shown once, always
+expires (after a year at most), and can be revoked there at any time.
+
+```sh
+curl -H "Authorization: Bearer $QUACKUI_TOKEN" https://bi.example.com/api/reports
+```
+
+- A token acts as its owner, with the role, groups and row security they have at each request.
+- It can be limited to scopes. A `write` scope includes the `read` scope of its area.
+
+| Scope                           | Covers                                                             |
+| ------------------------------- | ------------------------------------------------------------------ |
+| `reports:read`, `reports:write` | Reports, folders and images                                        |
+| `data:read`                     | Querying models and exporting reports                              |
+| `runs:read`, `runs:write`       | Runs and their exports, schedules and deliveries                   |
+| `models:read`, `models:write`   | Models and sources                                                 |
+| `admin:read`, `admin:write`     | Groups, permissions, row security, destinations, and listing users |
+
+- No token can manage tokens, passwords, single sign-on links or user accounts. `GET /api/auth/me`
+  works with any token.
+- Disabling a user or resetting their password revokes their tokens. Admins see and revoke a user's
+  tokens in **File › Users**. Changing your own password keeps yours.
+- Runs, reports and schedules made with a token stay after it is revoked. After a leak, check the
+  owner's schedules too.
+- Single sign-on doesn't end tokens: someone removed at the provider keeps theirs until they expire,
+  are revoked or the account is disabled. Their groups stay as at the last SSO sign-in.
+- Only a hash is stored. An `Authorization` header without a QuackUI token (as some reverse proxies
+  add) is ignored.
+
 ## Export and print
 
 Every table, crosstab and chart can be downloaded as **CSV** or **Excel** from its menu, and a
