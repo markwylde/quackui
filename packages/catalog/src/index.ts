@@ -18,6 +18,7 @@ export {
   introspect,
   probe,
   SAMPLE_ROWS,
+  structure,
 } from "./introspect.ts";
 export { openSources, type SourceFile } from "./open.ts";
 export {

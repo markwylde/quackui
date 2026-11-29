@@ -82,6 +82,30 @@ export async function introspect(path: string, opts: IntrospectOptions): Promise
   }
 }
 
+/** Only the structure of a source file: no table is scanned, so row counts are 0. */
+export async function structure(path: string, opts: IntrospectOptions): Promise<Catalog> {
+  const db = await DuckDBInstance.create(":memory:", {
+    autoload_known_extensions: "false",
+    autoinstall_known_extensions: "false",
+  });
+  const con = await db.connect();
+  try {
+    const [format] = await openSources(
+      con,
+      [{ alias: "src", path, roots: opts.roots }],
+      opts.beforeOpen,
+    );
+    const tables = await readStructure(
+      async (sql) => (await con.runAndReadAll(sql)).getRowObjectsJson() as Row[],
+      format,
+    );
+    return { tables };
+  } finally {
+    con.closeSync();
+    db.closeSync();
+  }
+}
+
 /** Cheap check that a file opens read-only as a source. Returns the table count. */
 export async function probe(path: string, opts: IntrospectOptions): Promise<number> {
   const db = await DuckDBInstance.create(":memory:", {

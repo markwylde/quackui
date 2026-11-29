@@ -621,6 +621,40 @@ describe.skipIf(!hasDb)("query engine API", () => {
     expect(keys).toEqual(["b", "c"]);
   });
 
+  test("queries are answered during a refresh and refused after a structure change", async () => {
+    const spec = { spec: { measures: ["m:shop.main.fact_sale.amount.sum"] } };
+    const total = async () => {
+      const r = await run(shopModel, spec);
+      const body = await readJson(r);
+      return r.status === 200 ? body.rows : [r.status, body.error.code];
+    };
+    const introspectOne = app.sources.introspectOne.bind(app.sources);
+    const during: unknown[] = [];
+    const refresh = spyOn(app.sources, "introspectOne").mockImplementation(async (id) => {
+      if (id === shopSource.id) during.push(await total());
+      return introspectOne(id);
+    });
+    try {
+      const [[before]] = await total();
+      expect((await readJson(await run(shopModel, spec))).cached).toBe(true);
+      await makeDb(shopFile(), ["INSERT INTO fact_sale VALUES (90, 1, 1000)"]);
+      await app.sources.run();
+      expect(during.splice(0)).toEqual([[[before + 1000]]]);
+      expect(await total()).toEqual([[before + 1000]]);
+
+      await makeDb(shopFile(), ["CREATE TABLE extra (id INTEGER)"]);
+      await app.sources.run();
+      expect(during.splice(0)).toEqual([[409, "source_not_ready"]]);
+      expect(await total()).toEqual([409, "model_needs_review"]);
+
+      await makeDb(shopFile(), ["DROP TABLE extra", "DELETE FROM fact_sale WHERE sale_id = 90"]);
+      await app.sources.run();
+      expect(await total()).toEqual([[before]]);
+    } finally {
+      refresh.mockRestore();
+    }
+  }, 30_000);
+
   test("source_not_ready comes before model_needs_review; a broken key needs review", async () => {
     const spec = { spec: { measures: ["m:shop.main.fact_sale.amount.sum"] } };
     await app.sql`UPDATE sources SET status = 'error', fingerprint = 'x' WHERE id = ${shopSource.id}`;
