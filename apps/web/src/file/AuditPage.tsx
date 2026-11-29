@@ -1,4 +1,5 @@
 import {
+  AUDIT_ACTIONS,
   AUDIT_KINDS,
   AUDIT_OUTCOMES,
   AUDIT_RETENTION_MAX_DAYS,
@@ -7,6 +8,7 @@ import {
   type AuditFilter,
   type AuditKind,
   type AuditOutcome,
+  auditKindOf,
   shortensRetention,
 } from "@quackui/shared";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,6 +27,7 @@ import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
 import {
+  ACTION_LABEL,
   actionLabel,
   actorLabel,
   dayStart,
@@ -73,12 +76,15 @@ export function AuditPage() {
   const q = useSettled(query.trim());
   const kind: AuditKind | "" = oneOf(AUDIT_KINDS, params.get("kind"));
   const outcome: AuditOutcome | "" = oneOf(AUDIT_OUTCOMES, params.get("outcome"));
+  // An action this version doesn't know may still be asked for by address.
+  const action = (params.get("action") ?? "").slice(0, 100);
   const person = params.get("person") ?? "";
   const actorId = z.uuid().safeParse(person).success ? person : "";
   const from = isDay(params.get("from") ?? "") ? (params.get("from") as string) : "";
   const to = isDay(params.get("to") ?? "") ? (params.get("to") as string) : "";
   const filter: AuditFilter = {
     kind: kind || undefined,
+    action: action || undefined,
     outcome: outcome || undefined,
     actorId: actorId || undefined,
     from: from ? dayStart(from) : undefined,
@@ -115,12 +121,12 @@ export function AuditPage() {
     ids: rows.map((r) => r.id),
     selected,
     select,
-    filters: { query, kind, outcome, actorId, from, to },
+    filters: { query, kind, action, outcome, actorId, from, to },
     more: list.hasNextPage ? () => list.fetchNextPage() : undefined,
     setFilters(input) {
       if (input.query !== undefined) setQuery(input.query);
-      const { kind, outcome, actorId, from, to } = input;
-      update({ kind, outcome, person: actorId, from, to });
+      const { kind, action, outcome, actorId, from, to } = input;
+      update({ kind, action, outcome, person: actorId, from, to });
     },
   });
 
@@ -129,7 +135,8 @@ export function AuditPage() {
   const exportLog = useMutation({
     mutationFn: () => {
       exporting.current = new AbortController();
-      return api.exportAudit(filter, exporting.current.signal);
+      // What the box says now, even if the list hasn't caught up with it.
+      return api.exportAudit({ ...filter, q: query.trim() || undefined }, exporting.current.signal);
     },
     onSuccess: (file) => {
       saveFile(file);
@@ -138,7 +145,7 @@ export function AuditPage() {
     },
   });
   const [editing, setEditing] = useState(false);
-  const filtered = !!(kind || outcome || actorId || from || to || q);
+  const filtered = !!(kind || action || outcome || actorId || from || to || q);
 
   const columns: Column<AuditEntry>[] = [
     {
@@ -210,13 +217,34 @@ export function AuditPage() {
             value={query}
             onChange={setQuery}
           />
-          <FilterSelect label="Kind" value={kind} onChange={(v) => update({ kind: v })}>
+          <FilterSelect
+            label="Kind"
+            value={kind}
+            onChange={(v) =>
+              update({ kind: v, ...(v && auditKindOf(action) !== v && { action: "" }) })
+            }
+          >
             <option value="">Everything</option>
             {AUDIT_KINDS.map((k) => (
               <option key={k} value={k}>
                 {KIND_LABEL[k]}
               </option>
             ))}
+          </FilterSelect>
+          <FilterSelect label="Action" value={action} onChange={(v) => update({ action: v })}>
+            <option value="">Any</option>
+            {action && !auditKindOf(action) && <option value={action}>{action}</option>}
+            {AUDIT_KINDS.filter((k) => !kind || k === kind || k === auditKindOf(action)).map(
+              (k) => (
+                <optgroup key={k} label={KIND_LABEL[k]}>
+                  {AUDIT_ACTIONS[k].map((a) => (
+                    <option key={a} value={a}>
+                      {ACTION_LABEL[a]}
+                    </option>
+                  ))}
+                </optgroup>
+              ),
+            )}
           </FilterSelect>
           <FilterSelect label="Person" value={actorId} onChange={(v) => update({ person: v })}>
             <option value="">Anyone</option>
@@ -353,6 +381,7 @@ function EntryPreview({ entry: e }: { entry: AuditEntry }) {
                 {c.from} <span aria-hidden>→</span>
                 <span className="sr-only">to</span> <span className="text-fg">{c.to}</span>
               </span>
+              {c.unchanged && <span className="text-fg-4">{c.unchanged}</span>}
             </div>
           ))}
         </PreviewSection>

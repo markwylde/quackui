@@ -61,11 +61,17 @@ describe("audit words", () => {
     expect(entryDetails({ changes: { retentionDays: { from: 365, to: null } } }).changes).toEqual([
       { field: "retentionDays", from: "365", to: "Forever" },
     ]);
+    expect(
+      entryDetails({ changes: { grants: { from: [], to: ["a: edit"], unchanged: 60 } } }).changes,
+    ).toEqual([{ field: "grants", from: "None", to: "a: edit", unchanged: "60 others unchanged" }]);
+    expect(detailText({ from: "2026-01-01", values: [2024] })).toBe(
+      "From: 2026-01-01 · Values: 2024",
+    );
     expect(detailText([])).toBe("None");
     expect(detailText(["a", "b"])).toBe("a, b");
     expect(detailText({ unrestricted: true })).toBe("Unrestricted: Yes");
     expect(detailText({ conditions: [{ values: ["UK"], valueCount: 1 }] })).toBe(
-      "Conditions: Values: UK · Values: 1",
+      "Conditions: Values: UK · Number of values: 1",
     );
     expect(entryDetails({ changes: "odd", truncated: true }).rest).toEqual([
       { field: "truncated", value: "Yes" },

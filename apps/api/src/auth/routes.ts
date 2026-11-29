@@ -92,7 +92,7 @@ export function authRoutes(handler: Handler) {
         const me = ctx.user;
         if (me)
           await ctx.deps.sql.begin(async (tx) => {
-            await deleteSession(tx, me.sessionId);
+            if (!(await deleteSession(tx, me.sessionId))) return;
             await ctx.audit(tx, {
               action: "auth.sign_out",
               target: { type: "user", id: me.id, name: me.email },

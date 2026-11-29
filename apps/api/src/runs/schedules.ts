@@ -136,8 +136,16 @@ async function auditedSchedule(tx: SQL, id: string) {
     FROM report_schedules s JOIN reports r ON r.id = s.report_id
     LEFT JOIN users u ON u.id = s.owner_id WHERE s.id = ${id}`;
   if (!s) return null;
-  const deliveries: { name: string; recipients: unknown; channel: string | null }[] = await tx`
-    SELECT d.name::text AS name, sd.recipients, sd.channel FROM schedule_deliveries sd
+  const deliveries: {
+    name: string;
+    recipients: unknown;
+    channel: string | null;
+    content: unknown;
+    note: string | null;
+    failure_notices: boolean;
+  }[] = await tx`
+    SELECT d.name::text AS name, sd.recipients, sd.channel, sd.content, sd.note,
+      sd.failure_notices FROM schedule_deliveries sd
     JOIN delivery_destinations d ON d.id = sd.destination_id
     WHERE sd.schedule_id = ${id} ORDER BY sd.position`;
   const { report, answers, alert, ...settings } = s;
@@ -145,11 +153,14 @@ async function auditedSchedule(tx: SQL, id: string) {
     report,
     answers,
     alert,
+    notes: JSON.stringify(deliveries.map((d) => d.note)),
     settings: {
       ...settings,
       deliveries: deliveries.map((d) => ({
         destination: d.name,
         to: d.channel ?? parseJson<string[]>(d.recipients) ?? [],
+        content: parseJson<Record<string, unknown>>(d.content) ?? {},
+        failureNotices: d.failure_notices,
       })),
     },
   };
@@ -491,6 +502,7 @@ export class ScheduleService {
               ...(changes && { changes }),
               answersChanged: before?.answers !== after?.answers,
               alertChanged: before?.alert !== after?.alert,
+              notesChanged: before?.notes !== after?.notes,
             },
           });
         }
@@ -508,6 +520,8 @@ export class ScheduleService {
     const rows = await this.sql.begin(async (tx) => {
       await lockReportOf(tx, id);
       await guard(tx);
+      // Locked before its pending deliveries, as an update does.
+      await tx`SELECT 1 FROM report_schedules WHERE id = ${id} FOR UPDATE`;
       await cancelPending(
         tx,
         tx`schedule_delivery_id IN (SELECT id FROM schedule_deliveries WHERE schedule_id = ${id})`,

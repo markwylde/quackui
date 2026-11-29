@@ -10,7 +10,7 @@ import {
   rowValueFits,
 } from "@quackui/shared";
 import type { SQL } from "bun";
-import { changesOf, ruleDetails } from "../audit/record.ts";
+import { changesOf, listChanges, ruleDetails } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError } from "../http.ts";
 import { UUID_RE } from "../sources/repo.ts";
 import { conditionsOf, modelSnapshot, rowAccess, rowSettings } from "./rows.ts";
@@ -110,10 +110,10 @@ export function rowSecurityRoutes(handler: Handler) {
             action: "model.row_security",
             target: { type: "model", id, name: m.name },
             details: {
-              changes: changesOf(
-                { enabled: before.enabled, openTables: before.openTables.slice().sort() },
-                { enabled, openTables },
-              ),
+              changes: {
+                ...changesOf({ enabled: before.enabled }, { enabled }),
+                ...listChanges("openTables", before.openTables.slice().sort(), openTables),
+              },
               ...overlapDetails(id, acked),
             },
           });

@@ -53,6 +53,9 @@ function entryOf(r: Row): AuditEntry {
   };
 }
 
+/** Postgres takes fewer offsets than ISO 8601 does. */
+const utc = (at: string) => new Date(at).toISOString();
+
 const literal = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
 
 /** One page of entries, newest first, after the cursor. */
@@ -68,6 +71,7 @@ async function page(
     // A day the calendar doesn't have would roll over here and fail in Postgres.
     if (
       Number.isNaN(at) ||
+      new Date(at).getUTCFullYear() < 1 ||
       new Date(at).toISOString().slice(0, 19) !== (cursor?.[1] ?? "").slice(0, 19)
     )
       throw errors.badRequest("Bad cursor");
@@ -84,8 +88,8 @@ async function page(
       AND ${f.action ? sql`action = ${f.action}` : yes}
       AND ${f.outcome ? sql`outcome = ${f.outcome}` : yes}
       AND ${f.actorId ? sql`actor_id = ${f.actorId}` : yes}
-      AND ${f.from ? sql`at >= ${f.from}::timestamptz` : yes}
-      AND ${f.to ? sql`at < ${f.to}::timestamptz` : yes}
+      AND ${f.from ? sql`at >= ${utc(f.from)}::timestamptz` : yes}
+      AND ${f.to ? sql`at < ${utc(f.to)}::timestamptz` : yes}
       AND ${
         q ? sql`(actor_name ILIKE ${q} OR actor_email ILIKE ${q} OR target_name ILIKE ${q})` : yes
       }
@@ -143,6 +147,8 @@ async function exportCsv(ctx: Ctx, filter: AuditFilter): Promise<{ bytes: Buffer
       "audit_export_too_large",
       `More entries match than one export can hold (${what}); narrow the filters, for example by date`,
     );
+  const timedOut = () =>
+    new HttpError(504, "export_timeout", "The export took too long and was stopped");
   let release: () => void;
   try {
     release = await exports.limiter.acquire(ctx.req.signal, timeoutMs);
@@ -156,15 +162,20 @@ async function exportCsv(ctx: Ctx, filter: AuditFilter): Promise<{ bytes: Buffer
   try {
     // One snapshot, so entries written or purged meanwhile can't shift the batches.
     return await sql.begin("ISOLATION LEVEL REPEATABLE READ READ ONLY", async (tx) => {
+      const left = () => {
+        if (ctx.req.signal.aborted)
+          throw new HttpError(499, "cancelled", "The request was cancelled");
+        const ms = Math.floor(deadline - performance.now());
+        if (ms <= 0) throw timedOut();
+        return ms;
+      };
       const lines: string[] = [];
       const head = `${CSV_BOM}${EXPORT_HEADER.map(csvText).join(",")}`;
       let bytes = Buffer.byteLength(head) + 2;
       let before: string | null = null;
       for (;;) {
-        if (ctx.req.signal.aborted)
-          throw new HttpError(499, "cancelled", "The request was cancelled");
-        if (performance.now() > deadline)
-          throw new HttpError(504, "export_timeout", "The export took too long and was stopped");
+        // The time left bounds the query itself too.
+        await tx.unsafe(`SET LOCAL statement_timeout = ${left()}`);
         const rows: Row[] = await page(tx, filter, before, EXPORT_BATCH);
         if (lines.length + rows.length > AUDIT_EXPORT_MAX_ROWS)
           throw tooLarge(`${AUDIT_EXPORT_MAX_ROWS.toLocaleString("en")} entries`);
@@ -178,8 +189,12 @@ async function exportCsv(ctx: Ctx, filter: AuditFilter): Promise<{ bytes: Buffer
         if (!last || rows.length < EXPORT_BATCH) break;
         before = last.cursor;
       }
+      left();
       return { bytes: Buffer.from(`${[head, ...lines].join("\r\n")}\r\n`), rows: lines.length };
     });
+  } catch (err) {
+    if ((err as { errno?: string }).errno === "57014") throw timedOut();
+    throw err;
   } finally {
     release();
   }

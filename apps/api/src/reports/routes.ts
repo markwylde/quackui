@@ -395,6 +395,7 @@ export function reportRoutes(handler: Handler) {
               details: {
                 revision: r.revision + 1,
                 contentChanged: !Bun.deepEquals(previous, definition),
+                descriptionChanged: (r.description ?? null) !== (body.description ?? null),
                 ...(changes && { changes }),
               },
             });

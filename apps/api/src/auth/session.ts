@@ -126,8 +126,10 @@ export async function loadSession(
   return { ...user, mustChangePassword, sessionId: id, touched };
 }
 
-export async function deleteSession(sql: SQL, sessionId: string) {
-  await sql`DELETE FROM sessions WHERE id = ${sessionId}`;
+/** Whether there was a session to delete. */
+export async function deleteSession(sql: SQL, sessionId: string): Promise<boolean> {
+  const gone = await sql`DELETE FROM sessions WHERE id = ${sessionId} RETURNING 1`;
+  return gone.length > 0;
 }
 
 export async function sessionResolver(ctx: Ctx): Promise<SessionUser | null> {

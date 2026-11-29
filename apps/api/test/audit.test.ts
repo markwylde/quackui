@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { createRoutes } from "../src/app.ts";
-import { boundedDetails, changesOf, recordAudit } from "../src/audit/record.ts";
+import { boundedDetails, changesOf, listChanges, recordAudit } from "../src/audit/record.ts";
 import { purgeAudit } from "../src/audit/routes.ts";
 import { ensureBootstrapAdmin } from "../src/auth/bootstrap.ts";
 import { reconcileManagedMemberships } from "../src/auth/sso.ts";
@@ -68,10 +68,36 @@ describe("entry details", () => {
     expect(d.nul).toBe("ab");
     expect(d.lone).toBe("a�b");
     expect("gone" in d).toBe(false);
+    // Too large: cut in steps until it fits, keeping what names the change.
     const wide = Array.from({ length: 50 }, () => "y".repeat(490));
-    expect(boundedDetails({ wide })).toEqual({ truncated: true });
+    const cut = boundedDetails({ wide, other: wide, owner: { from: "a", to: "b" } }) as Any;
+    expect(cut).toMatchObject({ truncated: true, owner: { from: "a", to: "b" } });
+    expect(cut.wide).toHaveLength(50);
+    expect(JSON.stringify(cut).length).toBeLessThan(33_000);
+    const many = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, "v"]));
+    expect(boundedDetails(many)).toEqual({ truncated: true });
+    // The largest rule of ten conditions keeps its first 20 values each, before and after.
+    const rule = {
+      conditions: Array.from({ length: 10 }, (_, i) => ({
+        dimension: `d${i}`,
+        values: Array.from({ length: 20 }, () => "z".repeat(40)),
+        valueCount: 1000,
+      })),
+    };
+    const kept = boundedDetails({ changes: { rule: { from: rule, to: rule } } });
+    expect(kept).toEqual({ changes: { rule: { from: rule, to: rule } } });
     // Cutting between the halves of a pair leaves nothing jsonb refuses.
     expect(boundedDetails({ e: `${"x".repeat(498)}😀😀` }).e).not.toMatch(/\p{Surrogate}/u);
+  });
+
+  test("a change past the cut of a long list still shows", () => {
+    const before = Array.from({ length: 60 }, (_, i) => `g${i}: view`);
+    const after = before.map((g, i) => (i === 54 ? "g54: edit" : g));
+    expect(listChanges("grants", before, after)).toEqual({
+      grants: { from: ["g54: view"], to: ["g54: edit"], unchanged: 59 },
+    });
+    expect(listChanges("grants", before, before)).toBeNull();
+    expect(listChanges("grants", ["a"], ["b"])).toEqual({ grants: { from: ["a"], to: ["b"] } });
   });
 
   test("only differences are changes", () => {
@@ -265,6 +291,14 @@ describe.skipIf(!hasDb)("audit log", () => {
       const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
       await x.req("/api/auth/logout", { method: "POST", cookie });
       expect(await only()).toMatchObject({ action: "auth.sign_out", actor_id: viewer.id });
+      // A second sign-out at the same moment ends nothing more.
+      const again = await login(viewer.email, "password-123");
+      const live = (again.headers.get("set-cookie") ?? "").split(";")[0];
+      await clear(app);
+      await Promise.all(
+        [1, 2, 3, 4].map(() => x.req("/api/auth/logout", { method: "POST", cookie: live })),
+      );
+      expect(await entriesOf(app)).toHaveLength(1);
       // Without a session there is nothing to end.
       await clear(app);
       await x.req("/api/auth/logout", { method: "POST" });
@@ -534,7 +568,7 @@ describe.skipIf(!hasDb)("audit log", () => {
         action: "report.update",
         actor_id: editor.id,
         target_id: id,
-        details: { revision: r.revision + 1, contentChanged: true },
+        details: { revision: r.revision + 1, contentChanged: true, descriptionChanged: false },
       });
       expect(JSON.stringify(saved)).not.toContain(marker);
       // A stale save is refused and records nothing.
@@ -678,6 +712,16 @@ describe.skipIf(!hasDb)("audit log", () => {
         },
       });
       await clear(app);
+      // Sending more to the same people is a change too.
+      const [d] = s.deliveries;
+      const wider = { id: d.id, destinationId: x.mail, recipients: ["a@out.io"], note: "new note" };
+      await ok(x.save(s, editor.cookie, { deliveries: [{ ...wider, content: { xlsx: true } }] }));
+      const widened = (await only()).details;
+      expect(widened.notesChanged).toBe(true);
+      expect(widened.changes.deliveries.from[0].content.xlsx).toBeFalsy();
+      expect(widened.changes.deliveries.to[0].content.xlsx).toBe(true);
+      expect(JSON.stringify(widened)).not.toContain("new note");
+      await clear(app);
       await ok(x.save(s, editor2.cookie, { cron: "0 8 * * *" }));
       const e = await only();
       expect(e.details.changes).toEqual({
@@ -742,8 +786,9 @@ describe.skipIf(!hasDb)("audit log", () => {
         actor_id: viewer.id,
         target_id: report,
         target_name: "Returns",
-        details: { format: "csv", blockId: "t", bytes: size },
+        details: { format: "csv", blockId: "t", bytes: size, unsavedChanges: false },
       });
+      expect((await entriesOf(app))[0]?.details.fileName).toBeUndefined();
       await clear(app);
       const bad = await send("POST", `/api/reports/${report}/export`, { ...body, blockId: "nope" });
       expect(bad.status).toBeGreaterThanOrEqual(400);
@@ -846,6 +891,37 @@ describe.skipIf(!hasDb)("audit log", () => {
       });
       expect(x.hooks()).toHaveLength(1);
       expect(await entriesOf(app, "delivery.%")).toEqual([]);
+    });
+
+    test("a message sent while its report is deleted still records", async () => {
+      const mine = await x.createReport(editor.cookie, { name: "Vanishing" });
+      const s = await x.schedule(mine, editor.cookie, {
+        deliveries: [{ destinationId: x.hook }],
+      });
+      const run = await x.run(s.id);
+      await clear(app);
+      x.net.handle(async () => {
+        await app.sql`DELETE FROM reports WHERE id = ${mine}`;
+        return new Response(null, { status: 204 });
+      });
+      expect(await x.attempt(run)).toEqual([]);
+      expect(await only()).toMatchObject({
+        action: "delivery.result",
+        outcome: "success",
+        target_id: run,
+        target_name: "Vanishing",
+        details: { destination: "Hook", schedule: s.name },
+      });
+    });
+
+    test("a final failure that can't be recorded stays failed", async () => {
+      const s = await x.schedule(report, editor.cookie, {
+        deliveries: [{ destinationId: x.hook }],
+      });
+      const run = await x.run(s.id);
+      x.net.handle(() => new Response("", { status: 400 }));
+      const [d] = await broken(app, "delivery.result", () => x.attempt(run));
+      expect(d.status).toBe("failed");
     });
 
     test("a delivery lost on its last attempt is recorded by reconciliation", async () => {
@@ -989,7 +1065,16 @@ describe.skipIf(!hasDb)("audit log", () => {
       expect(await n("?q=mallory@EVIL")).toBe(1);
       expect(await n("?kind=sign_in&outcome=success")).toBe(0);
       expect((await list("?action=future.action")).entries[0].action).toBe("future.action");
-      for (const bad of ["kind=x", "from=x", "actorId=x", "limit=0", "before=x"])
+      // An offset Postgres itself wouldn't take.
+      expect(await n(`?from=${encodeURIComponent("2026-01-01T00:00:00+20:00")}`)).toBe(6);
+      for (const bad of [
+        "from=0000-01-01T00:00:00Z",
+        "kind=x",
+        "from=x",
+        "actorId=x",
+        "limit=0",
+        "before=x",
+      ])
         expect((await x.req(`/api/audit?${bad}`, { cookie: admin() })).status).toBe(400);
     });
 
@@ -1023,6 +1108,7 @@ describe.skipIf(!hasDb)("audit log", () => {
         "2026-05-01T00:00:00.000000Z",
         "2026-02-31T00:00:00.000000Z|1",
         "2026-13-01T00:00:00.000000Z|1",
+        "0000-01-01T00:00:00.000000Z|1",
         "2026-05-01T00:00:00.000000Z|x",
       ])
         expect(
@@ -1092,6 +1178,23 @@ describe.skipIf(!hasDb)("audit log", () => {
       }
       expect(await entriesOf(app, "audit.%")).toEqual([]);
     }, 30_000);
+
+    test("export stops at its time limit, recording nothing", async () => {
+      const limits = app.config.exports as Any;
+      const before = limits.timeoutMs;
+      limits.timeoutMs = 300;
+      try {
+        await app.sql.begin(async (tx) => {
+          // Holds the read inside its query.
+          await tx`LOCK TABLE audit_log IN ACCESS EXCLUSIVE MODE`;
+          const r = await send("POST", "/api/audit/export", {});
+          expect(r.status).toBe(504);
+        });
+      } finally {
+        limits.timeoutMs = before;
+      }
+      expect(await entriesOf(app, "audit.%")).toEqual([]);
+    });
 
     test("export waits for an export slot", async () => {
       const limiter = app.exports.limiter;
@@ -1290,6 +1393,27 @@ describe.skipIf(!hasDb)("audit log of start-up and single sign-on", () => {
           details: { method: "sso", reason: "unverified" },
         },
       ]);
+      await clear(app);
+
+      // A claimed email proves nothing: it is kept, and picks no account.
+      await back(await begin("s3", "old@x.io", [], false));
+      expect(await entriesOf(app)).toMatchObject([
+        { outcome: "failure", target_id: null, target_name: "old@x.io" },
+      ]);
+      await clear(app);
+      // A known identity is its own account, whatever email it claims now.
+      const [known] = await app.sql`
+        UPDATE users SET disabled_at = now() WHERE email = 'new@x.io' RETURNING id`;
+      await back(await begin("s1", "old@x.io", []));
+      expect(await entriesOf(app)).toMatchObject([
+        {
+          outcome: "failure",
+          target_id: known.id,
+          target_name: "new@x.io",
+          details: { reason: "refused", email: "old@x.io" },
+        },
+      ]);
+      await app.sql`UPDATE users SET disabled_at = NULL WHERE id = ${known.id}`;
       await clear(app);
 
       // Fails before there are claims; the same callback again matches nothing pending.

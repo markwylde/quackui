@@ -83,10 +83,19 @@ export function rowWarnings(def: ModelDefinition, rules: RuleRow[]): RowWarning[
   return out;
 }
 
+/** A rule whose conditions now read other columns, for audit details. */
+export type Rebound = {
+  group: string;
+  dimensions: { dimension: string; from: string; to: string }[];
+};
+
+const bindingText = (b: Pick<RowCondition, "table" | "column" | "kind">) =>
+  `${refKey(b.table)}.${b.column} (${b.kind})`;
+
 /**
  * Before saving a new version: a removed rule dimension refuses (409 `row_rule_conflict`), as
  * does a changed binding unless confirmed. Confirmed rebinds update the rules and bump the
- * revision.
+ * revision and are returned.
  */
 export async function guardRules(
   tx: SQL,
@@ -94,7 +103,7 @@ export async function guardRules(
   next: ModelDefinition,
   confirm: string[],
   userId: string | null,
-): Promise<boolean> {
+): Promise<Rebound[]> {
   const rules = await rulesOf(tx, modelId);
   const removed = new Map<string, Set<string>>();
   const changed = new Map<string, Set<string>>();
@@ -133,25 +142,25 @@ export async function guardRules(
           { removed: [], changed: [], kind: [{ dimension: c.dimension, groups: [r.group_name] }] },
         );
     }
-  let rebound = false;
+  const rebound: Rebound[] = [];
   for (const r of rules) {
     const conds = conditionsOf(r.conditions);
-    let touched = false;
+    const dimensions: Rebound["dimensions"] = [];
     const updated = conds.map((c) => {
       if (sameBinding(next, c) !== "changed") return c;
       const d = next.dimensions.find((x) => x.id === c.dimension);
       if (!d) return c;
-      touched = true;
+      dimensions.push({ dimension: c.dimension, from: bindingText(c), to: bindingText(d) });
       return { ...c, table: d.table, column: d.column, kind: d.kind };
     });
-    if (touched) {
-      rebound = true;
+    if (dimensions.length) {
+      rebound.push({ group: r.group_name, dimensions });
       await tx`UPDATE model_row_rules SET conditions = ${JSON.stringify(updated)}::jsonb,
         updated_by = ${userId}, updated_at = now()
         WHERE model_id = ${modelId} AND group_id = ${r.group_id}`;
     }
   }
-  if (rebound) await bumpRevision(tx, modelId, userId);
+  if (rebound.length) await bumpRevision(tx, modelId, userId);
   return rebound;
 }
 
@@ -161,15 +170,15 @@ export async function pruneOpenTables(
   modelId: string,
   next: ModelDefinition,
   userId: string | null,
-): Promise<string[]> {
+): Promise<{ from: string[]; to: string[] } | null> {
   const before = await rowSettings(tx, modelId);
   const dims = new Set(next.tables.filter((t) => t.role === "dimension").map((t) => refKey(t.ref)));
   const kept = before.openTables.filter((k) => dims.has(k));
-  if (kept.length === before.openTables.length) return [];
+  if (kept.length === before.openTables.length) return null;
   await bumpRevision(tx, modelId, userId);
   await tx`UPDATE model_row_security SET open_tables = ${JSON.stringify(kept)}::jsonb
     WHERE model_id = ${modelId}`;
-  return before.openTables.filter((k) => !dims.has(k));
+  return { from: before.openTables, to: kept };
 }
 
 type OverlapRow = {

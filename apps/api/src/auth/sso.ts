@@ -246,20 +246,22 @@ export async function syncGroups(
   const added: string[] = [];
   const removed: string[] = [];
   for (const groupId of want) {
-    const [had] = await tx`
-      SELECT 1 FROM group_members WHERE group_id = ${groupId} AND user_id = ${userId}`;
-    if (!had) added.push(groupId);
-    await tx`INSERT INTO group_members (group_id, user_id, sso_managed)
-             VALUES (${groupId}, ${userId}, true)
-             ON CONFLICT (group_id, user_id) DO UPDATE SET sso_managed = true`;
+    const [row]: { added: boolean }[] = await tx`
+      INSERT INTO group_members (group_id, user_id, sso_managed)
+      VALUES (${groupId}, ${userId}, true)
+      ON CONFLICT (group_id, user_id) DO UPDATE SET sso_managed = true
+      RETURNING xmax = 0 AS added`;
+    if (row?.added) added.push(groupId);
   }
   const current: { group_id: string; sso_managed: boolean }[] = await tx`
     SELECT group_id, sso_managed FROM group_members WHERE user_id = ${userId}`;
   for (const m of current) {
     if (want.has(m.group_id)) continue;
     if (resolved.mapped.has(m.group_id) || m.sso_managed) {
-      await tx`DELETE FROM group_members WHERE group_id = ${m.group_id} AND user_id = ${userId}`;
-      removed.push(m.group_id);
+      const gone = await tx`
+        DELETE FROM group_members WHERE group_id = ${m.group_id} AND user_id = ${userId}
+        RETURNING 1`;
+      if (gone.length) removed.push(m.group_id);
     }
   }
   for (const [action, ids] of [

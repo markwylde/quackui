@@ -22,40 +22,52 @@ export type AuditInput = {
 /** Writes one entry as the request's user, in the caller's transaction. */
 export type AuditFn = (tx: SQL, entry: AuditInput) => Promise<void>;
 
-const MAX_TEXT = 500;
-const MAX_ITEMS = 50;
-const MAX_DETAILS_BYTES = 16 * 1024;
+/** Limits on text length and list items; tighter ones apply in turn until details fit. */
+const LIMITS = [
+  { text: 500, items: 50 },
+  { text: 200, items: 50 },
+  { text: 100, items: 20 },
+  { text: 60, items: 8 },
+] as const;
+const MAX_TEXT = LIMITS[0].text;
+const MAX_ITEMS = LIMITS[0].items;
+const MAX_DETAILS_BYTES = 32 * 1024;
 const MAX_DEPTH = 8;
 
-const clip = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT - 1)}…` : s);
+const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 // Postgres text and jsonb can't hold NUL, and jsonb can't hold a lone surrogate.
-const clean = (s: string) => clip(s.replaceAll("\0", "")).replace(/\p{Surrogate}/gu, "\ufffd");
+const clean = (s: string, max: number = MAX_TEXT) =>
+  clip(s.replaceAll("\0", ""), max).replace(/\p{Surrogate}/gu, "\ufffd");
 
-function bound(v: unknown, depth: number): unknown {
-  if (typeof v === "string") return clean(v);
+function bound(v: unknown, depth: number, max: { text: number; items: number }): unknown {
+  if (typeof v === "string") return clean(v, max.text);
   if (v === null || typeof v === "boolean") return v;
   if (typeof v === "number") return Number.isFinite(v) ? v : String(v);
   if (typeof v === "bigint") return String(v);
   if (depth >= MAX_DEPTH) return "…";
   if (Array.isArray(v)) {
-    const items = v.slice(0, MAX_ITEMS).map((x) => bound(x, depth + 1));
-    if (v.length > MAX_ITEMS) items.push(`… and ${v.length - MAX_ITEMS} more`);
+    const items = v.slice(0, max.items).map((x) => bound(x, depth + 1, max));
+    if (v.length > max.items) items.push(`… and ${v.length - max.items} more`);
     return items;
   }
   if (typeof v === "object")
     return Object.fromEntries(
       Object.entries(v)
         .filter(([, x]) => x !== undefined)
-        .map(([k, x]) => [clean(k), bound(x, depth + 1)]),
+        .map(([k, x]) => [clean(k), bound(x, depth + 1, max)]),
     );
   return null;
 }
 
-/** Details within the entry's limits, whatever the caller passed. */
+/** Details within the entry's limits, whatever the caller passed; `truncated` if cut to fit. */
 export function boundedDetails(details: Record<string, unknown> = {}): Record<string, unknown> {
-  const out = bound(details, 0) as Record<string, unknown>;
-  return Buffer.byteLength(JSON.stringify(out)) > MAX_DETAILS_BYTES ? { truncated: true } : out;
+  for (const [i, max] of LIMITS.entries()) {
+    const out = bound(details, 0, max) as Record<string, unknown>;
+    if (i > 0) out.truncated = true;
+    if (Buffer.byteLength(JSON.stringify(out)) <= MAX_DETAILS_BYTES) return out;
+  }
+  return { truncated: true };
 }
 
 const text = (s: string | null | undefined) => (s === null || s === undefined ? null : clean(s));
@@ -108,6 +120,24 @@ export function changesOf<T extends Record<string, unknown>>(
     if (!Bun.deepEquals(from[k], to[k])) out[k] = { from: from[k] ?? null, to: to[k] ?? null };
   return Object.keys(out).length ? out : null;
 }
+
+/**
+ * A list's `{from, to}`. One too long to keep whole holds only what left and what came, so a
+ * difference past the cut still shows.
+ */
+export function listChange(from: string[], to: string[]) {
+  if (from.length <= MAX_ITEMS && to.length <= MAX_ITEMS) return { from, to };
+  const [was, is] = [new Set(from), new Set(to)];
+  return {
+    from: from.filter((x) => !is.has(x)),
+    to: to.filter((x) => !was.has(x)),
+    unchanged: from.filter((x) => is.has(x)).length,
+  };
+}
+
+/** Null when the lists hold the same items in the same order. */
+export const listChanges = (field: string, from: string[], to: string[]) =>
+  Bun.deepEquals(from, to) ? null : { [field]: listChange(from, to) };
 
 const MAX_RULE_VALUES = 20;
 

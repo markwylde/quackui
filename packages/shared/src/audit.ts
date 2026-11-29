@@ -57,6 +57,12 @@ export const AUDIT_RETENTION_MAX_DAYS = 3650;
 export const AUDIT_EXPORT_MAX_ROWS = 50_000;
 export const AUDIT_PAGE_MAX = 200;
 
+/** An instant the database can hold: years 1 to 9999. */
+const Instant = z.iso.datetime({ offset: true }).refine((v) => {
+  const year = new Date(v).getUTCFullYear();
+  return year >= 1 && year <= 9999;
+}, "Use a date between the years 1 and 9999");
+
 /** Filters of the list and the export; `to` is exclusive. */
 export const AuditFilterSchema = z.object({
   kind: AuditKindSchema.optional(),
@@ -64,8 +70,8 @@ export const AuditFilterSchema = z.object({
   action: z.string().min(1).max(100).optional(),
   outcome: z.enum(AUDIT_OUTCOMES).optional(),
   actorId: z.uuid().optional(),
-  from: z.iso.datetime({ offset: true }).optional(),
-  to: z.iso.datetime({ offset: true }).optional(),
+  from: Instant.optional(),
+  to: Instant.optional(),
   q: z.string().trim().max(200).optional(),
 });
 export type AuditFilter = z.infer<typeof AuditFilterSchema>;

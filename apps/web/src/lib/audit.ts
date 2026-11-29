@@ -86,22 +86,23 @@ const FIELD_LABEL: Record<string, string> = {
   deliveryId: "Delivery id",
   destinationType: "Destination type",
   detail: "Detail",
-  fileName: "File",
+  descriptionChanged: "Description changed",
+  failureNotices: "Failure notices",
   folderGrants: "Folder grants",
   fromId: "Copied from id",
-  from: "Copied from",
   modelGrants: "Model grants",
+  modelSaved: "By saving the model",
+  notesChanged: "Notes changed",
   openTables: "Open tables",
-  openTablesRemoved: "Open tables removed",
   reportId: "Report id",
   retentionDays: "Days kept",
   rowRules: "Row rules",
-  rowRulesRebound: "Row rules rebound",
   secretsReplaced: "Secrets replaced",
   settingsChanged: "Settings changed",
   unsavedChanges: "Unsaved changes",
   userId: "User id",
-  valueCount: "Values",
+  truncated: "Shortened to fit",
+  valueCount: "Number of values",
 };
 
 export const fieldLabel = (key: string) =>
@@ -116,8 +117,8 @@ export const fieldLabel = (key: string) =>
 export function detailText(v: unknown): string {
   if (v === null || v === undefined || v === "") return "None";
   if (typeof v === "boolean") return v ? "Yes" : "No";
-  if (typeof v === "number") return v.toLocaleString();
-  if (typeof v === "string") return v;
+  // As stored: a rule's 2024 isn't 2,024.
+  if (typeof v === "number" || typeof v === "string") return String(v);
   if (Array.isArray(v))
     return v.length ? v.map(detailText).join(typeof v[0] === "object" ? "; " : ", ") : "None";
   return Object.entries(v)
@@ -131,10 +132,20 @@ export function entryDetails(details: Record<string, unknown>) {
   const listed =
     changes && typeof changes === "object" && !Array.isArray(changes)
       ? Object.entries(changes).map(([field, c]) => {
-          const { from, to } = (c ?? {}) as { from?: unknown; to?: unknown };
+          const { from, to, unchanged } = (c ?? {}) as {
+            from?: unknown;
+            to?: unknown;
+            unchanged?: number;
+          };
           const text = (v: unknown) =>
             field === "retentionDays" && v === null ? "Forever" : detailText(v);
-          return { field, from: text(from), to: text(to) };
+          return {
+            field,
+            from: text(from),
+            to: text(to),
+            // A long list's change holds only what left and what came.
+            ...(unchanged !== undefined && { unchanged: `${unchanged} others unchanged` }),
+          };
         })
       : [];
   return {

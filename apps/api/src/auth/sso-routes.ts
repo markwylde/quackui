@@ -130,28 +130,33 @@ const refused = (
   ctx: Ctx,
   flow: FlowRow,
   code: SsoErrorCode,
-  email: string | null,
+  claims: { subject: string; email: string | null } | null,
   reason?: string,
 ) =>
   recordAuditQuietly(async () => {
     const { sql } = ctx.deps;
-    const [account]: { id: string; email: string }[] = flow.link_user_id
-      ? await sql`SELECT id, email::text AS email FROM users WHERE id = ${flow.link_user_id}`
-      : email
-        ? await sql`SELECT id, email::text AS email FROM users WHERE email = ${email}`
-        : [];
+    // The account is the one the flow or the identity is bound to. An email the provider claims
+    // proves nothing, so it never picks an account; it is kept as what was claimed.
+    const [account]: { id: string; email: string }[] = await sql`
+      SELECT id, email::text AS email FROM users WHERE id = ${
+        flow.link_user_id
+          ? flow.link_user_id
+          : sql`(SELECT user_id FROM user_identities
+                 WHERE issuer = ${ctx.deps.config.oidc?.issuer ?? ""}
+                   AND subject = ${claims?.subject ?? ""})`
+      }`;
     await recordAudit(
       sql,
       { kind: "anonymous" },
       {
         action: flow.link_user_id ? "auth.sso_link" : "auth.sign_in",
         outcome: "failure",
-        target: { type: "user", id: account?.id ?? null, name: account?.email ?? email },
+        target: { type: "user", id: account?.id ?? null, name: account?.email ?? claims?.email },
         details: {
           method: "sso",
           reason: code,
           ...(reason && { detail: reason }),
-          ...(email && { email }),
+          ...(claims?.email && { email: claims.email }),
         },
       },
       ctx.ip,
@@ -291,7 +296,7 @@ export function ssoRoutes(handler: Handler) {
         } catch (err) {
           if (err instanceof SsoRefusal) {
             log.warn("oidc sign-in refused", { code: err.code, reason: err.reason });
-            await refused(ctx, flow, err.code, claims.email, err.reason);
+            await refused(ctx, flow, err.code, claims, err.reason);
             return fail(ctx, err.code, isLink);
           }
           throw err;

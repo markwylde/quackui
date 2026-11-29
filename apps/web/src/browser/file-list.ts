@@ -12,8 +12,9 @@ type Filters = {
   folderId?: string;
   reportId?: string;
   status?: z.output<typeof RunStatusSchema> | "";
-  /** File › Audit log: its kind, result, person and days. */
+  /** File › Audit log: its kind, action, result, person and days. */
   kind?: z.output<typeof AuditKindSchema> | "";
+  action?: string;
   outcome?: (typeof AUDIT_OUTCOMES)[number] | "";
   actorId?: string;
   from?: string;
@@ -53,6 +54,7 @@ define(
     reportId: z.uuid().or(z.literal("")).optional(),
     status: RunStatusSchema.or(z.literal("")).optional(),
     kind: AuditKindSchema.or(z.literal("")).optional().describe("File › Audit log"),
+    action: z.string().max(100).optional().describe("File › Audit log"),
     outcome: z.enum(AUDIT_OUTCOMES).or(z.literal("")).optional().describe("File › Audit log"),
     actorId: z.uuid().or(z.literal("")).optional().describe("File › Audit log: a person"),
     from: day.optional().describe("File › Audit log: first day, YYYY-MM-DD"),

@@ -124,9 +124,10 @@ const recordResult = (
   outcome: "delivered" | "failed",
   reason: string | null,
   mode: string | null,
+  gone: AuditedDelivery | null = null,
 ) =>
   recordAuditContained(tx, async () => {
-    const r = await auditedDelivery(tx, id);
+    const r = gone ?? (await auditedDelivery(tx, id));
     const actor: AuditActor =
       r?.trigger === "manual" && r.sender_id
         ? { kind: "user", id: r.sender_id, name: r.sender_name, email: r.sender_email }
@@ -173,6 +174,8 @@ export class DeliveryService {
     });
     if (!started) return;
     const { d, attemptId } = started;
+    // Its report, and so its run and this row, may be deleted while the message is on its way.
+    const named = await auditedDelivery(this.sql, deliveryId);
     const finish = (
       outcome: "delivered" | "failed" | "cancelled",
       reason: string | null,
@@ -195,6 +198,10 @@ export class DeliveryService {
           RETURNING id`;
         if (changed.length && outcome !== "cancelled")
           await recordResult(tx, deliveryId, outcome, reason, mode);
+        else if (outcome === "delivered") {
+          const [row] = await tx`SELECT 1 FROM deliveries WHERE id = ${deliveryId}`;
+          if (!row) await recordResult(tx, deliveryId, outcome, reason, mode, named);
+        }
       });
     try {
       const out = await this.attempt(d);

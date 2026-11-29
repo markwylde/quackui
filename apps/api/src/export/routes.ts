@@ -41,7 +41,8 @@ const recordExport = (
   ctx.audit(ctx.deps.sql, {
     action,
     target,
-    details: { ...details, fileName: file.fileName, bytes: file.bytes.byteLength },
+    // Not the file name: it can hold a title from an unsaved definition.
+    details: { ...details, bytes: file.bytes.byteLength },
   });
 
 /** Busy answers carry Retry-After so clients back off. */
@@ -74,12 +75,11 @@ export function exportRoutes(handler: Handler) {
               body,
               ctx.req.signal,
             );
-            const [r]: { name: string }[] = await ctx.deps.sql`
-              SELECT name::text AS name FROM reports WHERE id = ${id}`;
-            await recordExport(ctx, "report.export", { type: "report", id, name: r?.name }, file, {
+            const target = { type: "report", id, name: file.report.name };
+            await recordExport(ctx, "report.export", target, file, {
               format: body.format,
               blockId: body.blockId,
-              unsavedChanges: !!body.definition,
+              unsavedChanges: file.draft,
             });
             return fileResponse(file);
           }),
@@ -97,12 +97,11 @@ export function exportRoutes(handler: Handler) {
               body,
               ctx.req.signal,
             );
-            const [r]: { name: string; report_id: string }[] = await ctx.deps.sql`
-              SELECT report_name AS name, report_id FROM report_runs WHERE id = ${id}`;
-            await recordExport(ctx, "run.export", { type: "run", id, name: r?.name }, file, {
+            const target = { type: "run", id, name: file.report.name };
+            await recordExport(ctx, "run.export", target, file, {
               format: body.format,
               blockId: body.blockId,
-              reportId: r?.report_id,
+              reportId: file.report.id,
             });
             return fileResponse(file);
           }),

@@ -15,7 +15,7 @@ import {
   UpdateFolderRequestSchema,
 } from "@quackui/shared";
 import type { SQL } from "bun";
-import { changesOf } from "../audit/record.ts";
+import { changesOf, listChanges } from "../audit/record.ts";
 import { LOCKS } from "../db.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { UUID_RE } from "../sources/repo.ts";
@@ -344,33 +344,33 @@ export function accessRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         const g = await loadGroup(sql, id);
         if (g.builtin) throw builtinGroup();
-        // Memberships, grants and row rules go with it (ON DELETE CASCADE). Losing a rule only
+        // Memberships, grants and row rules go with it. Losing a rule only
         // narrows a union, so no one gains rows; the revision still changes for each model.
         await sql.begin(async (tx) => {
-          const models: { model_id: string }[] = await tx`
-            SELECT model_id FROM model_row_rules WHERE group_id = ${id}`;
-          // Locked first, so no membership, grant or rule can slip in between count and delete.
+          // Locked first, so nothing new can refer to it.
           const [cur]: { name: string }[] = await tx`
             SELECT name::text AS name FROM groups WHERE id = ${id} FOR UPDATE`;
-          const [with_]: { members: number; folders: number; models: number; rules: number }[] =
-            await tx`SELECT
-              (SELECT count(*)::int FROM group_members WHERE group_id = ${id}) AS members,
-              (SELECT count(*)::int FROM folder_grants WHERE group_id = ${id}) AS folders,
-              (SELECT count(*)::int FROM model_grants WHERE group_id = ${id}) AS models,
-              (SELECT count(*)::int FROM model_row_rules WHERE group_id = ${id}) AS rules`;
+          // Deleted here rather than by the cascade, so the counts are what this really removed.
+          const rules: { model_id: string }[] = await tx`
+            DELETE FROM model_row_rules WHERE group_id = ${id} RETURNING model_id`;
+          const modelGrants = await tx`
+            DELETE FROM model_grants WHERE group_id = ${id} RETURNING 1`;
+          const folderGrants = await tx`
+            DELETE FROM folder_grants WHERE group_id = ${id} RETURNING 1`;
+          const members = await tx`DELETE FROM group_members WHERE group_id = ${id} RETURNING 1`;
           const gone = await tx`DELETE FROM groups WHERE id = ${id} AND NOT builtin RETURNING 1`;
           if (gone.length)
             await ctx.audit(tx, {
               action: "group.delete",
               target: { type: "group", id, name: cur?.name ?? g.name },
               details: {
-                members: with_?.members ?? 0,
-                folderGrants: with_?.folders ?? 0,
-                modelGrants: with_?.models ?? 0,
-                rowRules: with_?.rules ?? 0,
+                members: members.length,
+                folderGrants: folderGrants.length,
+                modelGrants: modelGrants.length,
+                rowRules: rules.length,
               },
             });
-          for (const m of models) await bumpRevision(tx, m.model_id, ctx.user?.id ?? null);
+          for (const m of rules) await bumpRevision(tx, m.model_id, ctx.user?.id ?? null);
         });
       }),
     },
@@ -651,9 +651,10 @@ export function accessRoutes(handler: Handler) {
           for (const g of grants)
             await tx`INSERT INTO folder_grants (folder_id, group_id, level)
                      VALUES (${id}, ${g.groupId}, ${g.level})`;
-          const changes = changesOf(
-            { grants: before },
-            { grants: (await grantsOf(tx, id)).grants.map(grantText) },
+          const changes = listChanges(
+            "grants",
+            before,
+            (await grantsOf(tx, id)).grants.map(grantText),
           );
           if (changes)
             await ctx.audit(tx, {
@@ -689,9 +690,10 @@ export function accessRoutes(handler: Handler) {
             await tx`INSERT INTO model_grants (model_id, group_id) VALUES (${id}, ${g})`;
           // A grant can make an unsecured model share tables with a secured one (D11).
           const acked = await guardOverlaps(tx, id, body.acknowledgeOverlap, ctx.user?.id ?? null);
-          const changes = changesOf(
-            { groups: before },
-            { groups: (await modelGrantsOf(tx, id)).grants.map((g) => g.groupName) },
+          const changes = listChanges(
+            "groups",
+            before,
+            (await modelGrantsOf(tx, id)).grants.map((g) => g.groupName),
           );
           if (changes || acked.length)
             await ctx.audit(tx, {

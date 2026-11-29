@@ -33,6 +33,10 @@ The system SHALL record successful and refused password and single sign-on sign-
 - **WHEN** the entry of a refused sign-in can't be stored
 - **THEN** the refusal is answered as usual and the problem is logged
 
+#### Scenario: Claimed email of another account
+- **WHEN** a refused single sign-on claims an email that belongs to an account it isn't linked to
+- **THEN** the entry holds the claimed email and not that account's id
+
 #### Scenario: First single sign-on
 - **WHEN** a single sign-on sign-in creates an account
 - **THEN** one entry records the account's creation by the system and another the sign-in
@@ -59,6 +63,14 @@ The system SHALL record creating users, changing their role or disabled state, r
 #### Scenario: Membership from single sign-on
 - **WHEN** a single sign-on sign-in, or a start-up reconciliation, adds or removes a group membership
 - **THEN** an entry records the change with the system as actor
+
+#### Scenario: Rules moved by a model save
+- **WHEN** saving a model rebinds row rules to other columns or drops open tables
+- **THEN** Access entries record each rule's group and columns before and after, and the open tables before and after
+
+#### Scenario: Many grants
+- **WHEN** one of a folder's 60 grants is changed
+- **THEN** the entry shows that grant before and after
 
 #### Scenario: Overlap acknowledged
 - **WHEN** an admin's save acknowledges that another model reads the same tables, even if nothing else changed
@@ -109,6 +121,10 @@ The system SHALL record manual sends, retries and destination tests by the perso
 - **WHEN** a message was sent and its entry can't be stored
 - **THEN** the delivery is still recorded as delivered, is not sent again, and the problem is logged
 
+#### Scenario: Report deleted while sending
+- **WHEN** a report is deleted while one of its messages is being sent, and the message is sent
+- **THEN** an entry records the delivery
+
 #### Scenario: Delivery fails for good
 - **WHEN** a delivery has failed its last attempt
 - **THEN** one failed entry records the reason
@@ -118,7 +134,7 @@ The system SHALL record manual sends, retries and destination tests by the perso
 - **THEN** no entry is recorded
 
 ### Requirement: Entries match changes
-An entry SHALL be committed if and only if the stored change it describes is. Messages already sent and refused sign-ins SHALL stand even if their entry can't be stored. A request refused for permission, validation or conflict SHALL record nothing, apart from refused sign-ins.
+An entry SHALL be committed if and only if the stored change it describes is. Final delivery states, messages already sent and refused sign-ins SHALL stand even if their entry can't be stored. A request refused for permission, validation or conflict SHALL record nothing, apart from refused sign-ins.
 
 #### Scenario: Change rolled back
 - **WHEN** a change fails after its entry was written

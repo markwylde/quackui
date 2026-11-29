@@ -68,6 +68,13 @@ export type ExportFile = {
   notices: ExportNotice[];
 };
 
+/** A file and what it is of, as it was when the export read it. */
+export type NamedExport = ExportFile & {
+  report: { id: string; name: string };
+  /** Made from a definition that isn't the saved one. */
+  draft: boolean;
+};
+
 /** Payloads larger than this are refused before they reach the renderer. */
 const MAX_RENDER_PAYLOAD_BYTES = RENDER_PAYLOAD_MB * 1024 * 1024;
 
@@ -229,7 +236,7 @@ export class ExportService {
     reportId: string,
     request: ParsedReportExport,
     client?: AbortSignal,
-  ): Promise<ExportFile> {
+  ): Promise<NamedExport> {
     await requireReport(this.sql, actor, reportId, "view");
     const [row]: { name: string; model_id: string; definition: unknown }[] = await this.sql`
       SELECT name::text AS name, model_id, definition FROM reports WHERE id = ${reportId}`;
@@ -261,7 +268,7 @@ export class ExportService {
     const answers = request.answers as RunAnswers;
     const drill = request.drill as Record<string, DrillState | null>;
 
-    return this.slot(client, async (signal, remainingMs) => {
+    const file = await this.slot(client, async (signal, remainingMs) => {
       const planned: Planned[] = [];
       /** Each ready block's parts and their positions in the batch. */
       const positions = new Map<string, [RunPart, number][]>();
@@ -376,6 +383,7 @@ export class ExportService {
         labels,
       });
     });
+    return { ...file, report: { id: reportId, name: row.name }, draft };
   }
 
   /**
@@ -387,7 +395,7 @@ export class ExportService {
     runId: string,
     request: ParsedRunExport,
     client?: AbortSignal,
-  ): Promise<ExportFile> {
+  ): Promise<NamedExport> {
     const [run]: {
       id: string;
       report_id: string;
@@ -420,7 +428,7 @@ export class ExportService {
         "Text and image blocks have no data to export",
       );
 
-    return this.slot(client, async (signal, remainingMs) => {
+    const file = await this.slot(client, async (signal, remainingMs) => {
       // Access may have changed while this export waited for a slot.
       if (!(await runDataChecker(this.sql, principal)(run)))
         throw errors.forbidden("You can't read this run's results");
@@ -498,6 +506,7 @@ export class ExportService {
         labels,
       });
     });
+    return { ...file, report: { id: run.report_id, name: run.report_name }, draft: false };
   }
 
   /** Writes the file of a shaped document in one format. */

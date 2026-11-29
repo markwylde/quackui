@@ -34,7 +34,7 @@ import {
   overlapDetails,
   pruneOpenTables,
 } from "../access/rowsecurity.ts";
-import { changesOf as fieldChanges } from "../audit/record.ts";
+import { changesOf as fieldChanges, listChanges } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { catalogOf, parseJson, type SourceWithCatalogRow, UUID_RE } from "../sources/repo.ts";
 import { checkWriteFeatures } from "../write-features.ts";
@@ -508,11 +508,26 @@ export function modelRoutes(handler: Handler) {
               details: {
                 version: next,
                 ...(changes && { changes }),
-                ...(rebound && { rowRulesRebound: body.confirmRowRules ?? [] }),
-                ...(pruned.length && { openTablesRemoved: pruned }),
+                descriptionChanged: (m.description ?? null) !== (body.description ?? null),
                 ...overlapDetails(id, acked),
               },
             });
+            // Row security the save moved along is a change of access in its own right.
+            for (const r of rebound)
+              await ctx.audit(tx, {
+                action: "model.row_rule_save",
+                target: { type: "model", id, name: body.name },
+                details: { group: r.group, modelSaved: true, rebound: r.dimensions },
+              });
+            if (pruned)
+              await ctx.audit(tx, {
+                action: "model.row_security",
+                target: { type: "model", id, name: body.name },
+                details: {
+                  modelSaved: true,
+                  changes: listChanges("openTables", pruned.from, pruned.to),
+                },
+              });
           });
         } catch (err) {
           if (isUniqueViolation(err))
