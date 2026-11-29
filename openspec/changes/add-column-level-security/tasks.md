@@ -23,4 +23,4 @@
 - [x] 4.1 Add the Column security editor, Preview as user and browser commands; verify with component tests
 - [x] 4.2 Show "•••" in tables, crosstabs, charts, print and exports, notices, value list text and block errors; verify with component tests
 - [x] 4.3 Document column security in `README.md`
-- [ ] 4.4 Add an e2e test with light and dark screenshots
+- [x] 4.4 Add an e2e test with light and dark screenshots
