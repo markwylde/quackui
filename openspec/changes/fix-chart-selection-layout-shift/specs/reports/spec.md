@@ -12,7 +12,7 @@ On the editable canvas, showing or hiding a chart's role buttons SHALL NOT chang
 - **THEN** the chart shows its role buttons during the drag, and its plot and bindings are unchanged
 
 ### Requirement: Chart role buttons
-The role buttons SHALL be drawn in one row over the top of the chart within its block, SHALL stay in place when the block's content scrolls, SHALL be readable over the plot, and SHALL not be drawn over a block in front. Except on the buttons and the role chooser's message, the chart SHALL still take clicks and drops under the existing drop rules. Reading SHALL show no role buttons.
+The role buttons SHALL be drawn in one row over the top of the chart within its block, SHALL stay in place when the block's content scrolls, SHALL be readable over the plot, and SHALL not be drawn over a block in front. Except on the buttons and the role chooser's message, the chart SHALL still take clicks and drops under the existing drop rules. A chart's message in place of its plot SHALL not be covered. Reading SHALL show no role buttons.
 
 #### Scenario: Drop on a role button
 - **WHEN** an editor drops a field on a role button that accepts it
@@ -33,3 +33,7 @@ The role buttons SHALL be drawn in one row over the top of the chart within its 
 #### Scenario: Plot below the buttons
 - **WHEN** an editor drops a measure on the plot of a selected column chart, below its role buttons
 - **THEN** the measure is added as a value
+
+#### Scenario: Chart still needing fields
+- **WHEN** an editor inserts a chart, which is selected and has no fields
+- **THEN** the message saying which fields it needs is below the role buttons, and stays there when the chart is deselected

@@ -65,8 +65,8 @@ async function dragOver(page: Page, block: Locator, check: () => Promise<void>) 
   await page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2);
   await expect(block.getByTestId("role-marker")).toContainText("Replace Category");
   const marker = await block.getByTestId("role-marker").boundingBox();
-  expect(Math.abs((marker?.x ?? 0) - box.x)).toBeLessThan(3);
-  expect(Math.abs((marker?.y ?? 0) - box.y)).toBeLessThan(3);
+  expect(Math.abs((marker?.x ?? 0) - box.x)).toBeLessThan(1);
+  expect(Math.abs((marker?.y ?? 0) - box.y)).toBeLessThan(1);
   await check();
   await page.mouse.move(source.x + 20, source.y + source.height / 2, { steps: 3 });
   await page.mouse.up();
@@ -209,6 +209,14 @@ test("a minimum-width chart still shows every role", async ({ page }) => {
   await page.getByRole("button", { name: "Create report" }).click();
   await insertChart(page, "Boxplot");
   const block = page.locator("[data-block-id]").last();
+  // What it needs is said below the roles, and stays there when they go.
+  const note = block.getByText(/^Drag fields here/);
+  const roles = await block.locator("[data-chart-role]").first().boundingBox();
+  const said = await note.boundingBox();
+  expect(said?.y ?? 0).toBeGreaterThanOrEqual((roles?.y ?? 0) + (roles?.height ?? 0));
+  await shot(page, "90-empty-light");
+  await deselect(page);
+  expect(await note.boundingBox()).toEqual(said);
   await block.click({ position: { x: 100, y: 10 } });
   await shrink(page, block, "e", 600);
   await expect(block.locator("[data-chart-role]")).toHaveCount(7);

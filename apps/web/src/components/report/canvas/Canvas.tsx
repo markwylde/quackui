@@ -92,7 +92,7 @@ const chartRoleClass =
 
 /** Over the top of the chart; only what is in it takes the pointer, so the plot beside it still does. */
 const chartRoleLayerClass =
-  "pointer-events-none absolute inset-x-0 top-0 z-20 flex max-h-full flex-col gap-1.5 overflow-hidden px-2 pt-1.5";
+  "pointer-events-none absolute inset-x-0 top-0 z-20 flex max-h-full flex-col gap-1 overflow-x-hidden overflow-y-auto px-2 py-1.5";
 
 export type CanvasApi = {
   def: ReportDefinition;
@@ -720,12 +720,12 @@ function BlockFrame({
     return { target: { kind: "data" } };
   };
 
-  /** A screen rect relative to the frame (unscaled). */
+  /** A screen rect relative to the frame, inside its border (unscaled). */
   const frameRel = (b: DOMRect): Rect => {
     const f = frame.current?.getBoundingClientRect();
     return {
-      x: (b.left - (f?.left ?? 0)) / api.scale,
-      y: (b.top - (f?.top ?? 0)) / api.scale,
+      x: (b.left - (f?.left ?? 0)) / api.scale - (frame.current?.clientLeft ?? 0),
+      y: (b.top - (f?.top ?? 0)) / api.scale - (frame.current?.clientTop ?? 0),
       w: b.width / api.scale,
       h: b.height / api.scale,
     };
@@ -1072,18 +1072,7 @@ function BlockFrame({
           {/* Over the chart rather than in its layout, so that showing the roles never resizes it. */}
           {templateChart && (selected || draggingField) && (
             <div className={chartRoleLayerClass}>
-              {pendingRole && selected && (
-                <div
-                  className="pointer-events-auto flex items-center justify-between rounded bg-white px-1 text-xs"
-                  role="status"
-                >
-                  Choose a role for {api.label(pendingRole.id)}
-                  <button type="button" onClick={() => setPendingRole(null)} className="underline">
-                    Cancel
-                  </button>
-                </div>
-              )}
-              <div className="flex gap-1">
+              <div className="flex shrink-0 gap-1">
                 {CHART_TEMPLATES[templateChart.chart].roles.map((role) => {
                   const slot = chartRoleSlots(templateChart, role.id)[0];
                   const pressed = part?.kind === "chartRole" && part.role === role.id;
@@ -1117,14 +1106,28 @@ function BlockFrame({
                   );
                 })}
               </div>
+              {pendingRole && selected && (
+                <div
+                  className="pointer-events-auto flex shrink-0 items-center justify-between rounded bg-white gap-1 px-1 text-xs"
+                  role="status"
+                >
+                  <span className="min-w-0 truncate">
+                    Choose a role for {api.label(pendingRole.id)}
+                  </span>
+                  <button type="button" onClick={() => setPendingRole(null)} className="underline">
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {block.type === "chart" && !templateChart && (selected || draggingField) && (
             <div className={chartRoleLayerClass}>
-              <div className="flex gap-1">
+              <div className="flex shrink-0 gap-1">
                 <button
                   type="button"
                   data-drop-zone="category"
+                  title="Category"
                   data-part="axis"
                   aria-pressed={part?.kind === "axis"}
                   className={chartRoleClass}
@@ -1136,6 +1139,7 @@ function BlockFrame({
                   <button
                     type="button"
                     data-drop-zone="series"
+                    title="Legend"
                     data-part="legend"
                     aria-pressed={part?.kind === "legend"}
                     className={chartRoleClass}
@@ -1147,6 +1151,7 @@ function BlockFrame({
                 <button
                   type="button"
                   data-drop-zone="measures"
+                  title="Values"
                   aria-pressed={part?.kind === "value"}
                   data-part={block.measures[0] ? "value" : undefined}
                   data-field={block.measures[0]}
@@ -1163,7 +1168,11 @@ function BlockFrame({
           )}
           <div
             ref={body}
-            className="relative flex min-h-0 flex-1 flex-col overflow-auto [&_.block-scroll]:max-h-none"
+            className={cn(
+              "relative flex min-h-0 flex-1 flex-col overflow-auto [&_.block-scroll]:max-h-none",
+              // A message instead of a plot starts below where the roles go, selected or not.
+              block.type === "chart" && "[&:not(:has([data-chart-renderer]))]:pt-9",
+            )}
           >
             {data ? (
               api.section ? (
@@ -1192,7 +1201,7 @@ function BlockFrame({
                 }}
               />
             )}
-            {hover?.ok && hover.box && !hover.boxInFrame && hover.boxLabel && (
+            {hover?.ok && hover.box && !hover.boxInFrame && (
               <div
                 aria-hidden
                 className="pointer-events-none absolute z-10 rounded-sm border-2 border-duck-600 bg-duck-300/30"
@@ -1203,7 +1212,7 @@ function BlockFrame({
                   height: hover.box.h,
                 }}
               >
-                <BoxLabel>{hover.boxLabel}</BoxLabel>
+                {hover.boxLabel && <BoxLabel>{hover.boxLabel}</BoxLabel>}
               </div>
             )}
           </div>
