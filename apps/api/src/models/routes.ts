@@ -31,8 +31,10 @@ import {
   guardOverlaps,
   guardRules,
   lockRowSecurity,
+  overlapDetails,
   pruneOpenTables,
 } from "../access/rowsecurity.ts";
+import { changesOf as fieldChanges } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { catalogOf, parseJson, type SourceWithCatalogRow, UUID_RE } from "../sources/repo.ts";
 import { checkWriteFeatures } from "../write-features.ts";
@@ -430,6 +432,11 @@ export function modelRoutes(handler: Handler) {
               VALUES (${body.name}, ${body.description ?? null}, 1, ${ctx.user?.id ?? null}) RETURNING *`;
             const modelId = (m as ModelRow).id;
             await insertVersion(tx, modelId, 1, body, ctx.user?.id ?? null);
+            await ctx.audit(tx, {
+              action: "model.create",
+              target: { type: "model", id: modelId, name: body.name },
+              details: { version: 1 },
+            });
             return modelId;
           });
           return json(await detail(sql, actor(ctx), id), { status: 201 });
@@ -456,14 +463,14 @@ export function modelRoutes(handler: Handler) {
             if (m.current_version !== body.expectedVersion)
               throw versionConflict(m.current_version);
             // Rules must still name this version's dimensions, with the same bindings (D9).
-            await guardRules(
+            const rebound = await guardRules(
               tx,
               id,
               body.definition,
               body.confirmRowRules ?? [],
               ctx.user?.id ?? null,
             );
-            await pruneOpenTables(tx, id, body.definition, ctx.user?.id ?? null);
+            const pruned = await pruneOpenTables(tx, id, body.definition, ctx.user?.id ?? null);
             const history = await historyOf(tx, id);
             checkWriteFeatures(
               body.writeFeatures,
@@ -488,7 +495,24 @@ export function modelRoutes(handler: Handler) {
             await insertVersion(tx, id, next, body, ctx.user?.id ?? null, history);
             await tx`UPDATE models SET name = ${body.name}, description = ${body.description ?? null},
                      current_version = ${next}, updated_at = now() WHERE id = ${id}`;
-            await guardOverlaps(tx, id, body.acknowledgeOverlap, ctx.user?.id ?? null);
+            const acked = await guardOverlaps(
+              tx,
+              id,
+              body.acknowledgeOverlap,
+              ctx.user?.id ?? null,
+            );
+            const changes = fieldChanges({ name: m.name }, { name: body.name });
+            await ctx.audit(tx, {
+              action: "model.update",
+              target: { type: "model", id, name: body.name },
+              details: {
+                version: next,
+                ...(changes && { changes }),
+                ...(rebound && { rowRulesRebound: body.confirmRowRules ?? [] }),
+                ...(pruned.length && { openTablesRemoved: pruned }),
+                ...overlapDetails(id, acked),
+              },
+            });
           });
         } catch (err) {
           if (isUniqueViolation(err))
@@ -508,12 +532,17 @@ export function modelRoutes(handler: Handler) {
           );
         try {
           await ctx.deps.sql.begin(async (tx) => {
-            const [m] = await tx`SELECT id FROM models WHERE id = ${id} FOR UPDATE`;
+            const [m]: { name: string }[] = await tx`
+              SELECT name::text AS name FROM models WHERE id = ${id} FOR UPDATE`;
             if (!m) throw errors.notFound("Model not found");
             const [{ n } = { n: 0 }]: { n: number }[] = await tx`
               SELECT count(*)::int AS n FROM reports WHERE model_id = ${id}`;
             if (n > 0) throw inUse(n);
             await tx`DELETE FROM models WHERE id = ${id}`;
+            await ctx.audit(tx, {
+              action: "model.delete",
+              target: { type: "model", id, name: m.name },
+            });
           });
         } catch (err) {
           const e = err as { errno?: string; code?: string };

@@ -1,6 +1,7 @@
 import { PASSWORD_CHANGE_REQUIRED, type Role, type User } from "@quackui/shared";
 import type { Server, SQL } from "bun";
 import type { z } from "zod";
+import { type AuditFn, recordAudit } from "./audit/record.ts";
 import type { OidcService } from "./auth/oidc.ts";
 import type { Config } from "./config.ts";
 import type { DestinationService } from "./delivery/destinations.ts";
@@ -91,6 +92,8 @@ export type Ctx = {
   user: SessionUser | null;
   /** Headers to attach to the response (e.g. Set-Cookie). */
   headers: Headers;
+  /** Records an audit entry as the caller, in the transaction of the change it describes. */
+  audit: AuditFn;
 };
 
 const ROLE_RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2 };
@@ -200,6 +203,17 @@ export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
         secureCookies: publicOrigin.startsWith("https:"),
         user: null,
         headers: new Headers(),
+        audit: (tx, entry) => {
+          const u = ctx.user;
+          return recordAudit(
+            tx,
+            u
+              ? { kind: "user", id: u.id, name: u.displayName, email: u.email }
+              : { kind: "anonymous" },
+            entry,
+            ctx.ip,
+          );
+        },
       };
       let res: Response;
       try {

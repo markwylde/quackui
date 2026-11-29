@@ -1,5 +1,6 @@
 import { OidcLinkRequestSchema, type SsoErrorCode } from "@quackui/shared";
 import type { SQL } from "bun";
+import { recordAudit, recordAuditQuietly } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError } from "../http.ts";
 import { log } from "../log.ts";
 import { describe, isUnreachable, type OidcService } from "./oidc.ts";
@@ -124,6 +125,39 @@ async function hasLiveSession(ctx: Ctx): Promise<boolean> {
   );
 }
 
+/** Records a refused sign-in or link whose pending flow was real; the refusal stands regardless. */
+const refused = (
+  ctx: Ctx,
+  flow: FlowRow,
+  code: SsoErrorCode,
+  email: string | null,
+  reason?: string,
+) =>
+  recordAuditQuietly(async () => {
+    const { sql } = ctx.deps;
+    const [account]: { id: string; email: string }[] = flow.link_user_id
+      ? await sql`SELECT id, email::text AS email FROM users WHERE id = ${flow.link_user_id}`
+      : email
+        ? await sql`SELECT id, email::text AS email FROM users WHERE email = ${email}`
+        : [];
+    await recordAudit(
+      sql,
+      { kind: "anonymous" },
+      {
+        action: flow.link_user_id ? "auth.sso_link" : "auth.sign_in",
+        outcome: "failure",
+        target: { type: "user", id: account?.id ?? null, name: account?.email ?? email },
+        details: {
+          method: "sso",
+          reason: code,
+          ...(reason && { detail: reason }),
+          ...(email && { email }),
+        },
+      },
+      ctx.ip,
+    );
+  });
+
 export function ssoRoutes(handler: Handler) {
   const fail = (ctx: Ctx, code: SsoErrorCode, link: boolean) =>
     redirect(ctx, link ? `/account?sso=${code}` : `/login?error=${code}`);
@@ -223,6 +257,7 @@ export function ssoRoutes(handler: Handler) {
           });
         } catch (err) {
           log.warn("oidc callback rejected", { err: describe(err) });
+          await refused(ctx, flow, isUnreachable(err) ? "unavailable" : "failed", null);
           return fail(ctx, isUnreachable(err) ? "unavailable" : "failed", isLink);
         }
 
@@ -256,6 +291,7 @@ export function ssoRoutes(handler: Handler) {
         } catch (err) {
           if (err instanceof SsoRefusal) {
             log.warn("oidc sign-in refused", { code: err.code, reason: err.reason });
+            await refused(ctx, flow, err.code, claims.email, err.reason);
             return fail(ctx, err.code, isLink);
           }
           throw err;

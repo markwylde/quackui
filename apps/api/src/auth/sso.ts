@@ -1,5 +1,6 @@
 import type { SsoErrorCode } from "@quackui/shared";
 import type { SQL } from "bun";
+import { type AuditActor, recordAudit } from "../audit/record.ts";
 import type { OidcConfig } from "../config.ts";
 import { log } from "../log.ts";
 import type { ResolvedClaims } from "./oidc.ts";
@@ -37,6 +38,8 @@ export type SignInInput = {
 };
 
 export type SignInResult = { token: string; userId: string; created: boolean; linked: boolean };
+
+const SSO: AuditActor = { kind: "system", name: "Single sign-on" };
 
 const isUniqueViolation = (err: unknown) => {
   const e = err as { errno?: string; code?: string };
@@ -131,6 +134,16 @@ async function signInTx(tx: SQL, input: SignInInput): Promise<SignInResult> {
         VALUES (${claims.email}, ${(claims.name ?? claims.email).slice(0, 200)}, 'viewer', NULL)
         RETURNING *`;
       created = true;
+      await recordAudit(
+        tx,
+        SSO,
+        {
+          action: "user.create",
+          target: { type: "user", id: user?.id ?? null, name: claims.email },
+          details: { role: "viewer", issuer },
+        },
+        input.meta.ip,
+      );
     }
     if (!user) throw new Error("account not found");
     await tx`INSERT INTO user_identities (issuer, subject, user_id)
@@ -147,13 +160,33 @@ async function signInTx(tx: SQL, input: SignInInput): Promise<SignInResult> {
       last_sign_in_at = now()
     WHERE issuer = ${issuer} AND subject = ${subject}`;
 
-  await syncGroups(tx, user.id, claims.groups, settings);
+  await syncGroups(tx, user, claims.groups, settings, input.meta.ip);
 
   if (input.incomingSessionId) await tx`DELETE FROM sessions WHERE id = ${input.incomingSessionId}`;
   const token = await createSession(tx, user.id, user.auth_epoch, {
     ...input.meta,
     oidcIssuer: issuer,
   });
+  const self: AuditActor = {
+    kind: "user",
+    id: user.id,
+    name: user.display_name,
+    email: user.email,
+  };
+  const target = { type: "user", id: user.id, name: user.email };
+  if (linked)
+    await recordAudit(
+      tx,
+      self,
+      { action: "auth.sso_link", target, details: { issuer, automatic: !flow.link_user_id } },
+      input.meta.ip,
+    );
+  await recordAudit(
+    tx,
+    self,
+    { action: "auth.sign_in", target, details: { method: "sso", issuer } },
+    input.meta.ip,
+  );
   return { token, userId: user.id, created, linked };
 }
 
@@ -194,10 +227,12 @@ export async function resolveGroupMap(sql: SQL, map: OidcConfig["groupMap"]): Pr
  */
 export async function syncGroups(
   tx: SQL,
-  userId: string,
+  user: Pick<UserRow, "id" | "email">,
   claimed: string[] | null,
   settings: Pick<OidcConfig, "groupMap" | "groupsClaim">,
+  ip: string | null = null,
 ) {
+  const userId = user.id;
   const resolved = await resolveGroupMap(tx, settings.groupMap);
   if (resolved.unresolved.length) {
     log.warn("oidc group map names unknown groups", { groups: resolved.unresolved });
@@ -208,7 +243,12 @@ export async function syncGroups(
     });
   }
   const want = new Set((claimed ?? []).flatMap((c) => resolved.byClaim.get(c) ?? []));
+  const added: string[] = [];
+  const removed: string[] = [];
   for (const groupId of want) {
+    const [had] = await tx`
+      SELECT 1 FROM group_members WHERE group_id = ${groupId} AND user_id = ${userId}`;
+    if (!had) added.push(groupId);
     await tx`INSERT INTO group_members (group_id, user_id, sso_managed)
              VALUES (${groupId}, ${userId}, true)
              ON CONFLICT (group_id, user_id) DO UPDATE SET sso_managed = true`;
@@ -219,8 +259,37 @@ export async function syncGroups(
     if (want.has(m.group_id)) continue;
     if (resolved.mapped.has(m.group_id) || m.sso_managed) {
       await tx`DELETE FROM group_members WHERE group_id = ${m.group_id} AND user_id = ${userId}`;
+      removed.push(m.group_id);
     }
   }
+  for (const [action, ids] of [
+    ["group.member_add", added],
+    ["group.member_remove", removed],
+  ] as const)
+    for (const id of ids)
+      await recordMembership(tx, SSO, action, id, { id: userId, email: user.email }, ip);
+}
+
+async function recordMembership(
+  tx: SQL,
+  actor: AuditActor,
+  action: "group.member_add" | "group.member_remove",
+  groupId: string,
+  user: { id: string; email: string },
+  ip: string | null = null,
+) {
+  const [g]: { name: string }[] = await tx`
+    SELECT name::text AS name FROM groups WHERE id = ${groupId}`;
+  await recordAudit(
+    tx,
+    actor,
+    {
+      action,
+      target: { type: "group", id: groupId, name: g?.name ?? null },
+      details: { userId: user.id, user: user.email },
+    },
+    ip,
+  );
 }
 
 /**
@@ -235,12 +304,24 @@ export async function reconcileManagedMemberships(
   if (resolved.unresolved.length) {
     log.warn("oidc group map names unknown groups", { groups: resolved.unresolved });
   }
-  const managed: { group_id: string; user_id: string }[] = await sql`
-    SELECT group_id, user_id FROM group_members WHERE sso_managed`;
+  const managed: { group_id: string; user_id: string; email: string }[] = await sql`
+    SELECT m.group_id, m.user_id, u.email::text AS email
+    FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.sso_managed`;
   const stale = managed.filter((m) => !resolved.mapped.has(m.group_id));
   for (const m of stale) {
-    await sql`DELETE FROM group_members
-              WHERE group_id = ${m.group_id} AND user_id = ${m.user_id} AND sso_managed`;
+    await sql.begin(async (tx) => {
+      const gone = await tx`
+        DELETE FROM group_members
+        WHERE group_id = ${m.group_id} AND user_id = ${m.user_id} AND sso_managed RETURNING 1`;
+      if (gone.length)
+        await recordMembership(
+          tx,
+          { kind: "system", name: "Startup" },
+          "group.member_remove",
+          m.group_id,
+          { id: m.user_id, email: m.email },
+        );
+    });
   }
   if (stale.length) {
     log.info("removed sso-managed memberships of unmapped groups", { removed: stale.length });

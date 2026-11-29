@@ -12,6 +12,7 @@ import {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import type { z } from "zod";
+import { type AuditFn, changesOf, recordAuditQuietly } from "../audit/record.ts";
 import type { Config } from "../config.ts";
 import { errors, HttpError } from "../http.ts";
 import { log } from "../log.ts";
@@ -43,6 +44,12 @@ type Request = z.output<typeof DestinationRequestSchema>;
  * no secrets.
  */
 const CHECK = "check";
+
+const SECRET_FIELDS: Record<DestinationType, string[]> = {
+  email: ["password"],
+  slack: ["token"],
+  webhook: ["address", "signingSecret"],
+};
 
 const invalid = (message: string) => new HttpError(400, "invalid_destination", message);
 const reenter = (message: string) => new HttpError(400, "secrets_required", message);
@@ -92,12 +99,11 @@ export class DestinationService {
   private dto(r: DestinationRow & { schedule_count?: number }): Destination {
     const config = (parseJson<Record<string, unknown>>(r.config) ?? {}) as Record<string, unknown>;
     const secrets = sealedOf(r);
-    const fields = { email: ["password"], slack: ["token"], webhook: ["address", "signingSecret"] };
     return {
       ...destinationSummary(r),
       ...(r.type === "email" ? { email: emailConfigOf(r) } : {}),
       ...(r.type === "webhook" ? { host: String(config.host ?? "") } : {}),
-      secrets: Object.fromEntries(fields[r.type].map((f) => [f, !!secrets[f]])),
+      secrets: Object.fromEntries(SECRET_FIELDS[r.type].map((f) => [f, !!secrets[f]])),
       scheduleCount: r.schedule_count ?? 0,
       createdAt: r.created_at.toISOString(),
       updatedAt: r.updated_at.toISOString(),
@@ -209,14 +215,21 @@ export class DestinationService {
     return { config: { host }, secrets };
   }
 
-  async create(body: Request, userId: string): Promise<Destination> {
+  async create(body: Request, userId: string, audit: AuditFn): Promise<Destination> {
     const id = crypto.randomUUID();
     const { config, secrets } = await this.apply(id, body, null);
     try {
-      await this.sql`
-        INSERT INTO delivery_destinations (id, type, name, enabled, config, secrets, created_by, updated_by)
-        VALUES (${id}, ${body.type}, ${body.name}, ${body.enabled}, ${JSON.stringify(config)}::jsonb,
-          ${JSON.stringify(secrets)}::jsonb, ${userId}, ${userId})`;
+      await this.sql.begin(async (tx) => {
+        await tx`
+          INSERT INTO delivery_destinations (id, type, name, enabled, config, secrets, created_by, updated_by)
+          VALUES (${id}, ${body.type}, ${body.name}, ${body.enabled}, ${JSON.stringify(config)}::jsonb,
+            ${JSON.stringify(secrets)}::jsonb, ${userId}, ${userId})`;
+        await audit(tx, {
+          action: "destination.create",
+          target: { type: "destination", id, name: body.name },
+          details: { type: body.type, enabled: body.enabled },
+        });
+      });
     } catch (err) {
       throw this.mapError(err);
     }
@@ -224,7 +237,7 @@ export class DestinationService {
   }
 
   /** Any edit bumps the revision and cancels what is still unsent. */
-  async update(id: string, body: Request, userId: string): Promise<Destination> {
+  async update(id: string, body: Request, userId: string, audit: AuditFn): Promise<Destination> {
     try {
       await this.sql.begin(async (tx) => {
         const [cur]: DestinationRow[] = await tx`
@@ -242,6 +255,23 @@ export class DestinationService {
           tx`destination_id = ${id}`,
           body.enabled ? "destination_changed" : "destination_disabled",
         );
+        const changes = changesOf(
+          { name: cur.name, enabled: cur.enabled },
+          { name: body.name, enabled: body.enabled },
+        );
+        // Whether settings changed and which secrets were replaced, never to what.
+        await audit(tx, {
+          action: "destination.update",
+          target: { type: "destination", id, name: body.name },
+          details: {
+            type: body.type,
+            ...(changes && { changes }),
+            settingsChanged: !Bun.deepEquals(parseJson(cur.config), config),
+            secretsReplaced: SECRET_FIELDS[body.type].filter(
+              (f) => (body as Record<string, unknown>)[f] !== undefined,
+            ),
+          },
+        });
       });
     } catch (err) {
       throw this.mapError(err);
@@ -249,9 +279,10 @@ export class DestinationService {
     return this.get(id);
   }
 
-  async remove(id: string): Promise<void> {
+  async remove(id: string, audit: AuditFn): Promise<void> {
     await this.sql.begin(async (tx) => {
-      const [cur] = await tx`SELECT 1 FROM delivery_destinations WHERE id = ${id} FOR UPDATE`;
+      const [cur]: { name: string; type: string }[] = await tx`
+        SELECT name::text AS name, type FROM delivery_destinations WHERE id = ${id} FOR UPDATE`;
       if (!cur) throw errors.notFound("Destination not found");
       const [{ n }]: [{ n: number }] = await tx`
         SELECT count(DISTINCT schedule_id)::int AS n FROM schedule_deliveries
@@ -264,6 +295,11 @@ export class DestinationService {
         );
       await cancelPending(tx, tx`destination_id = ${id}`, "destination_removed");
       await tx`DELETE FROM delivery_destinations WHERE id = ${id}`;
+      await audit(tx, {
+        action: "destination.delete",
+        target: { type: "destination", id, name: cur.name },
+        details: { type: cur.type },
+      });
     });
   }
 
@@ -318,6 +354,7 @@ export class DestinationService {
   async test(
     id: string,
     body: z.output<typeof TestDestinationRequestSchema>,
+    audit: AuditFn,
   ): Promise<TestDestinationResponse> {
     const r = await this.row(id);
     if (!r) throw errors.notFound("Destination not found");
@@ -341,13 +378,24 @@ export class DestinationService {
       data: null,
     };
     const target = { email: body.recipient, slack: body.channel, webhook: null }[r.type] ?? null;
+    let out: TestDestinationResponse;
     try {
       await this.send(r, target, message);
-      return { ok: true, category: null, message: "The test message was sent" };
+      out = { ok: true, category: null, message: "The test message was sent" };
     } catch (err) {
       if (!(err instanceof DeliveryError)) throw err;
-      return { ok: false, category: err.category, message: err.message };
+      out = { ok: false, category: err.category, message: err.message };
     }
+    // The message is out either way, so its result is answered even if this fails.
+    await recordAuditQuietly(() =>
+      audit(this.sql, {
+        action: "destination.test",
+        outcome: out.ok ? "success" : "failure",
+        target: { type: "destination", id, name: r.name },
+        details: { type: r.type, to: target, ...(out.category && { reason: out.category }) },
+      }),
+    );
+    return out;
   }
 }
 

@@ -27,6 +27,8 @@ export const viewer: User = {
 type Handler = (req: {
   method: string;
   path: string;
+  /** The query string, when there is one. */
+  search?: string;
   body: unknown;
 }) =>
   | { status?: number; body?: unknown }
@@ -36,7 +38,7 @@ type Handler = (req: {
 
 /** Install a fake fetch that routes "METHOD /path" to handlers; records calls. */
 export function mockApi(handlers: Record<string, Handler | { status?: number; body?: unknown }>) {
-  const calls: { method: string; path: string; body: unknown }[] = [];
+  const calls: { method: string; path: string; search?: string; body: unknown }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost:8080");
     const method = (init?.method ?? "GET").toUpperCase();
@@ -46,7 +48,7 @@ export function mockApi(handlers: Record<string, Handler | { status?: number; bo
         : init?.body
           ? JSON.parse(String(init.body))
           : undefined;
-    const call = { method, path: url.pathname, body };
+    const call = { method, path: url.pathname, ...(url.search && { search: url.search }), body };
     calls.push(call);
     const h = handlers[`${method} ${url.pathname}`];
     const out = typeof h === "function" ? await h(call) : h;

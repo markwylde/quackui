@@ -3,6 +3,7 @@ import {
   ResetPasswordRequestSchema,
   UpdateUserRequestSchema,
 } from "@quackui/shared";
+import { changesOf } from "../audit/record.ts";
 import { hashPassword } from "../auth/password.ts";
 import { purgeEndedSessions, sessionPolicy } from "../auth/session.ts";
 import { toUser, type UserRow, withSsoLinks } from "../auth/users-repo.ts";
@@ -38,10 +39,19 @@ export function userRoutes(handler: Handler) {
       POST: handler({ access: "admin", body: CreateUserRequestSchema }, async (ctx, body) => {
         const hash = await hashPassword(body.password);
         try {
-          const [row]: UserRow[] = await ctx.deps.sql`
-            INSERT INTO users (email, display_name, role, password_hash, must_change_password)
-            VALUES (${body.email}, ${body.displayName}, ${body.role}, ${hash}, true) RETURNING *`;
-          return json({ user: await one(ctx, row as UserRow) }, { status: 201 });
+          const row = await ctx.deps.sql.begin(async (tx) => {
+            const [u]: UserRow[] = await tx`
+              INSERT INTO users (email, display_name, role, password_hash, must_change_password)
+              VALUES (${body.email}, ${body.displayName}, ${body.role}, ${hash}, true) RETURNING *`;
+            const created = u as UserRow;
+            await ctx.audit(tx, {
+              action: "user.create",
+              target: { type: "user", id: created.id, name: created.email },
+              details: { role: created.role, displayName: created.display_name },
+            });
+            return created;
+          });
+          return json({ user: await one(ctx, row) }, { status: 201 });
         } catch (err) {
           if (isUniqueViolation(err))
             throw errors.conflict("A user with that email already exists");
@@ -94,6 +104,16 @@ export function userRoutes(handler: Handler) {
           else if (nextRole !== cur.role) {
             await purgeEndedSessions(tx, sessionPolicy(ctx.deps.config), id);
           }
+          const changes = changesOf(
+            { role: cur.role, disabled: cur.disabled_at !== null },
+            { role: nextRole, disabled: nextDisabled },
+          );
+          if (changes)
+            await ctx.audit(tx, {
+              action: "user.update",
+              target: { type: "user", id, name: cur.email },
+              details: { changes },
+            });
           return u as UserRow;
         });
         return { user: await one(ctx, row) };
@@ -111,6 +131,10 @@ export function userRoutes(handler: Handler) {
             WHERE id = ${id} RETURNING *`;
           if (!u) throw errors.notFound("User not found");
           await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+          await ctx.audit(tx, {
+            action: "user.password_reset",
+            target: { type: "user", id, name: u.email },
+          });
           return u;
         });
         return { user: await one(ctx, row) };

@@ -1,4 +1,5 @@
 import { ChangePasswordRequestSchema, LoginRequestSchema } from "@quackui/shared";
+import { recordAudit, recordAuditQuietly } from "../audit/record.ts";
 import { errors, type Handler } from "../http.ts";
 import { dummyVerify, hashPassword, verifyPassword } from "./password.ts";
 import { beginAttempt, forgiveAttempt } from "./ratelimit.ts";
@@ -33,19 +34,53 @@ export function authRoutes(handler: Handler) {
         const ok = user?.password_hash
           ? await verifyPassword(body.password, user.password_hash)
           : await dummyVerify(body.password);
-        if (!user || !ok || user.disabled_at) throw errors.unauthorized(INVALID);
-        if (ctx.deps.config.passwordLogin === "admins" && user.role !== "admin") {
+        const allowed = ctx.deps.config.passwordLogin !== "admins" || user?.role === "admin";
+        if (!user || !ok || user.disabled_at || !allowed) {
+          // The same insert whatever the reason; the answer stands even if it fails.
+          const reason = !user
+            ? "unknown_email"
+            : !ok
+              ? "wrong_password"
+              : user.disabled_at
+                ? "disabled"
+                : "password_not_allowed";
+          await recordAuditQuietly(() =>
+            recordAudit(
+              sql,
+              { kind: "anonymous" },
+              {
+                action: "auth.sign_in",
+                outcome: "failure",
+                target: { type: "user", id: user?.id ?? null, name: email },
+                details: { method: "password", reason },
+              },
+              ctx.ip,
+            ),
+          );
           throw errors.unauthorized(INVALID);
         }
 
         await forgiveAttempt(sql, attempt);
-        const token = await createSession(sql, user.id, user.auth_epoch, {
-          userAgent: ctx.req.headers.get("user-agent"),
-          ip: ctx.ip,
-        });
-        // Signing in replaces any session this browser held.
         const previous = readSessionToken(ctx.req);
-        if (previous) await deleteSession(sql, hashToken(previous));
+        const token = await sql.begin(async (tx) => {
+          const t = await createSession(tx, user.id, user.auth_epoch, {
+            userAgent: ctx.req.headers.get("user-agent"),
+            ip: ctx.ip,
+          });
+          // Signing in replaces any session this browser held.
+          if (previous) await deleteSession(tx, hashToken(previous));
+          await recordAudit(
+            tx,
+            { kind: "user", id: user.id, name: user.display_name, email: user.email },
+            {
+              action: "auth.sign_in",
+              target: { type: "user", id: user.id, name: user.email },
+              details: { method: "password" },
+            },
+            ctx.ip,
+          );
+          return t;
+        });
         ctx.headers.append("set-cookie", sessionCookie(token, ctx.secureCookies));
         const [linked] = await withSsoLinks(sql, [user], ctx.deps.config.oidc?.issuer ?? null);
         return { user: toUser(linked ?? user) };
@@ -54,7 +89,15 @@ export function authRoutes(handler: Handler) {
 
     "/api/auth/logout": {
       POST: handler({ access: "optional", allowPasswordChangePending: true }, async (ctx) => {
-        if (ctx.user) await deleteSession(ctx.deps.sql, ctx.user.sessionId);
+        const me = ctx.user;
+        if (me)
+          await ctx.deps.sql.begin(async (tx) => {
+            await deleteSession(tx, me.sessionId);
+            await ctx.audit(tx, {
+              action: "auth.sign_out",
+              target: { type: "user", id: me.id, name: me.email },
+            });
+          });
         ctx.headers.append("set-cookie", clearSessionCookie(ctx.secureCookies));
         return undefined;
       }),
@@ -101,6 +144,10 @@ export function authRoutes(handler: Handler) {
             // End every other session; keep this one alive on the new epoch.
             await tx`DELETE FROM sessions WHERE user_id = ${me.id} AND id <> ${me.sessionId}`;
             await tx`UPDATE sessions SET auth_epoch = ${u.auth_epoch} WHERE id = ${me.sessionId}`;
+            await ctx.audit(tx, {
+              action: "auth.password_change",
+              target: { type: "user", id: me.id, name: me.email },
+            });
             return u;
           });
           const [linked] = await withSsoLinks(sql, [updated], ctx.deps.config.oidc?.issuer ?? null);

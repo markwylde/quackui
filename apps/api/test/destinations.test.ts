@@ -420,6 +420,7 @@ describe.skipIf(!hasDb)("destinations", () => {
               config: x.emailConfig({ port: 1 }),
             } as Any,
             editor.id,
+            async () => {},
           )
           .catch((e) => e);
         if (row?.type !== "email" || !secretKey) expect(saved.code).toStartWith("secret_key_");

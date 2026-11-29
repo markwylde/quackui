@@ -1,6 +1,7 @@
-import { RunStatusSchema } from "@quackui/shared";
+import { AUDIT_OUTCOMES, AuditKindSchema, RunStatusSchema } from "@quackui/shared";
 import { flushSync } from "react-dom";
 import { z } from "zod";
+import { isDay } from "@/lib/audit";
 import { commandBinding, commandsFor } from "./binding";
 import { CommandError, noInput } from "./commands";
 
@@ -11,7 +12,14 @@ type Filters = {
   folderId?: string;
   reportId?: string;
   status?: z.output<typeof RunStatusSchema> | "";
+  /** File › Audit log: its kind, result, person and days. */
+  kind?: z.output<typeof AuditKindSchema> | "";
+  outcome?: (typeof AUDIT_OUTCOMES)[number] | "";
+  actorId?: string;
+  from?: string;
+  to?: string;
 };
+const day = z.string().refine(isDay, "Use a day as YYYY-MM-DD").or(z.literal(""));
 const list = commandBinding<{
   ids: string[];
   selected: string | null;
@@ -44,6 +52,11 @@ define(
       .describe('File › Reports: show one folder\'s reports, or "" for all'),
     reportId: z.uuid().or(z.literal("")).optional(),
     status: RunStatusSchema.or(z.literal("")).optional(),
+    kind: AuditKindSchema.or(z.literal("")).optional().describe("File › Audit log"),
+    outcome: z.enum(AUDIT_OUTCOMES).or(z.literal("")).optional().describe("File › Audit log"),
+    actorId: z.uuid().or(z.literal("")).optional().describe("File › Audit log: a person"),
+    from: day.optional().describe("File › Audit log: first day, YYYY-MM-DD"),
+    to: day.optional().describe("File › Audit log: last day, YYYY-MM-DD"),
   }),
   "Filter the visible File list",
   "Current filter values",

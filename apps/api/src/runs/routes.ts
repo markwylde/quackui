@@ -351,7 +351,7 @@ export function runRoutes(handler: Handler) {
           "edit",
           "You can't change this report's schedules",
         );
-        const schedule = await ctx.deps.schedules.create(id, body, actor(ctx));
+        const schedule = await ctx.deps.schedules.create(id, body, actor(ctx), ctx.audit);
         return json({ schedule }, { status: 201 });
       }),
     },
@@ -371,13 +371,13 @@ export function runRoutes(handler: Handler) {
         await requireSchedule(ctx.deps.sql, actor(ctx), id);
         const guard = (tx: SQL) => requireSchedule(tx, actor(ctx), id);
         return {
-          schedule: await ctx.deps.schedules.update(id, body, actor(ctx), guard),
+          schedule: await ctx.deps.schedules.update(id, body, actor(ctx), ctx.audit, guard),
         };
       }),
       DELETE: handler({ access: "editor" }, async (ctx) => {
         const id = idParam(ctx.params, "Schedule");
         await requireSchedule(ctx.deps.sql, actor(ctx), id);
-        await ctx.deps.schedules.remove(id, (tx) => requireSchedule(tx, actor(ctx), id));
+        await ctx.deps.schedules.remove(id, ctx.audit, (tx) => requireSchedule(tx, actor(ctx), id));
       }),
     },
   };

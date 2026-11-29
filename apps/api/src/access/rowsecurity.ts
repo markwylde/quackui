@@ -94,7 +94,7 @@ export async function guardRules(
   next: ModelDefinition,
   confirm: string[],
   userId: string | null,
-) {
+): Promise<boolean> {
   const rules = await rulesOf(tx, modelId);
   const removed = new Map<string, Set<string>>();
   const changed = new Map<string, Set<string>>();
@@ -152,6 +152,7 @@ export async function guardRules(
     }
   }
   if (rebound) await bumpRevision(tx, modelId, userId);
+  return rebound;
 }
 
 /** On model save: open tables the new version no longer has as dimensions drop out (D5). */
@@ -160,14 +161,15 @@ export async function pruneOpenTables(
   modelId: string,
   next: ModelDefinition,
   userId: string | null,
-) {
+): Promise<string[]> {
   const before = await rowSettings(tx, modelId);
   const dims = new Set(next.tables.filter((t) => t.role === "dimension").map((t) => refKey(t.ref)));
   const kept = before.openTables.filter((k) => dims.has(k));
-  if (kept.length === before.openTables.length) return;
+  if (kept.length === before.openTables.length) return [];
   await bumpRevision(tx, modelId, userId);
   await tx`UPDATE model_row_security SET open_tables = ${JSON.stringify(kept)}::jsonb
     WHERE model_id = ${modelId}`;
+  return before.openTables.filter((k) => !dims.has(k));
 }
 
 type OverlapRow = {
@@ -251,16 +253,16 @@ const overlapKey = (o: {
 /**
  * After applying a change inside `tx` (holding `lockRowSecurity`): refuse with 409
  * `row_security_overlap` while any overlap involving the model is unacknowledged and not in
- * `ack`; otherwise record the acknowledgements sent.
+ * `ack`; otherwise record the acknowledgements sent and return them.
  */
 export async function guardOverlaps(
   tx: SQL,
   modelId: string,
   ack: AcknowledgeOverlap | undefined,
   userId: string | null,
-) {
+): Promise<Overlap[]> {
   const pending = (await overlapsOf(tx, modelId)).filter((o) => !o.acknowledgedAt);
-  if (!pending.length) return;
+  if (!pending.length) return [];
   const sent = new Set((ack ?? []).map(overlapKey));
   const missing = pending.filter((o) => !sent.has(overlapKey(o)));
   if (missing.length)
@@ -276,4 +278,16 @@ export async function guardOverlaps(
         table_name, by_user)
       VALUES (${o.securedModelId}, ${o.otherModelId}, ${o.sourceId}, ${o.schema}, ${o.table}, ${userId})
       ON CONFLICT DO NOTHING`;
+  return pending;
 }
+
+/** Audit details of the overlaps a save acknowledged: the other model and the shared table. */
+export const overlapDetails = (modelId: string, acked: Overlap[]) =>
+  acked.length
+    ? {
+        acknowledgedOverlaps: acked.map((o) => ({
+          model: o.securedModelId === modelId ? o.otherModelName : o.securedModelName,
+          table: `${o.sourceName}.${o.schema}.${o.table}`,
+        })),
+      }
+    : {};

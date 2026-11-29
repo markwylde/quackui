@@ -20,6 +20,12 @@ import type { SQL } from "bun";
 import type { PgBoss } from "pg-boss";
 import type { z } from "zod";
 import { type Actor, loadActor } from "../access/index.ts";
+import {
+  type AuditActor,
+  type AuditFn,
+  recordAudit,
+  recordAuditContained,
+} from "../audit/record.ts";
 import type { Config } from "../config.ts";
 import type { ExportFile, ExportService } from "../export/service.ts";
 import { errors, HttpError } from "../http.ts";
@@ -77,6 +83,66 @@ const COLUMNS = (sql: SQL) => sql`
 const sameDecision = (a: Decision, b: Decision) =>
   a.kind === b.kind && ("reason" in a ? a.reason : null) === ("reason" in b ? b.reason : null);
 
+type AuditedDelivery = {
+  run_id: string;
+  report_name: string;
+  trigger: string;
+  schedule_name: string | null;
+  destination_name: string;
+  destination_type: string;
+  target: string | null;
+  sender_id: string | null;
+  sender_name: string | null;
+  sender_email: string | null;
+};
+
+async function auditedDelivery(tx: SQL, id: string): Promise<AuditedDelivery | null> {
+  const [r]: AuditedDelivery[] = await tx`
+    SELECT d.run_id, r.report_name, d.trigger, d.schedule_name, d.destination_name,
+      d.destination_type, d.target, d.sender_id, d.sender_name, u.email::text AS sender_email
+    FROM deliveries d JOIN report_runs r ON r.id = d.run_id
+    LEFT JOIN users u ON u.id = d.sender_id WHERE d.id = ${id}`;
+  return r ?? null;
+}
+
+const deliveryDetails = (id: string, r: AuditedDelivery | null) => ({
+  deliveryId: id,
+  destination: r?.destination_name,
+  destinationType: r?.destination_type,
+  to: r?.target,
+  trigger: r?.trigger,
+  ...(r?.schedule_name && { schedule: r.schedule_name }),
+});
+
+/**
+ * Records a delivery's final state with it. The message may be out already, so a failure here
+ * must not undo the state (that would send it again): it is logged instead.
+ */
+const recordResult = (
+  tx: SQL,
+  id: string,
+  outcome: "delivered" | "failed",
+  reason: string | null,
+  mode: string | null,
+) =>
+  recordAuditContained(tx, async () => {
+    const r = await auditedDelivery(tx, id);
+    const actor: AuditActor =
+      r?.trigger === "manual" && r.sender_id
+        ? { kind: "user", id: r.sender_id, name: r.sender_name, email: r.sender_email }
+        : { kind: "system", name: "Scheduler" };
+    await recordAudit(tx, actor, {
+      action: "delivery.result",
+      outcome: outcome === "delivered" ? "success" : "failure",
+      target: { type: "run", id: r?.run_id, name: r?.report_name },
+      details: {
+        ...deliveryDetails(id, r),
+        ...(mode && { mode }),
+        ...(reason && { reason }),
+      },
+    });
+  });
+
 export class DeliveryService {
   boss: Pick<PgBoss, "send" | "getJobById"> | null = null;
   /** Waits between attempts, in milliseconds. */
@@ -119,13 +185,16 @@ export class DeliveryService {
         const mode = dec && dec.kind !== "cancel" ? dec.kind : null;
         // A message that went out is delivered even if its delivery was edited meanwhile.
         const from = outcome === "delivered" ? ["pending", "cancelled"] : ["pending"];
-        await tx`
+        const changed = await tx`
           UPDATE deliveries SET status = ${outcome}, reason = ${reason}, finished_at = now(),
             next_attempt_at = NULL, mode = ${mode},
             mode_reason = ${dec?.kind === "link_only" ? dec.reason : null},
             omitted = ${JSON.stringify(extra.omitted ?? [])}::jsonb
           WHERE id = ${deliveryId} AND status IN ${tx(from)}
-            AND (${outcome}::text = 'delivered' OR job_id IS NOT DISTINCT FROM ${d.job_id}::text)`;
+            AND (${outcome}::text = 'delivered' OR job_id IS NOT DISTINCT FROM ${d.job_id}::text)
+          RETURNING id`;
+        if (changed.length && outcome !== "cancelled")
+          await recordResult(tx, deliveryId, outcome, reason, mode);
       });
     try {
       const out = await this.attempt(d);
@@ -418,11 +487,12 @@ export class DeliveryService {
     runId: string,
     body: z.output<typeof SendRunRequestSchema>,
     sender: { id: string; name: string },
+    audit: AuditFn,
   ): Promise<void> {
     const boss = this.boss;
     if (!boss) throw new HttpError(503, "jobs_unavailable", "Sending isn't available yet");
-    const [run]: { status: string; definition: unknown }[] = await this.sql`
-      SELECT status, definition FROM report_runs WHERE id = ${runId}`;
+    const [run]: { status: string; definition: unknown; report_name: string }[] = await this.sql`
+      SELECT status, definition, report_name FROM report_runs WHERE id = ${runId}`;
     if (!run) throw errors.notFound("Run not found");
     if (run.status !== "succeeded" && run.status !== "partial")
       throw new HttpError(409, "run_not_sendable", "Only a run with results can be sent");
@@ -454,11 +524,20 @@ export class DeliveryService {
         status: "pending",
         reason: null,
       });
+      await audit(tx, {
+        action: "delivery.send",
+        target: { type: "run", id: runId, name: run.report_name },
+        details: {
+          destination: destination.name,
+          destinationType: destination.type,
+          to: destination.type === "email" ? delivery.recipients : delivery.channel,
+        },
+      });
     });
   }
 
   /** Queues a failed delivery again; every check runs again at the attempt. */
-  async retry(deliveryId: string): Promise<void> {
+  async retry(deliveryId: string, audit: AuditFn): Promise<void> {
     const boss = this.boss;
     if (!boss) throw new HttpError(503, "jobs_unavailable", "Sending isn't available yet");
     await this.sql.begin(async (tx) => {
@@ -468,6 +547,12 @@ export class DeliveryService {
         WHERE id = ${deliveryId} AND status = 'failed' RETURNING id`;
       if (!row) throw new HttpError(409, "not_failed", "Only a failed delivery can be sent again");
       await queueDelivery(tx, boss, deliveryId);
+      const r = await auditedDelivery(tx, deliveryId);
+      await audit(tx, {
+        action: "delivery.retry",
+        target: { type: "run", id: r?.run_id, name: r?.report_name },
+        details: deliveryDetails(deliveryId, r),
+      });
     });
   }
 
@@ -547,10 +632,11 @@ export class DeliveryService {
         if (!row) return;
         await tx`UPDATE delivery_attempts SET outcome = 'retry', error = 'interrupted'
           WHERE delivery_id = ${d.id} AND outcome = 'sending'`;
-        if (d.tries >= MAX_ATTEMPTS)
+        if (d.tries >= MAX_ATTEMPTS) {
           await tx`UPDATE deliveries SET status = 'failed', reason = 'interrupted',
             next_attempt_at = NULL, finished_at = now() WHERE id = ${d.id}`;
-        else await queueDelivery(tx, boss, d.id, Math.max(0, d.wait_ms ?? 0));
+          await recordResult(tx, d.id, "failed", "interrupted", null);
+        } else await queueDelivery(tx, boss, d.id, Math.max(0, d.wait_ms ?? 0));
         n++;
       });
     }
