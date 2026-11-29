@@ -100,4 +100,29 @@ describe("File › Users", () => {
       "at least one active admin",
     );
   });
+
+  test("a reset shows that the password must be changed", async () => {
+    let target = { ...viewer };
+    const calls = mockApi({
+      "GET /api/auth/me": { body: { user: admin } },
+      "GET /api/health": healthReady,
+      "GET /api/users": () => ({ body: { users: [admin, target] } }),
+      [`POST /api/users/${viewer.id}/password`]: () => {
+        target = { ...target, mustChangePassword: true };
+        return { body: { user: target } };
+      },
+    });
+    renderApp(`/admin/users?selected=${viewer.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Reset password" }));
+    expect(screen.queryByText(/have to choose a new password/)).toBeNull();
+    const dialog = await screen.findByRole("dialog", { name: "Reset password" });
+    expect(dialog.textContent).toContain("must choose a new password");
+    await user.type(within(dialog).getByLabelText("New password"), "temporary-one");
+    await user.click(within(dialog).getByRole("button", { name: "Reset password" }));
+    expect(await screen.findByText(/have to choose a new password/)).toBeTruthy();
+    expect(calls.find((c) => c.path.endsWith("/password"))?.body).toEqual({
+      password: "temporary-one",
+    });
+  });
 });
