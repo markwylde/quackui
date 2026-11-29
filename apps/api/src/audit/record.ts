@@ -85,7 +85,7 @@ export async function recordAudit(
       target_type, target_id, target_name, ip, details)
     VALUES (${actor.kind}, ${user?.id ?? null}, ${text(name)}, ${text(user?.email)}, ${entry.action},
       ${entry.outcome ?? "success"}, ${entry.target?.type ?? null}, ${text(entry.target?.id)},
-      ${text(entry.target?.name)}, ${text(ip)},
+      ${text(entry.target?.name)}, ${text(ip?.replace(/^::ffff:(?=\d+\.)/i, ""))},
       ${JSON.stringify(boundedDetails(entry.details))}::text::jsonb)`;
 }
 

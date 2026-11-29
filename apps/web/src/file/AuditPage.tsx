@@ -151,7 +151,7 @@ export function AuditPage() {
     {
       key: "at",
       label: "When",
-      width: "minmax(0,0.9fr)",
+      width: "132px",
       render: (e) => (
         <span className="truncate" title={dateTime(e.at)}>
           {when(e.at)}
