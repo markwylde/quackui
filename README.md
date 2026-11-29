@@ -26,6 +26,10 @@ away.
 
 Put your own `.duckdb` files in `./data`. Settings are in [`.env.example`](.env.example).
 
+The web service sends a Content Security Policy, `X-Content-Type-Options: nosniff` and
+`Referrer-Policy: same-origin` with every response it serves or proxies. Scripts come only from
+QuackUI itself, and no site, including your own, can show QuackUI in a frame.
+
 ### Behind a reverse proxy
 
 Set `QUACKUI_PUBLIC_URL` to the address browsers use, and `QUACKUI_TRUSTED_PROXIES` to the proxy's
