@@ -17,7 +17,7 @@ export function readTheme(): ThemeChoice {
   }
 }
 
-/** Puts the class for a choice on <html>. Mirrors the pre-paint script in index.html. */
+/** Puts the class for a choice on <html>. Mirrors the pre-paint script, public/theme.js. */
 export function applyTheme(choice: ThemeChoice) {
   const dark = choice === "dark" || (choice === "system" && !!media()?.matches);
   document.documentElement.classList.toggle("dark", dark);

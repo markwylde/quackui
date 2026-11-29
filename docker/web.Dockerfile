@@ -24,12 +24,12 @@ COPY packages/query packages/query
 COPY packages/report packages/report
 COPY packages/export packages/export
 COPY apps/web apps/web
-RUN cd apps/web && bun run build && chmod -R a+rX dist server.ts forwarded.ts
+RUN cd apps/web && bun run build && chmod -R a+rX dist server.ts forwarded.ts headers.ts
 
 FROM oven/bun:1-debian
 WORKDIR /app
 COPY --from=build /app/apps/web/dist ./dist
-COPY --from=build /app/apps/web/server.ts /app/apps/web/forwarded.ts ./
+COPY --from=build /app/apps/web/server.ts /app/apps/web/forwarded.ts /app/apps/web/headers.ts ./
 ENV NODE_ENV=production PORT=8080 STATIC_DIR=/app/dist API_URL=http://api:3000
 USER bun
 EXPOSE 8080

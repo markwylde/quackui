@@ -5,6 +5,7 @@
  */
 import { normalize, resolve, sep } from "node:path";
 import { FORWARDING_HEADERS, forwardingHeaders } from "./forwarded.ts";
+import { withSecurityHeaders } from "./headers.ts";
 
 const HOP_BY_HOP = [
   "connection",
@@ -131,26 +132,34 @@ export function createWebServer(opts: WebServerOptions) {
     });
   }
 
+  async function respond(req: Request, server: Bun.Server<undefined>): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+      // Batch queries and exports can be quiet for longer than Bun's 10 s idle timeout.
+      const long = longRouteTimeout(req.method, url.pathname, opts);
+      if (long !== null) server.timeout(req, 0);
+      return proxy(req, server.requestIP(req)?.address ?? "unknown", long);
+    }
+    if (url.pathname === "/healthz") return new Response("ok");
+    if (req.method !== "GET" && req.method !== "HEAD")
+      return new Response("Method Not Allowed", { status: 405 });
+    const file = await serveStatic(url.pathname);
+    if (file) return file;
+    // Missing build assets are real 404s; everything else is a client-side route.
+    if (url.pathname.startsWith("/assets/")) return new Response("Not Found", { status: 404 });
+    return index();
+  }
+
   return Bun.serve({
     port: opts.port ?? 8080,
     hostname: opts.hostname,
     maxRequestBodySize: opts.maxRequestBodySize ?? maxBodyFromEnv({}),
     async fetch(req, server) {
-      const url = new URL(req.url);
-      if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-        // Batch queries and exports can be quiet for longer than Bun's 10 s idle timeout.
-        const long = longRouteTimeout(req.method, url.pathname, opts);
-        if (long !== null) server.timeout(req, 0);
-        return proxy(req, server.requestIP(req)?.address ?? "unknown", long);
-      }
-      if (url.pathname === "/healthz") return new Response("ok");
-      if (req.method !== "GET" && req.method !== "HEAD")
-        return new Response("Method Not Allowed", { status: 405 });
-      const file = await serveStatic(url.pathname);
-      if (file) return file;
-      // Missing build assets are real 404s; everything else is a client-side route.
-      if (url.pathname.startsWith("/assets/")) return new Response("Not Found", { status: 404 });
-      return index();
+      return withSecurityHeaders(await respond(req, server));
+    },
+    error(e) {
+      console.error(e);
+      return withSecurityHeaders(new Response("Internal Server Error", { status: 500 }));
     },
   });
 }
