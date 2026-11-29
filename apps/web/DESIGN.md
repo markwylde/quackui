@@ -361,7 +361,7 @@ Flat by default. Depth is carried by tone steps (canvas below surface, chrome fo
 
 ## Shapes
 
-Square. Tailwind's radius scale is pinned so `rounded-sm`, `-md` and `-lg` all resolve to 2px (`-xs` 1px, `-xl` 3px, `-2xl` 4px); window chrome (title bar, ribbon, tabs, File menu, grid, panes, status bar) has no radius at all. Every edge is a 1px rule. Circles appear only for the avatar, status dots (7 to 8px) and the unsaved dot. The logo keeps its own rounded mark.
+Square. Tailwind's radius scale is pinned so `rounded-sm`, `-md` and `-lg` all resolve to 2px (`-xs` 1px, `-xl` 3px, `-2xl` 4px); window chrome (title bar, ribbon, tabs, File menu, grid, panes, status bar) has no radius at all. Every edge is a 1px rule. Circles appear only for the avatar, status dots (7 to 8px) and the unsaved dot. The logo keeps its own rounded tile (`logo.svg`, used for the favicon and on light grounds); the title bar uses the bare mark (`logo-mark.svg`).
 
 ## Components
 
