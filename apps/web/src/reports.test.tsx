@@ -395,6 +395,41 @@ describe("Report builder", () => {
       name: string;
     };
 
+  test("each block is its own layer, with the drag message above them all", async () => {
+    api(editor, {
+      blocks: [
+        {
+          id: "n",
+          type: "text",
+          markdown: "A note",
+          layout: { x: 80, y: 160, w: 320, h: 160 },
+        },
+        {
+          id: "t",
+          type: "table",
+          title: "Cats",
+          columns: ["d:cat"],
+          layout: { x: 120, y: 184, w: 320, h: 200 },
+        },
+      ],
+    } as ReportDefinitionInput);
+    renderApp(`/reports/${REPORT}/edit`);
+    const page = await screen.findByTestId("report-page");
+    const note = await screen.findByRole("group", { name: /\(text\)$/ });
+    for (const b of [note, block("Cats (table)")])
+      expect(b.classList.contains("isolate")).toBe(true);
+
+    at(createEvent.dragOver, note, drag("dimension", "d:cat"), 60, 70);
+    const message = within(page).getByText(/don’t take fields/);
+    expect(message.getAttribute("role")).toBe("status");
+    expect(message.closest("[data-block-id]")).toBeNull();
+    expect(message.classList.contains("pointer-events-none")).toBe(true);
+    // The pointer's place in the block, on the page.
+    expect([message.style.left, message.style.top]).toEqual(["140px", "222px"]);
+    fireEvent.dragLeave(note);
+    expect(within(page).queryByText(/don’t take fields/)).toBeNull();
+  });
+
   test("dropping a field on empty page space makes a table there; drops on it add columns", async () => {
     const calls = api(editor, empty, {
       [`PUT /api/reports/${REPORT}`]: ({ body }: { body: unknown }) => ({
@@ -504,7 +539,7 @@ describe("Report builder", () => {
     // An empty crosstab offers pads for its empty roles.
     const rows = within(x).getByText("Drop rows here");
     fireEvent.dragOver(rows, { dataTransfer: drag("measure", "m:qty") });
-    expect(within(x).getByText("Rows take dimensions; Quantity is a measure")).toBeTruthy();
+    expect(screen.getByText("Rows take dimensions; Quantity is a measure")).toBeTruthy();
     fireEvent.drop(rows, { dataTransfer: drag("measure", "m:qty") });
     expect(await screen.findByText("Rows take dimensions; Quantity is a measure")).toBeTruthy();
     // A hierarchy adds its top level.
@@ -1043,7 +1078,7 @@ describe("Report builder", () => {
     const year = within(t).getByRole("columnheader", { name: "Year" });
     fireEvent.pointerDown(year, { button: 0, clientX: 250, clientY: 10 });
     fireEvent.pointerMove(window, { clientX: 900, clientY: 600 });
-    expect(within(t).getByText("Remove Year")).toBeTruthy();
+    expect(screen.getByText("Remove Year")).toBeTruthy();
     fireEvent.pointerUp(window, { clientX: 900, clientY: 600 });
     await waitFor(() => expect(headerText(t)).toBe("Category|Quantity"));
   });
@@ -1693,6 +1728,7 @@ describe("Report viewer", () => {
       const right = await screen.findByRole("region", { name: "Right" });
       const slot = right.parentElement as HTMLElement;
       expect([slot.style.left, slot.style.width]).toEqual(["568px", "552px"]);
+      expect(slot.classList.contains("isolate")).toBe(true);
       const page = slot.parentElement as HTMLElement;
       expect(page.dataset.scale).toBe("0.5");
       expect((page.parentElement as HTMLElement).style.width).toBe("560px");
@@ -1707,12 +1743,21 @@ describe("Report viewer", () => {
       api(viewer, sideBySide("grid"));
       renderApp(`/reports/${REPORT}`);
       await screen.findByRole("region", { name: "Right" });
-      expect(document.querySelector("[data-layout=stack]")).toBeTruthy();
+      const stack = document.querySelector("[data-layout=stack]") as HTMLElement;
+      for (const child of stack.children) expect(child.classList.contains("isolate")).toBe(true);
       const names = screen
         .getAllByRole("region")
         .map((r) => r.getAttribute("aria-label"))
         .filter((n) => n === "Left" || n === "Right");
       expect(names).toEqual(["Left", "Right"]);
+      cleanup();
+
+      window.matchMedia = original;
+      api(viewer, sideBySide("grid"));
+      renderApp(`/reports/${REPORT}`);
+      const wide = (await screen.findByRole("region", { name: "Right" })).parentElement;
+      expect(wide?.style.gridColumn).toBe("7 / span 6");
+      expect(wide?.classList.contains("isolate")).toBe(true);
     } finally {
       window.matchMedia = original;
       if (width) Object.defineProperty(HTMLElement.prototype, "clientWidth", width);
