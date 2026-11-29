@@ -43,7 +43,7 @@ export const TOKEN_ROUTES: Record<string, TokenScope | "any"> = {
   "POST /api/schedules/preview": "runs:read",
   "PUT /api/schedules/:id": "runs:write",
   "DELETE /api/schedules/:id": "runs:write",
-  // Editors choose destinations when they schedule.
+  // Editors choose destinations when they schedule; settings also need admin:read (the handler).
   "GET /api/destinations": "runs:read",
 
   "GET /api/models": "models:read",

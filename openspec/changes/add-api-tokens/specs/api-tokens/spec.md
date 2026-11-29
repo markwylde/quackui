@@ -85,6 +85,10 @@ A token with scopes SHALL be accepted only by endpoints whose scope it holds, an
 - **WHEN** a token with only `runs:write` starts, reads and cancels a run
 - **THEN** all succeed, and listing models answers 403
 
+#### Scenario: Destination settings
+- **WHEN** an admin's token with only `runs:read` lists destinations
+- **THEN** it receives what an editor would, without their settings
+
 #### Scenario: Whoami
 - **WHEN** a token with any scope reads the current user
 - **THEN** it receives its owner

@@ -40,8 +40,9 @@ export type TokenAuth = { user: SessionUser; scopes: TokenScope[] | null };
  * front of QuackUI and is ignored.
  */
 export function readApiToken(req: Request): string | null {
-  const m = /^bearer +(\S+) *$/i.exec(req.headers.get("authorization") ?? "");
-  return m?.[1]?.startsWith(TOKEN_PREFIX) ? m[1] : null;
+  const m = /^bearer\s+(.*)$/i.exec(req.headers.get("authorization") ?? "");
+  // Whatever follows the prefix: a malformed token is refused, never ignored for the cookie.
+  return m?.[1]?.startsWith(TOKEN_PREFIX) ? m[1].trimEnd() : null;
 }
 
 /** The live owner of a presented token; null when it is unknown, expired, revoked or ownerless. */
@@ -61,7 +62,9 @@ export async function tokenResolver(ctx: Ctx, token: string): Promise<TokenAuth 
       AND t.auth_epoch = u.auth_epoch
       AND u.disabled_at IS NULL`;
   if (!row) return null;
-  if (row.stale) await sql`UPDATE api_tokens SET last_used_at = now() WHERE id = ${row.token_id}`;
+  if (row.stale)
+    await sql`UPDATE api_tokens SET last_used_at = now() WHERE id = ${row.token_id}
+      AND (last_used_at IS NULL OR last_used_at < now() - make_interval(mins => ${TOUCH_MINUTES}))`;
   const scopes = row.token_scopes ? (JSON.parse(row.token_scopes) as TokenScope[]) : null;
   // A pending password change concerns password sessions only.
   return { user: { ...toUser(row), mustChangePassword: false, sessionId: null }, scopes };

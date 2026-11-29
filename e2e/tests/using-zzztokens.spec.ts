@@ -52,9 +52,13 @@ test("a token made in Account calls the API until it is revoked", async ({
   expect(
     (await script.post("/api/tokens", { data: { name: "x", expiresInDays: 1 } })).status(),
   ).toBe(403);
-  const made = await script.post("/api/folders", { data: { name: "From a script" } });
-  // Where an editor may put a folder is the access rules' business; the origin check isn't in the way.
-  expect((await made.json()).error?.message ?? "").not.toContain("Cross-origin");
+  const { folders } = await (await script.get("/api/folders")).json();
+  const mine = folders.find((f: { kind: string }) => f.kind === "private");
+  const made = await script.post("/api/folders", {
+    data: { name: "From a script", parentId: mine.id },
+  });
+  expect(made.status()).toBe(201);
+  expect((await script.delete(`/api/folders/${(await made.json()).folder.id}`)).status()).toBe(204);
 
   await page.reload();
   await expect(panel(page).getByRole("listitem")).toContainText("last used");

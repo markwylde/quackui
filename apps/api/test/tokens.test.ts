@@ -17,6 +17,7 @@ describe("token parsing and scopes", () => {
     expect(readApiToken(authorized("bearer  quackui_pat_abc"))).toBe("quackui_pat_abc");
     expect(readApiToken(authorized("Bearer eyJhbGciOi.x.y"))).toBeNull();
     expect(readApiToken(authorized("Basic dTpw"))).toBeNull();
+    expect(readApiToken(authorized("Bearer quackui_pat_a b"))).toBe("quackui_pat_a b");
     expect(readApiToken(new Request("http://x/"))).toBeNull();
   });
 
@@ -158,12 +159,11 @@ describe.skipIf(!hasDb)("API tokens", () => {
       ["/api/auth/me", "GET"],
       ["/api/auth/logout", "POST"],
     ] as const) {
-      const res = await app.req(path, {
-        method,
-        cookie: me.cookie,
-        headers: { authorization: "Bearer quackui_pat_nope" },
-      });
-      expect([path, res.status]).toEqual([path, 401]);
+      for (const bad of ["quackui_pat_nope", "quackui_pat_nope junk", "quackui_pat_"]) {
+        const headers = { authorization: `Bearer ${bad}` };
+        const res = await app.req(path, { method, cookie: me.cookie, headers });
+        expect([path, bad, res.status]).toEqual([path, bad, 401]);
+      }
     }
     expect((await app.req("/api/auth/me", { cookie: me.cookie })).status).toBe(200);
   });

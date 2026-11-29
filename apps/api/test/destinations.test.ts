@@ -199,6 +199,21 @@ describe.skipIf(!hasDb)("destinations", () => {
     });
   });
 
+  test("an admin's API token sees settings only with the admin scope", async () => {
+    const d = await made(email());
+    const a = await x.user("admin");
+    const seen = async (scopes: string[]) => {
+      const json = { name: "t", expiresInDays: 1, scopes };
+      const { secret } = await readJson(await x.req("/api/tokens", { json, cookie: a.cookie }));
+      const headers = { authorization: `Bearer ${secret}` };
+      return JSON.stringify(await readJson(await x.req("/api/destinations", { headers })));
+    };
+    const limited = await seen(["runs:read"]);
+    expect(limited).toContain(d.id);
+    expect(limited).not.toContain("corp.example");
+    expect(await seen(["runs:read", "admin:read"])).toContain("corp.example");
+  });
+
   test("a saved Slack token and webhook address are never read back", async () => {
     const { destinations } = await list();
     const chat = destinations.find((d: Any) => d.id === x.chat);

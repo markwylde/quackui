@@ -17,7 +17,7 @@ import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
-import { TOKENS_KEY, userTokensKey } from "@/lib/keys";
+import { tokensKey, userTokensKey } from "@/lib/keys";
 import { useShell } from "@/shell/context";
 import { PreviewSection } from "@/shell/ListPreview";
 import { FormPanel } from "./parts";
@@ -89,11 +89,12 @@ function TokenRows({
 export function ApiTokensPanel() {
   const qc = useQueryClient();
   const { user } = useShell();
-  const tokens = useQuery({ queryKey: TOKENS_KEY, queryFn: api.listTokens });
+  const key = tokensKey(user.id);
+  const tokens = useQuery({ queryKey: key, queryFn: api.listTokens });
   const [creating, setCreating] = useState(false);
   const revoke = useMutation({
     mutationFn: (t: ApiToken) => api.revokeToken(t.id),
-    onSettled: () => qc.invalidateQueries({ queryKey: TOKENS_KEY }),
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
   return (
     <FormPanel title="API tokens">
@@ -124,6 +125,7 @@ export function ApiTokensPanel() {
 
 function CreateTokenDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
+  const { user } = useShell();
   const [name, setName] = useState("");
   const [days, setDays] = useState(TOKEN_DEFAULT_DAYS);
   const [limited, setLimited] = useState(false);
@@ -140,7 +142,7 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
     try {
       const body = { name, expiresInDays: days, scopes: limited ? scopes : null };
       setSecret((await api.createToken(body)).secret);
-      await qc.invalidateQueries({ queryKey: TOKENS_KEY });
+      void qc.invalidateQueries({ queryKey: tokensKey(user.id) });
     } catch (err) {
       setError(message(err));
     } finally {
@@ -150,7 +152,8 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
 
   if (secret !== null) return <NewTokenDialog secret={secret} name={name} onClose={onClose} />;
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Create API token">
+    // Not closable while creating: the token would exist without ever being shown.
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()} title="Create API token">
       <form onSubmit={onSubmit} className="flex flex-col gap-3.5">
         {error && <Alert>{error}</Alert>}
         <Field label="Name" id="token-name" hint="What will use it, such as “Nightly export”.">
@@ -210,7 +213,7 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
           )}
         </fieldset>
         <DialogActions>
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" disabled={busy || (limited && scopes.length === 0)}>
@@ -320,7 +323,7 @@ export function UserTokens({ user }: { user: User }) {
     mutationFn: (t: ApiToken) => api.revokeUserToken(user.id, t.id),
     onSettled: async () => {
       await qc.invalidateQueries({ queryKey: key });
-      await qc.invalidateQueries({ queryKey: TOKENS_KEY });
+      await qc.invalidateQueries({ queryKey: tokensKey(user.id) });
     },
   });
   return (

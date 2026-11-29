@@ -89,6 +89,8 @@ export type Ctx = {
   publicOrigin: string;
   secureCookies: boolean;
   user: SessionUser | null;
+  /** The scopes of the API token used; null for a session or an unlimited token. */
+  tokenScopes: TokenScope[] | null;
   /** Headers to attach to the response (e.g. Set-Cookie). */
   headers: Headers;
 };
@@ -207,6 +209,7 @@ export function makeHandler(
         publicOrigin,
         secureCookies: publicOrigin.startsWith("https:"),
         user: null,
+        tokenScopes: null,
         headers: new Headers(),
       };
       let res: Response;
@@ -221,6 +224,7 @@ export function makeHandler(
           if (route.tokenScope !== "any" && !scopeAllows(auth.scopes, route.tokenScope))
             throw errors.forbidden(`This API token needs the ${route.tokenScope} scope`);
           ctx.user = auth.user;
+          ctx.tokenScopes = auth.scopes;
         } else checkOrigin(req, publicOrigin);
         if (opts.access !== "public") {
           if (token === null) ctx.user = await sessionResolver(ctx);

@@ -225,13 +225,13 @@ curl -H "Authorization: Bearer $QUACKUI_TOKEN" https://bi.example.com/api/report
 - A token acts as its owner, with the role, groups and row security they have at each request.
 - It can be limited to scopes. A `write` scope includes the `read` scope of its area.
 
-| Scope | Covers |
-| --- | --- |
-| `reports:read`, `reports:write` | Reports, folders and images |
-| `data:read` | Querying models and exporting reports |
-| `runs:read`, `runs:write` | Runs and their exports, schedules and deliveries |
-| `models:read`, `models:write` | Models and sources |
-| `admin:read`, `admin:write` | Groups, permissions, row security, destinations, and listing users |
+| Scope                           | Covers                                                             |
+| ------------------------------- | ------------------------------------------------------------------ |
+| `reports:read`, `reports:write` | Reports, folders and images                                        |
+| `data:read`                     | Querying models and exporting reports                              |
+| `runs:read`, `runs:write`       | Runs and their exports, schedules and deliveries                   |
+| `models:read`, `models:write`   | Models and sources                                                 |
+| `admin:read`, `admin:write`     | Groups, permissions, row security, destinations, and listing users |
 
 - No token can manage tokens, passwords, single sign-on links or user accounts. `GET /api/auth/me`
   works with any token.

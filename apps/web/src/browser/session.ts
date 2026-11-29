@@ -12,7 +12,7 @@ import { useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 import { ME_KEY, useMe } from "@/auth";
 import { ApiError, api, ssoStartUrl } from "@/lib/api";
-import { TOKENS_KEY, USERS_KEY, userTokensKey } from "@/lib/keys";
+import { tokensKey, USERS_KEY, userTokensKey } from "@/lib/keys";
 import { commandBinding, commandsFor } from "./binding";
 import { available, CommandError, noInput, unavailable } from "./commands";
 
@@ -227,9 +227,9 @@ define(
   "No value",
   "Scripts using the token stop working at once",
   { tokenId: userId },
-  async ({ qc }, { tokenId }) => {
+  async ({ qc, user }, { tokenId }) => {
     await api.revokeToken(tokenId);
-    await qc.invalidateQueries({ queryKey: TOKENS_KEY });
+    if (user) await qc.invalidateQueries({ queryKey: tokensKey(user.id) });
   },
   viewer,
 );
@@ -253,8 +253,7 @@ define(
   async ({ qc }, input) => {
     await api.revokeUserToken(input.userId, input.tokenId);
     await qc.invalidateQueries({ queryKey: userTokensKey(input.userId) });
-    if (qc.getQueryData<User>(ME_KEY)?.id === input.userId)
-      await qc.invalidateQueries({ queryKey: TOKENS_KEY });
+    await qc.invalidateQueries({ queryKey: tokensKey(input.userId) });
   },
   admin,
 );

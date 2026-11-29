@@ -94,6 +94,30 @@ describe("File › Account API tokens", () => {
     expect(stored).not.toContain(SECRET);
   });
 
+  test("can't be dismissed while creating, so a token is never made unseen", async () => {
+    let finish: (v: object) => void = () => {};
+    const reply = new Promise<object>((resolve) => {
+      finish = resolve;
+    });
+    mockApi({
+      "GET /api/auth/me": { body: { user: viewer } },
+      "GET /api/health": healthReady,
+      "GET /api/tokens": { body: { tokens: [] } },
+      "POST /api/tokens": () => reply,
+    });
+    renderApp("/account");
+    const user = userEvent.setup();
+    await user.click(within(await panel()).getByRole("button", { name: "Create token" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "CI");
+    await user.click(within(dialog).getByRole("button", { name: "Create token" }));
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    finish({ status: 201, body: { token: base, secret: SECRET } });
+    expect(await screen.findByDisplayValue(SECRET)).toBeTruthy();
+  });
+
   test("a refusal is shown in the dialog", async () => {
     mockApi({
       "GET /api/auth/me": { body: { user: viewer } },
