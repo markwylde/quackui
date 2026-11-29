@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Search } from "lucide-react";
 import { Link } from "react-router";
 import { api } from "@/lib/api";
-import logo from "@/logo.svg";
+import logo from "@/logo-mark.svg";
 import { useShell } from "./context";
 import { useHostRef } from "./slots";
 
@@ -28,7 +28,7 @@ export function TitleBar({ workspace }: { workspace: boolean }) {
           aria-label="QuackUI home"
           className="flex items-center gap-2 text-[13px] font-bold text-title-fg"
         >
-          <img src={logo} alt="" className="size-5 rounded-[5px]" />
+          <img src={logo} alt="" className="size-5" />
           QuackUI
         </Link>
         {workspace && (
