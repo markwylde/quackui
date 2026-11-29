@@ -90,7 +90,10 @@
     "models.setRowSecurity",
     "models.setRowRule",
     "models.deleteRowRule",
-    "models.previewRowAccess"
+    "models.previewRowAccess",
+    "sources.columnSecurity",
+    "sources.setColumnSecurity",
+    "sources.previewColumnAccess"
   ],
   "File / Reports and report document": [
     "reports.list",

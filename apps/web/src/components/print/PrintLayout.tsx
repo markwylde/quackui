@@ -2,6 +2,7 @@ import {
   crosstabFormatters,
   cutByServer,
   type Grid,
+  maskResults,
   type PartResults,
   pivot,
   sectionKey,
@@ -94,7 +95,7 @@ function prepare(
   if (!main) return { kind: "none", message: "No data for this block." };
   if (block.type === "chart" && block.unavailableChart)
     return { kind: "none", message: "This chart needs a newer version of QuackUI." };
-  const results = { ...own, main };
+  const results = maskResults({ ...own, main }, block.type === "chart" ? "chart" : "cells");
   return {
     kind: "results",
     results,

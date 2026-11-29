@@ -233,6 +233,7 @@ export const ALERT_REASONS = [
   "block_not_run",
   "invalid",
   "incomplete",
+  "masked",
 ] as const;
 export type AlertReason = (typeof ALERT_REASONS)[number];
 
@@ -262,6 +263,7 @@ export const ALERT_REASON_TEXT: Record<AlertReason, string> = {
   block_not_run: "its block was not run",
   invalid: "it no longer fits the report or model",
   incomplete: "the results were incomplete and no returned value met it",
+  masked: "its measure is masked for the user the run read data as",
 };
 
 // History

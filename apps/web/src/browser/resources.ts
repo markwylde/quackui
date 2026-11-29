@@ -1,4 +1,6 @@
 import {
+  ColumnPreviewResponseSchema,
+  ColumnSecurityResponseSchema,
   CreateFolderRequestSchema,
   CreateReportRequestSchema,
   DeliverySchema,
@@ -9,6 +11,7 @@ import {
   FolderSchema,
   GroupRequestSchema,
   ModelSummarySchema,
+  PutColumnSecurityRequestSchema,
   PutFolderGrantsRequestSchema,
   PutModelGrantsRequestSchema,
   PutRowRuleRequestSchema,
@@ -30,6 +33,7 @@ import { z } from "zod";
 import { ApiError, api } from "@/lib/api";
 import { localId } from "@/lib/id";
 import {
+  columnSecurityKey,
   DESTINATIONS_KEY,
   FOLDERS_KEY,
   folderGrantsKey,
@@ -739,6 +743,61 @@ define(
   "Reads the user's effective row filter",
   { modelId: exampleId, userId: exampleId },
   (_, { modelId, userId }) => api.rowPreview(modelId, userId),
+  admin,
+);
+const columnSecurityResult = {
+  description:
+    "The source's protected columns with their grants, whether the column still exists, and the models reading its table",
+  schema: ColumnSecurityResponseSchema,
+  relatedCommands: ["groups.list", "sources.columnSecurity"],
+};
+define(
+  "sources.columnSecurity",
+  source,
+  "Read a source's column security",
+  columnSecurityResult,
+  "Reads protected columns and grants",
+  { sourceId: exampleId },
+  (_, { sourceId }) => api.columnSecurity(sourceId),
+  admin,
+);
+define(
+  "sources.setColumnSecurity",
+  source.extend(PutColumnSecurityRequestSchema.shape),
+  "Protect a source column, or change who may read it",
+  {
+    ...columnSecurityResult,
+    notes: [
+      "grants replaces the column's whole list: full shows values, masked shows •••, no grant hides the column; null removes the protection.",
+      "Any change hides earlier runs' data from everyone but admins.",
+    ],
+  },
+  "Changes which columns non-admins see in every model over the source",
+  {
+    sourceId: exampleId,
+    schema: "main",
+    table: "dim_customer",
+    column: "email",
+    grants: [{ groupId: exampleId, level: "masked" }],
+  },
+  async ({ qc }, { sourceId, ...body }) => {
+    const result = await api.setColumnSecurity(sourceId, body);
+    qc.setQueryData(columnSecurityKey(sourceId), result);
+    return result;
+  },
+  admin,
+);
+define(
+  "sources.previewColumnAccess",
+  source.extend({ userId: id }),
+  "Preview a user's columns of a source",
+  {
+    description: "The columns hidden from the user and masked for them",
+    schema: ColumnPreviewResponseSchema,
+  },
+  "Reads the user's effective column access",
+  { sourceId: exampleId, userId: exampleId },
+  (_, { sourceId, userId }) => api.columnPreview(sourceId, userId),
   admin,
 );
 

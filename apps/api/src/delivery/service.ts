@@ -1,8 +1,8 @@
 /**
  * The `reports.deliver` worker and the routes' operations on a run's deliveries (design D3–D7).
  */
-import { blockTitle } from "@quackui/export";
-import { returnedRows, sectionOf } from "@quackui/report";
+import { blockTitle, columnsMaskedNotice } from "@quackui/export";
+import { hasMasked, returnedRows, sectionOf } from "@quackui/report";
 import {
   type AlertResult,
   type Block,
@@ -399,10 +399,16 @@ export class DeliveryService {
         );
         if (result.rowScope === "limited" || result.rowScope === "none")
           notices.push("Rows are limited by row security");
+        if (hasMasked([result])) notices.push(columnsMaskedNotice.message);
         out.push({
           id,
           title: title(id),
-          columns: result.columns.map((c) => ({ id: c.id, label: c.label, kind: c.kind })),
+          columns: result.columns.map((c) => ({
+            id: c.id,
+            label: c.label,
+            kind: c.kind,
+            ...(c.masked ? { masked: true as const } : {}),
+          })),
           rows: shown,
           incomplete,
         });

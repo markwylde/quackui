@@ -80,6 +80,8 @@ export const EXPORT_NOTICE_CODES = [
   "rows_not_kept",
   /** The caller's rows are limited by row security. */
   "rows_limited",
+  /** Some columns are masked by column security. */
+  "columns_masked",
   /** The file's period dates differ from those on the requester's screen. */
   "periods_differ",
   /** More notices were left out of the header. */

@@ -27,6 +27,7 @@ import {
   unsupportedChart,
 } from "@quackui/shared";
 import type { SQL } from "bun";
+import { hiddenFieldProblems } from "../access/columns.ts";
 import {
   type Actor,
   canUseModel,
@@ -38,6 +39,7 @@ import {
   requireFolder,
   requireReport,
 } from "../access/index.ts";
+import { rowAccess } from "../access/rows.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 import { checkWriteFeatures } from "../write-features.ts";
@@ -226,6 +228,8 @@ async function checkAgainstModel(
   reportId: string | null,
   /** The stored definition on update: in-use calculations keep their role and type. */
   previous?: Pick<ReportDefinition, "calculations">,
+  /** Who saves: they can't add fields hidden from them. */
+  actor?: Actor,
 ) {
   const [m]: { current_version: number }[] = await tx`
     SELECT current_version FROM models WHERE id = ${modelId} FOR SHARE`;
@@ -235,6 +239,14 @@ async function checkAgainstModel(
   const model = parseJson<ModelDefinition>(v?.definition);
   if (!model) throw new Error(`model ${modelId} has no current version`);
   const kinds = await measureKinds(tx, modelId, m.current_version, model);
+  if (actor) {
+    const { columns } = await rowAccess(tx, actor.id, modelId);
+    const hidden = hiddenFieldProblems(def, previous ?? null, model, columns);
+    if (hidden.length)
+      throw new HttpError(400, "invalid_report", "The report doesn't fit its model", {
+        problems: hidden,
+      });
+  }
   const problems = [
     ...reportProblems(def, model, kinds),
     ...calculationChangeProblems(previous, def, model, kinds),
@@ -311,7 +323,7 @@ export function reportRoutes(handler: Handler) {
         try {
           const id = await sql.begin(async (tx) => {
             await holdFolder(tx, folderId);
-            await checkAgainstModel(tx, modelId, def, null);
+            await checkAgainstModel(tx, modelId, def, null, undefined, a);
             const [r]: { id: string }[] = await tx`
               INSERT INTO reports (name, description, model_id, folder_id, definition, created_by, updated_by)
               VALUES (${body.name}, ${body.description ?? null}, ${modelId}, ${folderId}, ${JSON.stringify(def)}::jsonb, ${user}, ${user})
@@ -363,6 +375,7 @@ export function reportRoutes(handler: Handler) {
               definition,
               id,
               (previous ?? undefined) as Pick<ReportDefinition, "calculations"> | undefined,
+              a,
             );
             await tx`
               UPDATE reports SET name = ${body.name}, description = ${body.description ?? null},

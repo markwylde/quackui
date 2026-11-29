@@ -1,5 +1,6 @@
 import type { SourceCatalogs } from "@quackui/catalog/validate";
 import type {
+  ColumnAccess,
   ModelDefinition,
   Problem,
   QuerySpec,
@@ -10,6 +11,13 @@ import { type PeriodClock, plan, type Refusal } from "./plan.ts";
 import { type NormalisedSpec, normalise } from "./spec.ts";
 import { type Compiled, ExprTooLarge, render } from "./sql.ts";
 
+export {
+  canonicalColumnAccess,
+  dependentCalculations,
+  namesField,
+  type VisibleModel,
+  visibleModel,
+} from "./columns.ts";
 export {
   joinsFor,
   joinTree,
@@ -35,21 +43,21 @@ export {
 export { type Compiled, type CompiledColumn, ident, render } from "./sql.ts";
 
 /** Bump when generated SQL or result semantics change, so cached results are not reused. */
-export const ENGINE_VERSION = 5;
+export const ENGINE_VERSION = 6;
 
 export function compile(
   def: ModelDefinition,
   catalogs: SourceCatalogs,
   spec: QuerySpec,
-  /** `rowFilter` is required: there is no compile path without one (design D3). */
-  opts: { maxRows: number; asOf?: Date; rowFilter: RowFilter },
+  /** `rowFilter` and `columns` are required: there is no compile path without them (D3). */
+  opts: { maxRows: number; asOf?: Date; rowFilter: RowFilter; columns: ColumnAccess },
 ):
   | { compiled: Compiled; spec: NormalisedSpec; resolvedPeriods: ResolvedPeriod[] }
   | { problems: Problem[] }
   | { refusal: Refusal } {
   const normalised = normalise(spec, opts.maxRows);
   const clock: PeriodClock = { asOf: opts.asOf ?? new Date(), timeZone: spec.timeZone };
-  const planned = plan(def, catalogs, normalised, clock, opts.rowFilter);
+  const planned = plan(def, catalogs, normalised, clock, opts.rowFilter, opts.columns);
   if (!("plan" in planned)) return planned;
   // The canonical spec has periods replaced by dates: it feeds both the SQL and the cache key.
   let compiled: Compiled;

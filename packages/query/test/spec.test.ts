@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type QuerySpecInput, QuerySpecSchema, UNRESTRICTED } from "@quackui/shared";
+import { ALL_COLUMNS, type QuerySpecInput, QuerySpecSchema, UNRESTRICTED } from "@quackui/shared";
 import { compile, normalise } from "../src/index.ts";
 import { edgeModel } from "./edge.ts";
 
@@ -8,6 +8,7 @@ const problems = async (input: QuerySpecInput) => {
   const out = compile(f.def, f.catalogs, QuerySpecSchema.parse(input), {
     maxRows: 100,
     rowFilter: UNRESTRICTED,
+    columns: ALL_COLUMNS,
   });
   return "problems" in out ? out.problems.map((p) => `${p.code}@${p.itemId ?? ""}`) : [];
 };
@@ -91,7 +92,7 @@ test("labels never reach SQL and values are parameters", async () => {
       measures: ["m:qty"],
       filters: [{ field: "d:pname", op: "eq", values: ["secret-value"] }],
     }),
-    { maxRows: 10, rowFilter: UNRESTRICTED },
+    { maxRows: 10, rowFilter: UNRESTRICTED, columns: ALL_COLUMNS },
   );
   if (!("compiled" in out)) throw new Error("unexpected problems");
   expect(out.compiled.sql).not.toContain("LABEL");
@@ -145,6 +146,7 @@ test("pass keys can't collide through delimiter characters", async () => {
   const out = compile(def, catalogs, QuerySpecSchema.parse({ measures: ["m:qtyx", "m:lvlx"] }), {
     maxRows: 10,
     rowFilter: UNRESTRICTED,
+    columns: ALL_COLUMNS,
   });
   if (!("compiled" in out)) throw new Error(JSON.stringify(out));
   expect(out.compiled.sql).not.toContain("undefined");

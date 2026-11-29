@@ -17,6 +17,7 @@ import {
   StartRunRequestSchema,
 } from "@quackui/shared";
 import type { SQL } from "bun";
+import { dataRestricted } from "../access/columns.ts";
 import {
   type Actor,
   EDIT,
@@ -26,7 +27,7 @@ import {
   reportLevels,
   requireReport,
 } from "../access/index.ts";
-import { type RunAccessRow, rowSettings, runDataChecker } from "../access/rows.ts";
+import { type RunAccessRow, runDataChecker } from "../access/rows.ts";
 import { type Ctx, errors, type Handler, hasRole, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 
@@ -165,10 +166,10 @@ async function detail(sql: SQL, a: Actor, id: string): Promise<{ run: RunDetail 
       canCancel: row.requested_by === a.id || lvl >= EDIT,
       alert: withheld ? null : parseJson<AlertResult>(e.alert_result),
       canSend: !withheld && lvl >= EDIT && hasRole(a, "editor"),
-      restricted: (await rowSettings(sql, row.model_id)).enabled,
+      restricted: await dataRestricted(sql, row.model_id),
       answers: (parseJson<RunAnswers>(e.answers) ?? {}) as RunAnswers,
       definition: ReportDefinitionReadSchema.parse(parseJson(e.definition)),
-      labels: parseJson<RunLabels>(e.labels) ?? null,
+      labels: withheld ? null : (parseJson<RunLabels>(e.labels) ?? null),
       reportRevision: e.report_revision,
       modelId: e.model_id,
       modelVersion: e.model_version,

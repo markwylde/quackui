@@ -18,6 +18,7 @@ import type { SQL } from "bun";
 import { LOCKS } from "../db.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { UUID_RE } from "../sources/repo.ts";
+import { bumpColumnPoliciesOf } from "./columns.ts";
 import {
   type Actor,
   EDIT,
@@ -313,9 +314,11 @@ export function accessRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         const g = await loadGroup(sql, id);
         if (g.builtin) throw builtinGroup();
-        // Memberships, grants and row rules go with it (ON DELETE CASCADE). Losing a rule only
+        // Memberships, grants, row rules and column grants go with it (ON DELETE CASCADE). Losing a rule only
         // narrows a union, so no one gains rows; the revision still changes for each model.
         await sql.begin(async (tx) => {
+          await lockRowSecurity(tx);
+          await bumpColumnPoliciesOf(tx, id);
           const models: { model_id: string }[] = await tx`
             SELECT model_id FROM model_row_rules WHERE group_id = ${id}`;
           await tx`DELETE FROM groups WHERE id = ${id} AND NOT builtin`;

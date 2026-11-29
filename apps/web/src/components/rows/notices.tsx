@@ -30,15 +30,36 @@ export function ModelRowScopeNotice({
   className?: string;
 }) {
   const q = useQuery({ queryKey: ["model", modelId], queryFn: () => api.getModel(modelId) });
-  return <RowScopeNotice scope={q.data?.rowScope} className={className} />;
+  return (
+    <>
+      <RowScopeNotice scope={q.data?.rowScope} className={className} />
+      <ColumnScopeNotice limited={!!q.data?.columnScope} className={className} />
+    </>
+  );
+}
+
+/** What column security means for the data on screen (add-column-level-security). */
+export function ColumnScopeNotice({
+  limited,
+  className,
+}: {
+  limited: boolean;
+  className?: string;
+}) {
+  if (!limited) return null;
+  return (
+    <Alert tone="info" title="Some columns are limited" className={className}>
+      Column security hides or masks some fields for you. Masked values show as •••.
+    </Alert>
+  );
 }
 
 /** Shown instead of a run's data to people whose data access differs from the run's. */
 export function RunDataWithheld({ onRunNow }: { onRunNow?: () => void }) {
   return (
     <Alert tone="info" title="This run’s data isn’t shown to you">
-      It was made with different data access than yours, or row security changed since. Its results,
-      errors and log are hidden.{" "}
+      It was made with different data access than yours, or row or column security changed since.
+      Its results, errors and log are hidden.{" "}
       {onRunNow && (
         <button type="button" className="font-medium underline" onClick={onRunNow}>
           Run now

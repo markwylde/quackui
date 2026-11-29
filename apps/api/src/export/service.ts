@@ -4,6 +4,7 @@ import {
   blockNotices,
   blockTitle,
   buildBlock,
+  columnsMaskedNotice,
   describeContext,
   type ExportBlock,
   type ExportDocument,
@@ -18,6 +19,7 @@ import {
   type BlockQueries,
   blockQueries,
   type DrillState,
+  hasMasked,
   orderedBlocks,
   pivot,
   type TabSections,
@@ -48,6 +50,7 @@ import {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import type { z } from "zod";
+import { hiddenFieldProblems } from "../access/columns.ts";
 import { type Actor, NONE, reportLevel, requireReport } from "../access/index.ts";
 import { runDataChecker } from "../access/rows.ts";
 import type { ExportConfig } from "../config.ts";
@@ -134,6 +137,11 @@ const mapFailure = (err: unknown, timedOut: boolean): unknown => {
 
 const scopeNotice = (scope: RowScope | undefined): ExportNotice[] =>
   scope === "limited" || scope === "none" ? [rowsLimitedNotice] : [];
+
+const maskNotice = (inputs: BlockInput[]): ExportNotice[] =>
+  hasMasked(inputs.flatMap((i) => (i.status === "ok" ? Object.values(i.results) : [])))
+    ? [columnsMaskedNotice]
+    : [];
 
 const periodKey = (p: { field: string; period: string }) => JSON.stringify([p.field, p.period]);
 
@@ -269,10 +277,16 @@ export class ExportService {
       const badImages = draft ? await imageProblems(this.sql, reportId, def) : [];
       const plan = (loaded: Loaded): QuerySpec[] => {
         if (draft) {
+          // Fields hidden from the caller that the saved report has are their own blocks' errors.
+          const hidden = hiddenFieldProblems(def, saved, loaded.full, loaded.rows.columns);
+          if (hidden.length)
+            throw new HttpError(400, "invalid_report", "The report doesn't fit its model", {
+              problems: hidden,
+            });
           const problems: ReportProblem[] = reportProblems(
             def,
-            loaded.definition,
-            measureKindsOf(loaded.definition, (alias) => loaded.catalogs[alias]?.catalog),
+            loaded.full,
+            measureKindsOf(loaded.full, (alias) => loaded.catalogs[alias]?.catalog),
           );
           problems.push(...badImages);
           if (problems.length)
@@ -362,6 +376,7 @@ export class ExportService {
       };
       const extra = [
         ...scopeNotice(scope),
+        ...maskNotice(planned.map((p) => p.input)),
         ...periodsNotice(periods, request.screenPeriods, (id) => labels.fields[id] ?? id),
       ];
       return this.produce(doc, request.format, request.blockId, extra, {
@@ -489,7 +504,8 @@ export class ExportService {
         ...(scope ? { rowScope: scope } : {}),
         blocks,
       };
-      return this.produce(doc, request.format, request.blockId, scopeNotice(scope), {
+      const extra = [...scopeNotice(scope), ...maskNotice(planned.map((p) => p.input))];
+      return this.produce(doc, request.format, request.blockId, extra, {
         signal,
         remainingMs,
         reportId: run.report_id,

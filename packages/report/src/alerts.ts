@@ -11,6 +11,7 @@ import {
   blockTypeName,
   type DataBlock,
   isDataBlock,
+  MASK,
   MAX_ALERT_MATCHES,
   type ModelDefinition,
   type QueryResult,
@@ -175,6 +176,7 @@ export function evaluateAlert(
   const { main } = input;
   const mi = main.columns.findIndex((c) => c.id === alert.measure);
   if (mi < 0 || main.columns[mi]?.kind !== "number") return unknown("invalid");
+  if (main.columns[mi]?.masked) return unknown("masked");
   const { rows, incomplete } = returnedRows(block, main, sectionOf(def, block)?.field);
   const dims = main.columns.flatMap((c, i) => (c.role === "dimension" ? [i] : []));
   const matches: AlertMatch[] = [];
@@ -187,7 +189,7 @@ export function evaluateAlert(
       matches.push({
         labels: dims.map((i) => ({
           label: main.columns[i]?.label ?? "",
-          value: valueLabel(row[i] ?? null),
+          value: main.columns[i]?.masked ? MASK : valueLabel(row[i] ?? null),
         })),
         value: String(value),
       });

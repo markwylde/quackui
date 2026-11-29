@@ -27,6 +27,7 @@ export const QueryBatchOutcomeSchema = z.union([
         "query_too_large",
         "row_security_unreachable",
         "row_security_invalid",
+        "column_masked",
       ]),
       message: z.string(),
       details: z.unknown().optional(),

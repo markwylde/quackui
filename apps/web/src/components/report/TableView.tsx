@@ -1,6 +1,7 @@
 import { tableFormatter } from "@quackui/report";
 import {
   DEFAULT_PAGE_SIZE,
+  MASK,
   type QueryResult,
   type ResultValue,
   rowsPerPage,
@@ -224,7 +225,7 @@ export const TableView = memo(function TableView({
                 <tr key={r}>
                   {cols.map(({ id, i, col, s, align, width, styleOf }) => {
                     const v = row[i] ?? null;
-                    const text = formatValue(v, col.kind, col.role, s?.format);
+                    const text = col.masked ? MASK : formatValue(v, col.kind, col.role, s?.format);
                     const style = styleOf?.(v) ?? null;
                     return (
                       <td

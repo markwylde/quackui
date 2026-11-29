@@ -311,3 +311,20 @@ test("the condition reads in words", () => {
     "Returns: Qty between 1 and 2.50",
   );
 });
+
+test("a masked measure is never evaluated, and masked dimensions stay masked in matches", () => {
+  const d = def(table());
+  const cols: Parameters<typeof main>[0] = [["d:category"], ["m:qty", "measure", "number"]];
+  const run = (id: string, value: ResultValue) => {
+    const r = main(cols, [[null, value]]);
+    return evaluateAlert(alert({ op: "ne", values: [1] }), d, label, null, {
+      status: "ok",
+      main: {
+        ...r,
+        columns: r.columns.map((c) => (c.id === id ? { ...c, masked: true as const } : c)),
+      },
+    });
+  };
+  expect(run("m:qty", null)).toMatchObject({ outcome: "not_evaluated", reason: "masked" });
+  expect(run("d:category", 5).matches[0]?.labels[0]?.value).toBe("•••");
+});

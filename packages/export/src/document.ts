@@ -5,6 +5,7 @@ import {
   crosstabFormatters,
   cutByServer,
   type Grid,
+  maskResults,
   pivot,
   scaleRows,
   sectionKey,
@@ -341,7 +342,7 @@ export function buildBlock(
   const main = input.results.main;
   if (!main)
     return { ...base, status: "unavailable", message: "This block has no data", notices: [] };
-  const table = blockData(block, input.results, opts.section);
+  const table = blockData(block, maskResults(input.results), opts.section);
   const notices: ExportNotice[] = [];
   const cut = Object.entries(input.results).some(
     ([part, r]) => r && (part === "main" ? cutByServer(block, r) : r.truncated),
@@ -374,4 +375,9 @@ export function blockNotices(doc: ExportDocument): ExportNotice[] {
 export const rowsLimitedNotice: ExportNotice = {
   code: "rows_limited",
   message: "Your access to this model's rows is limited; the file holds only the rows you can see",
+};
+
+export const columnsMaskedNotice: ExportNotice = {
+  code: "columns_masked",
+  message: "Some columns are masked by column security",
 };

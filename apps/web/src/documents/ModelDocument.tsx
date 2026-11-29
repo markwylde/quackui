@@ -1,14 +1,23 @@
 import type { Calculation, Measure } from "@quackui/shared";
 import { useQuery } from "@tanstack/react-query";
-import { FilePlus2, PanelLeft, PanelRight, Pencil, Rows3, ShieldCheck } from "lucide-react";
+import {
+  Columns3,
+  FilePlus2,
+  PanelLeft,
+  PanelRight,
+  Pencil,
+  Rows3,
+  ShieldCheck,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { hasRole } from "@/auth";
 import { useDocumentReady } from "@/browser/document-ready";
+import { ColumnSecurityDialog } from "@/components/access/ColumnSecurityDialog";
 import { ModelPermissionsDialog } from "@/components/access/dialogs";
 import { RowSecurityDialog } from "@/components/access/RowSecurityDialog";
 import { CalculationEditor } from "@/components/model/CalculationEditor";
 import { FieldTree } from "@/components/model/FieldTree";
-import { RowScopeNotice } from "@/components/rows/notices";
+import { ColumnScopeNotice, RowScopeNotice } from "@/components/rows/notices";
 import { ModelStatusBadge, plural, shortDate } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { CHANGE_REASON, OnlyAdmins, useModelUsage } from "@/file/ModelsPage";
@@ -100,6 +109,7 @@ function ModelReading({ mode }: { mode: ModeControl }) {
   const [permissions, setPermissions] = useState(false);
   const [viewing, setViewing] = useState<Calculation | null>(null);
   const [rowSecurity, setRowSecurity] = useState(false);
+  const [columnSecurity, setColumnSecurity] = useState(false);
   if (!q.data) return null;
   const { model, version, changes, problems } = q.data;
   const def = version.definition;
@@ -147,6 +157,13 @@ function ModelReading({ mode }: { mode: ModeControl }) {
                     icon: Rows3,
                     run: () => setRowSecurity(true),
                     keywords: "row level security rules restrict rows groups",
+                  },
+                  {
+                    id: "model.columnSecurity",
+                    label: "Column security",
+                    icon: Columns3,
+                    run: () => setColumnSecurity(true),
+                    keywords: "column level security protect mask hide fields groups",
                   },
                 ]
               : []),
@@ -293,11 +310,19 @@ function ModelReading({ mode }: { mode: ModeControl }) {
         {model.description && <p className="-mt-1.5 text-fg-2">{model.description}</p>}
         {isAdmin && model.grantCount === 0 && <OnlyAdmins />}
         <RowScopeNotice scope={q.data.rowScope} />
+        <ColumnScopeNotice limited={!!q.data.columnScope} />
         {permissions && (
           <ModelPermissionsDialog model={model} onClose={() => setPermissions(false)} />
         )}
         {rowSecurity && (
           <RowSecurityDialog model={model} definition={def} onClose={() => setRowSecurity(false)} />
+        )}
+        {columnSecurity && (
+          <ColumnSecurityDialog
+            model={model}
+            version={version}
+            onClose={() => setColumnSecurity(false)}
+          />
         )}
         {model.status === "needs_review" && (
           <Alert tone="warning" title="This model needs review">

@@ -6,6 +6,7 @@ import {
   type DrillState,
   drillable,
   drillInto,
+  maskResults,
   pivot,
   type TabSections,
   tableFields,
@@ -258,7 +259,7 @@ export type BlockEdit = {
 export const BlockResultView = memo(function BlockResultView({
   block: effective,
   title,
-  results,
+  results: raw,
   label,
   drill: drillHandler,
   edit,
@@ -278,6 +279,10 @@ export const BlockResultView = memo(function BlockResultView({
   scale?: QueryResult;
   live?: boolean;
 }) {
+  const results = useMemo(
+    () => maskResults(raw, effective.type === "chart" ? "chart" : "cells"),
+    [raw, effective.type],
+  );
   const main = results.main;
   const grid = useMemo(
     () => (effective.type === "crosstab" ? pivot(effective, results) : null),

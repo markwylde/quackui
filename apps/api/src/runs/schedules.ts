@@ -1,3 +1,4 @@
+import { dependentCalculations, namesField, visibleModel } from "@quackui/query";
 import { alertProblem, alertText } from "@quackui/report";
 import {
   type Alert,
@@ -17,8 +18,9 @@ import {
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import type { z } from "zod";
+import { dataRestricted } from "../access/columns.ts";
 import { type Actor, canEditSchedules, EDIT, reportLevel } from "../access/index.ts";
-import { canViewRunData, rowSettings } from "../access/rows.ts";
+import { canViewRunData, rowAccess } from "../access/rows.ts";
 import { cancelPending } from "../delivery/destinations.ts";
 import { afterRun, readPlan } from "../delivery/outbox.ts";
 import { type CheckedDelivery, checkDelivery } from "../delivery/validate.ts";
@@ -155,7 +157,14 @@ export class ScheduleService {
   }
 
   /** The alert in words, and why it no longer fits; both null without a readable model. */
-  private async describeAlert(alert: Alert, def: ReportDefinition, modelId: string, sql: SQL) {
+  private async describeAlert(
+    alert: Alert,
+    def: ReportDefinition,
+    modelId: string,
+    /** Whose words: fields hidden from them aren't named. */
+    viewerId: string | null,
+    sql: SQL,
+  ) {
     let current: Awaited<ReturnType<typeof currentModelKinds>>;
     try {
       current = await currentModelKinds(sql, modelId);
@@ -163,7 +172,10 @@ export class ScheduleService {
       return { text: null, problem: "The report's model is no longer available" };
     }
     const { model, kinds } = current;
-    const labels = runLabels(def, model).fields;
+    const seen = viewerId
+      ? visibleModel(model, (await rowAccess(sql, viewerId, modelId)).columns).definition
+      : model;
+    const labels = runLabels(def, seen).fields;
     return {
       text: alertText(alert, def, (id) => labels[id] ?? id),
       problem: alertProblem(alert, def, model, kinds),
@@ -205,6 +217,7 @@ export class ScheduleService {
           alert,
           ReportDefinitionReadSchema.parse(parseJson(r.definition)) as ReportDefinition,
           r.model_id,
+          viewer.id,
           this.sql,
         )
       : null;
@@ -238,7 +251,7 @@ export class ScheduleService {
       alertText: words?.text ?? null,
       alertProblem: words?.problem ?? null,
       lastAlert: alert ? await this.lastAlert(r.id, alert, viewer) : null,
-      restricted: (await rowSettings(this.sql, r.model_id)).enabled,
+      restricted: await dataRestricted(this.sql, r.model_id),
       createdAt: r.created_at.toISOString(),
       updatedAt: r.updated_at.toISOString(),
     };
@@ -269,7 +282,7 @@ export class ScheduleService {
       SELECT model_id FROM reports WHERE id = ${reportId}`;
     return {
       schedules: await this.list(reportId, viewer),
-      restricted: r ? (await rowSettings(this.sql, r.model_id)).enabled : false,
+      restricted: r ? await dataRestricted(this.sql, r.model_id) : false,
     };
   }
 
@@ -298,7 +311,13 @@ export class ScheduleService {
   }
 
   /** Writes a schedule's deliveries and alert: what the request leaves out stays as it is. */
-  private async writeDelivery(tx: SQL, scheduleId: string, body: Body, created: boolean) {
+  private async writeDelivery(
+    tx: SQL,
+    scheduleId: string,
+    body: Body,
+    created: boolean,
+    user: Actor,
+  ) {
     const [r]: { alert: unknown; model_id: string; definition: unknown }[] = await tx`
       SELECT s.alert, r.model_id, r.definition FROM report_schedules s
       JOIN reports r ON r.id = s.report_id WHERE s.id = ${scheduleId} FOR UPDATE OF s`;
@@ -360,6 +379,18 @@ export class ScheduleService {
         const { model, kinds } = await currentModelKinds(tx, r.model_id);
         const problem = alertProblem(alert, def, model, kinds);
         if (problem) throw invalid(problem);
+        const { columns } = await rowAccess(tx, user.id, r.model_id);
+        const { hidden, masked } = visibleModel(model, columns);
+        const withheld = new Set([...hidden, ...masked]);
+        const unread = new Set([
+          ...withheld,
+          ...dependentCalculations(
+            [...(model.calculations ?? []), ...(def.calculations ?? [])],
+            withheld,
+          ),
+        ]);
+        if (namesField(unread, alert.measure))
+          throw invalid("The alert's measure isn't available to you in full");
       }
     }
     await tx`UPDATE report_schedules SET alert = ${alert ? JSON.stringify(alert) : null}::jsonb
@@ -401,7 +432,7 @@ export class ScheduleService {
           ${JSON.stringify(body.answers)}::jsonb, ${body.enabled}, ${userId}, ${userId}, ${userId})
         RETURNING id`;
         const created = (row as { id: string }).id;
-        await this.writeDelivery(tx, created, body, true);
+        await this.writeDelivery(tx, created, body, true, user);
         return created;
       });
       await this.registerSoon({ id, ...body });
@@ -432,7 +463,7 @@ export class ScheduleService {
           enabled = ${body.enabled}, updated_by = ${userId}, owner_id = ${userId}, updated_at = now(),
           config_rev = config_rev + 1
         WHERE id = ${id} RETURNING id`;
-        if (changed.length) await this.writeDelivery(tx, id, body, false);
+        if (changed.length) await this.writeDelivery(tx, id, body, false, user);
         return changed;
       });
       if (!rows.length) throw errors.notFound("Schedule not found");
@@ -548,7 +579,7 @@ export class ScheduleService {
         const plan = await readPlan(
           tx,
           scheduleId,
-          alert ? (await this.describeAlert(alert, def, s.model_id, tx)).text : null,
+          alert ? (await this.describeAlert(alert, def, s.model_id, s.owner_id, tx)).text : null,
         );
         const planText = JSON.stringify(plan);
         // The run executes as the owner; they must be able to edit the report's schedules now.

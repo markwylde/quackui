@@ -6,6 +6,7 @@ import {
   sourceOwners,
   validate,
 } from "@quackui/catalog";
+import { visibleModel } from "@quackui/query";
 import {
   type BindingStamp,
   type CreateModelRequest,
@@ -26,6 +27,7 @@ import {
   type VersionSource,
 } from "@quackui/shared";
 import type { SQL } from "bun";
+import { guardColumns } from "../access/columns.ts";
 import { type Actor, isAdmin, requireModel, usableModels, usableSources } from "../access/index.ts";
 import { rowAccess } from "../access/rows.ts";
 import {
@@ -210,6 +212,13 @@ async function insertVersion(
     ...sourceIdProblems(definition, sources, history),
   ];
   if (problems.length) throw problemsError("The model has problems", problems);
+  await guardColumns(
+    tx,
+    sources.map((s) => ({
+      sourceId: s.sourceId.toLowerCase(),
+      catalog: (catalogs[s.alias] as NonNullable<SourceCatalogs[string]>).catalog,
+    })),
+  );
   const savedReview = review ?? history[0]?.review;
   await tx`INSERT INTO model_versions (model_id, version, definition, created_by, inference_review)
            VALUES (${modelId}, ${version}, ${JSON.stringify(definition)}::jsonb, ${userId}, ${savedReview ? JSON.stringify(savedReview) : null}::jsonb)`;
@@ -321,11 +330,30 @@ async function versionOf(q: Tx, id: string, version: number) {
   };
 }
 
+/** A version as the caller may see it: without fields hidden from them. */
+async function visibleVersion<V extends { version: number; definition: ModelDefinition }>(
+  q: Tx,
+  a: Actor,
+  id: string,
+  v: V & { review?: InferenceReview },
+) {
+  const access = await rowAccess(q, a.id, id, v.version);
+  const { definition, hidden, masked } = visibleModel(v.definition, access.columns);
+  const limited = access.columns.hidden.length + access.columns.masked.length > 0;
+  return {
+    access,
+    // The review lists every column that was offered, whether or not a field uses it.
+    version: { ...v, definition, review: limited ? undefined : v.review },
+    columnScope: hidden.size || masked.size ? { masked: [...masked].sort() } : undefined,
+  };
+}
+
 async function detail(q: Tx, a: Actor, id: string) {
   const [m]: ModelRow[] = await q`SELECT m.* ${grantCount(q, a)} FROM models m WHERE m.id = ${id}`;
   if (!m) throw errors.notFound("Model not found");
   const v = await versionOf(q, id, m.current_version);
   if (!v) throw errors.notFound("Model not found");
+  const { access, version, columnScope } = await visibleVersion(q, a, id, v.version);
   const changes = changesOf(v.bindings);
   let problems: Problem[] = [];
   if (changes.length) {
@@ -338,15 +366,15 @@ async function detail(q: Tx, a: Actor, id: string) {
       const c = r ? catalogOf(r) : null;
       if (c?.catalog) catalogs[b.alias] = { catalog: c.catalog, stats: c.stats };
     }
-    problems = validate(v.version.definition, catalogs).filter((p) => p.code !== "unreviewed");
+    problems = validate(version.definition, catalogs).filter((p) => p.code !== "unreviewed");
   }
-  const access = await rowAccess(q, a.id, id);
   return {
     model: summary(m, v.bindings),
-    version: v.version,
+    version,
     changes,
     problems,
     ...(access.restricted ? { rowScope: access.scope } : {}),
+    ...(columnScope ? { columnScope } : {}),
   };
 }
 
@@ -426,6 +454,7 @@ export function modelRoutes(handler: Handler) {
         try {
           checkWriteFeatures(body.writeFeatures, body.definition, undefined, "model");
           const id = await sql.begin(async (tx) => {
+            await lockRowSecurity(tx);
             const [m]: ModelRow[] = await tx`
               INSERT INTO models (name, description, current_version, created_by)
               VALUES (${body.name}, ${body.description ?? null}, 1, ${ctx.user?.id ?? null}) RETURNING *`;
@@ -562,6 +591,7 @@ export function modelRoutes(handler: Handler) {
         const v = await versionOf(sql, id, n);
         if (!v) throw errors.notFound("Version not found");
         if (isAdmin(a)) return { version: v.version };
+        const { version } = await visibleVersion(sql, a, id, v.version);
         // An older version may name sources the caller can't browse; list only the ones they can.
         const ids = v.version.sources.map((s) => s.sourceId);
         const seen = new Set(
@@ -573,7 +603,7 @@ export function modelRoutes(handler: Handler) {
             : [],
         );
         return {
-          version: { ...v.version, sources: v.version.sources.filter((s) => seen.has(s.sourceId)) },
+          version: { ...version, sources: version.sources.filter((s) => seen.has(s.sourceId)) },
         };
       }),
     },

@@ -102,7 +102,11 @@ function publish(plan: Plan, response: QueryBatchResponse): RefreshPublication {
       if ("error" in outcome) {
         const { code, message, details } = outcome.error;
         const status =
-          code === "invalid_query" ? 400 : code.startsWith("row_security_") ? 403 : 422;
+          code === "invalid_query"
+            ? 400
+            : code.startsWith("row_security_") || code === "column_masked"
+              ? 403
+              : 422;
         error = new ApiError(status, code, message, details);
         break;
       }

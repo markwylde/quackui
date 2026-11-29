@@ -1135,6 +1135,13 @@ describe.skipIf(!hasDb)("access control", () => {
       "GET /api/models/:id/row-security": { kind: "item", role: "admin" },
       "PUT /api/models/:id/row-security": { kind: "item", role: "admin", body: { enabled: false } },
       "GET /api/models/:id/row-security/preview": { kind: "item", role: "admin" },
+      "GET /api/sources/:id/column-security": { kind: "item", role: "admin" },
+      "PUT /api/sources/:id/column-security": {
+        kind: "item",
+        role: "admin",
+        body: { schema: "main", table: "t", column: "c", grants: null },
+      },
+      "GET /api/sources/:id/column-security/preview": { kind: "item", role: "admin" },
       "PUT /api/models/:id/row-rules/:groupId": {
         kind: "item",
         role: "admin",

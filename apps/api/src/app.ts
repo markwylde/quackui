@@ -1,3 +1,4 @@
+import { columnSecurityRoutes } from "./access/columnroutes.ts";
 import { accessRoutes } from "./access/routes.ts";
 import { rowSecurityRoutes } from "./access/rowroutes.ts";
 import { OidcService } from "./auth/oidc.ts";
@@ -39,6 +40,7 @@ export function createRoutes(input: AppDeps) {
     ...imageRoutes(handler),
     ...accessRoutes(handler),
     ...rowSecurityRoutes(handler),
+    ...columnSecurityRoutes(handler),
     ...runRoutes(handler),
     ...exportRoutes(handler),
     ...deliveryRoutes(handler),

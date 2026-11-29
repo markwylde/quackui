@@ -108,6 +108,8 @@ export const ResultColumnSchema = z.object({
   role: z.enum(["dimension", "measure"]),
   kind: z.enum(["text", "number", "date", "boolean"]),
   type: z.string(),
+  /** The caller may not see its values: every one is empty (column security). */
+  masked: z.literal(true).optional(),
 });
 export type ResultColumn = z.infer<typeof ResultColumnSchema>;
 

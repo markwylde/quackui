@@ -31,6 +31,7 @@ import {
   refKey,
   type TableRef,
 } from "@quackui/shared";
+import { dependentCalculations, namesField } from "./columns.ts";
 
 export type Kind = "text" | "number" | "date" | "boolean";
 
@@ -141,9 +142,20 @@ function valueFits(kind: Kind, v: FilterValue): boolean {
 }
 
 /** A dimension as a query uses it; a calculation has an expression over its tables. */
-export type QDim = Dimension & { expr?: Expr; tables?: TableRef[]; calculation?: true };
+export type QDim = Dimension & {
+  expr?: Expr;
+  tables?: TableRef[];
+  calculation?: true;
+  /** Its values are withheld from the caller: rendered as empty, its columns never read. */
+  masked?: true;
+};
 /** A pass measure; an aggregate of a dimension calculation has an expression at its base. */
-export type QMeasure = Measure & { expr?: Expr; exprTables?: TableRef[]; exprKind?: Kind };
+export type QMeasure = Measure & {
+  expr?: Expr;
+  exprTables?: TableRef[];
+  exprKind?: Kind;
+  masked?: true;
+};
 
 /** One requested measure: a pass measure, or a calculation over pass measures. */
 export type Output =
@@ -155,6 +167,7 @@ export type Output =
       calcKind: Kind;
       expr: Expr;
       leaves: Map<string, number>;
+      masked?: true;
     };
 
 export type Resolved = {
@@ -174,6 +187,8 @@ export type Resolved = {
     timestamp: boolean;
     filter: NormalisedSpec["filters"][number];
   }[];
+  /** Label of the first field filtered on whose values the caller may not see. */
+  maskedFilter?: string;
   /** Physical model items by id, for rendering expressions. */
   lookup: { dims: Map<string, Dimension>; measures: Map<string, Measure> };
 };
@@ -181,11 +196,15 @@ export type Resolved = {
 const isTimestampType = (type: string | null) =>
   !!type && /^(TIMESTAMP|DATETIME)/i.test(type.trim());
 
-/** Resolve ids and check the spec against the definition; returns problems naming items. */
+/**
+ * Resolve ids and check the spec against the definition (the part the caller may see); returns
+ * problems naming items. `masked` are the fields whose values the caller may not see.
+ */
 export function resolve(
   def: ModelDefinition,
   catalogs: SourceCatalogs,
   spec: NormalisedSpec,
+  masked: ReadonlySet<string> = new Set(),
 ): { resolved: Resolved; problems: Problem[] } {
   const problems: Problem[] = [];
   const add = (code: string, message: string, itemId?: string) =>
@@ -205,6 +224,11 @@ export function resolve(
     extra: spec.calculations,
   });
   const analyzer = new Analyzer(env);
+  const maskedFields = new Set([
+    ...masked,
+    ...dependentCalculations([...(def.calculations ?? []), ...spec.calculations], masked),
+  ]);
+  const isMasked = (id: string) => namesField(maskedFields, id);
   const usedCalcs = new Map<string, Analysis>();
   const calcAnalysis = (id: string): Analysis | null | undefined => {
     const checked = analyzer.calculation(id);
@@ -233,7 +257,11 @@ export function resolve(
     lookup: { dims: dimById, measures: measureById },
   };
   const passIndex = new Map<string, number>();
-  const addPass = (m: QMeasure, owner?: string): number => {
+  const addPass = (measure: QMeasure, owner?: string): number => {
+    // Without its additivity, so the date that would pick its rows isn't read either.
+    const m: QMeasure = isMasked(measure.id)
+      ? { ...measure, masked: true, additivity: { kind: "non_additive" } }
+      : measure;
     let i = passIndex.get(m.id);
     if (i === undefined) {
       i = resolved.measures.length;
@@ -320,14 +348,15 @@ export function resolve(
     seen.add(id);
     const d = dimById.get(id);
     if (d) {
-      resolved.dims.push(d);
+      resolved.dims.push(isMasked(id) ? { ...d, masked: true } : d);
       continue;
     }
     const a = calcAnalysis(id);
     if (a === undefined) add("unknown_field", `No dimension "${id}" in this model`, id);
     else if (a && a.role !== "dimension")
       add("wrong_role", `"${env.calculation(id)?.label}" is a measure calculation`, id);
-    else if (a) resolved.dims.push(calcDim(id, a));
+    else if (a)
+      resolved.dims.push(isMasked(id) ? { ...calcDim(id, a), masked: true } : calcDim(id, a));
   }
 
   for (const id of spec.measures) {
@@ -357,6 +386,7 @@ export function resolve(
         calcKind: a.kind,
         expr: a.expr,
         leaves,
+        ...(isMasked(id) ? { masked: true as const } : {}),
       });
       continue;
     }
@@ -468,6 +498,7 @@ export function resolve(
       continue;
     }
     const label = d?.label ?? labelOf(f.field);
+    if (isMasked(f.field)) resolved.maskedFilter ??= label;
     const [min, max] = OP_ARITY[f.op];
     if (f.values.length < min || f.values.length > max) {
       add(
