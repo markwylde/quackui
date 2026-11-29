@@ -82,6 +82,37 @@ describe("static serving", () => {
     expect(await r.text()).not.toBe("nope");
   });
 
+  test("the page's icons and manifest exist and are served as their own types", async () => {
+    const publicDir = join(import.meta.dir, "../public");
+    const html = await Bun.file(join(import.meta.dir, "../index.html")).text();
+    const manifest = await Bun.file(join(publicDir, "manifest.webmanifest")).json();
+    const links = [
+      ...html.matchAll(/<link rel="(?:icon|apple-touch-icon|manifest)" href="([^"]+)"/g),
+    ];
+    const paths = [
+      ...links.map((m) => m[1] as string),
+      ...manifest.icons.map((i: { src: string }) => i.src),
+    ];
+    expect(paths).toContain("/manifest.webmanifest");
+    const server = createWebServer({
+      apiUrl: base,
+      staticDir: publicDir,
+      port: 0,
+      hostname: "127.0.0.1",
+    });
+    try {
+      for (const path of paths) {
+        const r = await fetch(`http://127.0.0.1:${server.port}${path}`);
+        expect(r.status).toBe(200);
+        expect(r.headers.get("content-type")).toMatch(
+          path.endsWith(".webmanifest") ? /manifest\+json/ : /^image\//,
+        );
+      }
+    } finally {
+      server.stop(true);
+    }
+  });
+
   test("health endpoint", async () => {
     expect(await (await fetch(`${base}/healthz`)).text()).toBe("ok");
   });

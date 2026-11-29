@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { CHART_DARK, chartPalette } from "./components/report/charts/chartPalette";
 import { legacyPalette, PALETTE } from "./components/report/charts/legacyOptions";
 import { contrast } from "./test/contrast";
@@ -124,4 +126,27 @@ describe("chart colours on the dark surface", () => {
     });
     expect(new Set(dark).size).toBe(12);
   });
+});
+
+const components = [...new Bun.Glob("**/*.tsx").scanSync(import.meta.dir)]
+  .filter((path) => !path.includes(".test."))
+  .map((path) => ({ path, source: readFileSync(join(import.meta.dir, path), "utf8") }));
+
+test("no form control uses a hairline as its border in dark", () => {
+  const faint = components.flatMap(({ path, source }) =>
+    [...source.matchAll(/<(?:input|textarea|select)\b[^<]*?className="([^"]*)"/g)]
+      .map((match) => match[1] ?? "")
+      .filter((classes) => /\bborder-line\b/.test(classes) && !/dark:border-field/.test(classes))
+      .map((classes) => `${path}: ${classes}`),
+  );
+  expect(faint).toEqual([]);
+});
+
+test("menu items that drop the outline have a dark focus ring", () => {
+  for (const name of ["components/ui/dropdown.tsx", "components/report/canvas/ContextMenu.tsx"]) {
+    const source = components.find(({ path }) => path === name)?.source;
+    expect(source).toContain(
+      "dark:focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent-rule)]",
+    );
+  }
 });

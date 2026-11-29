@@ -49,7 +49,7 @@ export function LoginPage() {
     <div className="flex min-h-full items-center justify-center bg-canvas px-4">
       <div className="w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">
-          <img src={logo} alt="" className="mb-4 size-12 rounded-[10px]" />
+          <img src={logo} alt="" className="mb-4 size-12" />
           <h1 className="text-2xl font-semibold">Sign in to QuackUI</h1>
           <p className="mt-1 text-[13px] text-fg-3">Self-service reporting on DuckDB</p>
         </div>

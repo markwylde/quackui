@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" alt="" width="88" />
+
 # QuackUI
 
 Self-hosted reporting on DuckDB. Point it at DuckDB or Parquet files, build a model,
