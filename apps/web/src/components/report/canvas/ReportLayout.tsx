@@ -60,7 +60,8 @@ export function pageHeight(blocks: Block[], layout: Layout): number {
 /**
  * Lays out a report's blocks as saved (read-only). Free-form keeps its page at every width,
  * scaled down to fit (to half size, then scrolling). Grid is a 12-column CSS grid that stacks in
- * reading order on narrow screens.
+ * reading order on narrow screens. Each block is isolated, so nothing in it (a fixed header, say)
+ * is drawn over a block in front of it.
  */
 export function ReportLayoutView({
   blocks,
@@ -99,7 +100,7 @@ export function ReportLayoutView({
         {order.map((i) => {
           const b = blocks[i] as Block;
           return (
-            <div key={b.id} className="min-h-60">
+            <div key={b.id} className="isolate min-h-60">
               {render(b)}
             </div>
           );
@@ -122,7 +123,7 @@ export function ReportLayoutView({
           <div
             key={b.id}
             data-block-id={b.id}
-            className="min-h-0 pb-4"
+            className="isolate min-h-0 pb-4"
             style={{
               gridColumn: `${b.layout.x + 1} / span ${b.layout.w}`,
               gridRow: `${b.layout.y + 1} / span ${b.layout.h}`,
@@ -206,7 +207,7 @@ function FreeFormView({
               <div
                 key={b.id}
                 data-block-id={b.id}
-                className="absolute"
+                className="absolute isolate"
                 style={{ left: b.layout.x, top: b.layout.y, width: b.layout.w, height: b.layout.h }}
               >
                 {render(b)}
