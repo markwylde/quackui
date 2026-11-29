@@ -906,6 +906,230 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       expect(await status(b)).toEqual({ status: "failed", error_code: "interrupted" });
     });
 
+    describe("runs nothing is executing", () => {
+      let periodic: { mockRestore: () => void };
+      // The app's own periodic reconcile doesn't know the runs of the services made here.
+      beforeAll(() => {
+        periodic = spyOn(app.runs, "reconcile").mockResolvedValue(0);
+      });
+      afterAll(() => periodic.mockRestore());
+
+      const age = (id: string, by = "1 hour") =>
+        app.sql`UPDATE report_runs SET started_at = now() - ${by}::interval WHERE id = ${id}`;
+      const leftBehind = async (by = "1 hour") => {
+        const id = await insertRun(definition());
+        await app.sql`UPDATE report_runs SET status = 'running' WHERE id = ${id}`;
+        await age(id, by);
+        return id;
+      };
+      const logs = async (id: string) =>
+        (await app.sql`SELECT level, message FROM run_logs WHERE run_id = ${id} ORDER BY seq`) as {
+          level: string;
+          message: string;
+        }[];
+      /** A service whose statements can be intercepted. */
+      const intercepted = (
+        q: QueryRunner,
+        on: {
+          begin?: (go: () => Promise<unknown>) => Promise<unknown>;
+          claim?: (go: () => Promise<unknown>) => Promise<unknown>;
+        },
+      ) => {
+        const sql = new Proxy(app.sql, {
+          apply: (target, self, args) => {
+            const go = () => Reflect.apply(target as never, self, args);
+            const text = (args[0] as string[]).join("?");
+            return on.claim && text.includes("SET status = 'running'")
+              ? on.claim(async () => await go())
+              : go();
+          },
+          get: (target, key) => {
+            const v = Reflect.get(target, key, target);
+            if (key === "begin" && on.begin) {
+              const begin = on.begin;
+              return (fn: never) => begin(() => target.begin(fn));
+            }
+            return typeof v === "function" ? v.bind(target) : v;
+          },
+        });
+        const s = new RunService(sql, loadConfig({}).runs, q);
+        s.boss = app.runs.boss;
+        return s;
+      };
+
+      test("a run whose result can't be recorded is failed by a later reconcile", async () => {
+        let down = true;
+        const s = intercepted(stub({}), {
+          begin: (go) => (down ? Promise.reject(new Error("database is down")) : go()),
+        });
+        const id = await insertRun(definition());
+        await expect(s.execute(id)).rejects.toThrow("database is down");
+        expect((await status(id)).status).toBe("running");
+        await app.sql`INSERT INTO run_queries (run_id, seq, block_id, part, status) VALUES (${id}, 99, 't', 'main', 'running')`;
+
+        // Too fresh, then still down, then up.
+        down = false;
+        await s.reconcile();
+        expect((await status(id)).status).toBe("running");
+        await age(id, "1 minute");
+        down = true;
+        await s.reconcile();
+        expect((await status(id)).status).toBe("running");
+        down = false;
+        await s.reconcile();
+        expect(await status(id)).toEqual({ status: "failed", error_code: "interrupted" });
+        const qs =
+          await app.sql`SELECT seq, status, error_code, result IS NOT NULL AS kept FROM run_queries WHERE run_id = ${id} ORDER BY seq`;
+        expect(qs[0]).toMatchObject({ status: "ok", kept: true });
+        expect(qs.at(-1)).toMatchObject({ seq: 99, status: "error", error_code: "interrupted" });
+        const before = await logs(id);
+        expect(before.at(-1)).toEqual({
+          level: "error",
+          message: "The run stopped before its result could be recorded",
+        });
+        await s.reconcile();
+        expect(await logs(id)).toEqual(before);
+      });
+
+      test("a run being executed is untouched, however long it takes", async () => {
+        const gates: (() => void)[] = [];
+        const s = service(
+          stub({
+            run: () =>
+              new Promise((resolve) => {
+                gates.push(() => resolve(fakeResult(1)));
+              }),
+          }),
+        );
+        s.boss = app.runs.boss;
+        const id = await insertRun({
+          filters: [],
+          blocks: [
+            { id: "t", type: "table", columns: [category], layout: { x: 0, y: 0, w: 400, h: 300 } },
+          ],
+        });
+        const done = s.execute(id);
+        await until(async () => gates.length > 0);
+        await age(id);
+        // A duplicate delivery neither runs it nor forgets it.
+        await s.execute(id);
+        await s.reconcile();
+        expect((await status(id)).status).toBe("running");
+        gates[0]?.();
+        await done;
+        expect((await status(id)).status).toBe("succeeded");
+      });
+
+      test("a run is registered before its claim returns", async () => {
+        let id = "";
+        const s: RunService = intercepted(stub({}), {
+          claim: async (go) => {
+            const rows = await go();
+            await age(id);
+            await s.reconcile();
+            return rows;
+          },
+        });
+        id = await insertRun(definition());
+        await s.execute(id);
+        expect((await status(id)).status).toBe("succeeded");
+      });
+
+      test("a claim that fails, before or after it took effect, leaves nothing registered", async () => {
+        let applied = false;
+        const s = intercepted(stub({}), {
+          claim: async (go) => {
+            if (applied) await go();
+            throw new Error("connection lost");
+          },
+        });
+        const a = await insertRun(definition());
+        await expect(s.execute(a)).rejects.toThrow("connection lost");
+        expect((await status(a)).status).toBe("queued");
+        applied = true;
+        const b = await insertRun(definition());
+        await expect(s.execute(b)).rejects.toThrow("connection lost");
+        await age(b);
+        await s.reconcile();
+        expect(await status(b)).toEqual({ status: "failed", error_code: "interrupted" });
+      });
+
+      test("a requested cancel wins, at startup too", async () => {
+        for (const startup of [false, true]) {
+          const id = await leftBehind();
+          await app.sql`UPDATE report_runs SET cancel_requested_at = now() WHERE id = ${id}`;
+          await app.sql`INSERT INTO run_queries (run_id, seq, block_id, part, status) VALUES (${id}, 1, 't', 'main', 'running')`;
+          const s = service(stub({}));
+          s.boss = app.runs.boss;
+          await s.reconcile(startup);
+          expect(await status(id)).toEqual({ status: "cancelled", error_code: null });
+          const [q] =
+            await app.sql`SELECT status, error_code FROM run_queries WHERE run_id = ${id}`;
+          expect(q).toEqual({ status: "cancelled", error_code: null });
+        }
+      });
+
+      test("a run that can't be ended at startup keeps its queries for the next try", async () => {
+        const id = await leftBehind();
+        await app.sql`UPDATE report_runs SET cancel_requested_at = now() WHERE id = ${id}`;
+        await app.sql`INSERT INTO run_queries (run_id, seq, block_id, part, status) VALUES (${id}, 1, 't', 'main', 'running')`;
+        let down = true;
+        const s = intercepted(stub({}), {
+          begin: (go) => (down ? Promise.reject(new Error("no")) : go()),
+        });
+        await s.reconcile(true);
+        down = false;
+        await s.reconcile();
+        expect(await status(id)).toEqual({ status: "cancelled", error_code: null });
+        const [q] = await app.sql`SELECT status, error_code FROM run_queries WHERE run_id = ${id}`;
+        expect(q).toEqual({ status: "cancelled", error_code: null });
+      });
+
+      test("a run left behind for weeks ends, and one that can't end doesn't hold up others", async () => {
+        const a = await leftBehind("60 days");
+        const b = await leftBehind();
+        let calls = 0;
+        const s = intercepted(stub({}), {
+          begin: (go) => (calls++ ? go() : Promise.reject(new Error("no"))),
+        });
+        await s.reconcile();
+        const ended = [await status(a), await status(b)].filter((r) => r.status === "failed");
+        expect(ended).toHaveLength(1);
+        await s.reconcile();
+        for (const id of [a, b])
+          expect(await status(id)).toEqual({ status: "failed", error_code: "interrupted" });
+      });
+
+      test("the schedule's next turn is no longer skipped", async () => {
+        const made = await app.req(`/api/reports/${reportId}/schedules`, {
+          json: {
+            name: "Left behind",
+            cron: "0 7 * * *",
+            timezone: "Europe/London",
+            answers: { p1: [2023] },
+          },
+          cookie: editor,
+        });
+        const { id: scheduleId } = (await readJson(made)).schedule;
+        // No worker, so queued runs stay queued.
+        const s = service(stub({}));
+        s.boss = {
+          ...(app.boss as NonNullable<typeof app.boss>),
+          send: async () => crypto.randomUUID(),
+          getJobById: async () => ({ state: "created" }),
+        } as unknown as RunService["boss"];
+        const sched = new ScheduleService(app.sql, s);
+        expect(await sched.fire("left-1", scheduleId)).toBe("started");
+        await app.sql`UPDATE report_runs SET status = 'running', started_at = now() - interval '1 hour'
+          WHERE trigger_job_id = 'left-1'`;
+        expect(await sched.fire("left-2", scheduleId)).toBe("skipped");
+        await s.reconcile();
+        expect(await sched.fire("left-3", scheduleId)).toBe("started");
+        await app.sql`UPDATE report_runs SET status = 'cancelled' WHERE trigger_job_id = 'left-3'`;
+        await app.req(`/api/schedules/${scheduleId}`, { method: "DELETE", cookie: editor });
+      });
+    });
+
     test("retention keeps the newest finished runs per report and never active ones", async () => {
       const [r] = await app.sql`
         INSERT INTO reports (name, model_id, folder_id, definition) SELECT 'Retention', model_id, folder_id, definition FROM reports WHERE id = ${reportId} RETURNING id`;

@@ -74,14 +74,14 @@ export async function startJobs(
     await boss.send(SCAN_QUEUE, {});
   };
 
-  // Report runs. Anything left running by the last process can't finish: fail it before work starts.
+  // Report runs. Anything left running by the last process can't finish: end it before work starts.
   runs.boss = boss;
   deliveries.boss = boss;
   // Runs that end, interrupted ones included, queue deliveries: their queue must exist first.
   await boss.createQueue(DELIVER_QUEUE, { retryLimit: 0 });
   await boss.createQueue(DELIVERIES_RECONCILE_QUEUE, { policy: "stately" });
   const interrupted = await runs.reconcile(true);
-  if (interrupted) log.warn("marked interrupted runs as failed", { interrupted });
+  if (interrupted) log.warn("ended interrupted runs", { interrupted });
   await boss.createQueue(RUN_QUEUE, { retryLimit: 0 });
   await boss.createQueue(SCHEDULED_QUEUE, { retryLimit: 0 });
   await boss.createQueue(RUNS_RECONCILE_QUEUE, { policy: "stately" });
@@ -103,7 +103,7 @@ export async function startJobs(
   });
   await boss.work(RUNS_RECONCILE_QUEUE, async () => {
     const n = await runs.reconcile();
-    if (n) log.warn("failed runs whose job was lost", { n });
+    if (n) log.warn("ended runs that could no longer finish", { n });
   });
   await boss.schedule(RUNS_RECONCILE_QUEUE, "* * * * *");
   await boss.work(SCHEDULES_RECONCILE_QUEUE, async () => {
