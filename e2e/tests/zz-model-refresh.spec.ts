@@ -82,7 +82,7 @@ test("a registered upload with a lost registration response survives reload", as
     const { source } = await response.json();
     registered(source.id);
   });
-  await page.getByLabel("DuckDB file to upload").setInputFiles({
+  await page.getByLabel("Data file to upload").setInputFiles({
     name: "lost-response.duckdb",
     mimeType: "application/octet-stream",
     buffer: readFileSync("../.e2e-data/samples/web_analytics.duckdb"),

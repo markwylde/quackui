@@ -50,6 +50,11 @@ test("aliases are normalised and de-duplicated", () => {
   expect(defaultAlias("Sales 2024.duckdb")).toBe("sales_2024");
   expect(defaultAlias("finance/sales-2024.duckdb")).toBe("sales_2024");
   expect(defaultAlias("2024.db")).toBe("s_2024");
+  expect(defaultAlias("Sales 2024.Parquet")).toBe("sales_2024");
+  expect(defaultAlias("2024.parquet")).toBe("s_2024");
+  expect(defaultAlias("売上.parquet")).toBe("source");
+  expect(defaultAlias(".parquet")).toBe("source");
+  expect(defaultAlias(`${"x".repeat(100)}.parquet`)).toBe("x".repeat(63));
   expect(uniqueAlias("sales_2024", new Set(["sales_2024"]))).toBe("sales_2024_2");
   expect(uniqueAlias("sales_2024", new Set(["sales_2024", "sales_2024_2"]))).toBe("sales_2024_3");
 });

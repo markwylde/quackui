@@ -29,7 +29,7 @@ export function NewPage() {
   return (
     <FilePage
       title="New"
-      sub="A report starts from a model. A model starts from one or more DuckDB sources."
+      sub="A report starts from a model. A model starts from one or more sources."
     >
       <div className="flex flex-wrap items-start gap-3.5">
         <NewReport
@@ -221,7 +221,7 @@ function NewModel({
           <legend className="pb-1 text-xs font-medium text-fg-2">Sources and their aliases</legend>
           {sources.isPending && <p className="text-fg-4">Loading sources…</p>}
           {sources.isSuccess && all.length === 0 && (
-            <p className="text-fg-3">No sources yet. Add a DuckDB file from Sources.</p>
+            <p className="text-fg-3">No sources yet. Add a DuckDB or Parquet file from Sources.</p>
           )}
           {all.map((s) => {
             const ready = s.status === "ready";

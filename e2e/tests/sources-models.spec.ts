@@ -51,7 +51,7 @@ test("an upload opens one unsaved draft, with its source recoverable from Source
   test.setTimeout(90_000);
   await signIn(page, ADMIN.email, ADMIN_NEW_PASSWORD);
   await openFile(page, "Sources");
-  await page.getByLabel("DuckDB file to upload").setInputFiles({
+  await page.getByLabel("Data file to upload").setInputFiles({
     name: "uploaded_web.duckdb",
     mimeType: "application/octet-stream",
     buffer: readFileSync("../.e2e-data/samples/web_analytics.duckdb"),
@@ -66,6 +66,42 @@ test("an upload opens one unsaved draft, with its source recoverable from Source
     "uploaded_web.duckdb, Ready",
     { timeout: 60_000 },
   );
+});
+
+test("an uploaded Parquet file is a source with one table, and drafts a model", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await signIn(page, ADMIN.email, ADMIN_NEW_PASSWORD);
+  await openFile(page, "Sources");
+  await page.getByLabel("Data file to upload").setInputFiles("fixtures/web orders.parquet");
+  await expect(page).toHaveURL(/\/models\/new\/[0-9a-f-]+$/, { timeout: 60_000 });
+  await expect(docTab(page, "web orders")).toHaveCount(1);
+  await shot(page, "parquet-model-draft");
+
+  await openFile(page, "Sources");
+  await expect(sourceRow(page, "web orders.parquet")).toHaveAccessibleName(
+    "web orders.parquet, Ready",
+    { timeout: 60_000 },
+  );
+  await sourceRow(page, "web orders.parquet").click();
+  const preview = page.getByRole("complementary", { name: "Preview" });
+  await expect(preview).toContainText("1 table");
+  await expect(preview).toContainText("web_orders");
+  await expect(preview).toContainText("500 rows");
+  await shot(page, "parquet-sources");
+  await openRow(page, "Sources", /^web orders\.parquet/);
+  await expect(page.getByText("order_total", { exact: true })).toBeVisible();
+  await shot(page, "parquet-source-doc");
+
+  await openFile(page, "Sources");
+  await page.getByLabel("Data file to upload").setInputFiles({
+    name: "not-really.parquet",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from("id,name\n1,a\n2,b\n"),
+  });
+  await expect(page.getByText("not a DuckDB database or Parquet file")).toBeVisible();
+  await shot(page, "parquet-upload-refused");
 });
 
 test("File › New › Model drafts a model; the admin reviews each item and saves", async ({

@@ -3,14 +3,15 @@ import {
   type DuckDBConnection,
   DuckDBInstance,
   type DuckDBPreparedStatement,
+  StatementType,
 } from "@duckdb/node-api";
-import { attachReadOnly } from "@quackui/catalog";
+import { openSources, type SourceFile } from "@quackui/catalog";
 import { convert, type JsonValue, sizeOf } from "./convert.ts";
 
 declare const self: Worker;
 
 export type QueryJob = {
-  attachments: { alias: string; path: string; roots: string[] }[];
+  attachments: SourceFile[];
   sql: string;
   params: (string | number | boolean)[];
   /** Rows to read at most (limit + 1, so truncation can be detected). */
@@ -51,17 +52,16 @@ async function run(job: QueryJob): Promise<QueryReply> {
   con = c;
   try {
     await c.run("SET TimeZone = 'UTC'");
-    for (const a of job.attachments) {
-      try {
-        await attachReadOnly(c, a.path, a.roots, a.alias);
-      } catch (e) {
-        return { ok: false, code: "containment", error: `${a.alias}: ${(e as Error).message}` };
-      }
+    try {
+      await openSources(c, job.attachments);
+    } catch (e) {
+      return { ok: false, code: "containment", error: (e as Error).message };
     }
-    await c.run("SET enable_external_access = false");
-    await c.run("SET lock_configuration = true");
     if (cancelled) return { ok: false, code: "cancelled", error: "cancelled" };
     const stmt = await c.prepare(job.sql);
+    // Reading a Parquet source also permits writing it (see openSources).
+    if (stmt.statementType !== StatementType.SELECT)
+      return { ok: false, code: "failed", error: "Only SELECT statements can run" };
     bind(stmt, job.params);
     if (cancelled) return { ok: false, code: "cancelled", error: "cancelled" };
     const result = await stmt.stream();

@@ -15,11 +15,11 @@ import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { CATALOG_EVIDENCE_VERSION } from "@quackui/shared";
 import {
-  attachReadOnly,
   EXACT_FD_MAX_ROWS,
   fingerprint,
   infer,
   introspect,
+  openSources,
   probe,
 } from "../src/index.ts";
 import { smallSamples } from "./fixtures.ts";
@@ -314,21 +314,20 @@ test("a file swapped for an escaping symlink after the containment check is not 
   await expect(probe(file, { roots: [work] })).rejects.toThrow(/outside/);
 });
 
-test("attachReadOnly attaches under an alias and refuses escaping paths", async () => {
+test("openSources exposes a database under an alias and refuses escaping paths", async () => {
   const work = mkdtempSync(join(tmpdir(), "quackui-attach-"));
   const file = join(work, "a.duckdb");
   await makeDb(file, ["CREATE TABLE t (x INTEGER)", "INSERT INTO t VALUES (7)"]);
   const db = await DuckDBInstance.create(":memory:");
   const con = await db.connect();
   try {
-    await attachReadOnly(con, file, [work], 'we"ird');
+    const outside = mkdtempSync(join(tmpdir(), "quackui-outside-"));
+    const source = { alias: 'we"ird', path: file, roots: [work] };
+    await expect(openSources(con, [{ ...source, roots: [outside] }])).rejects.toThrow(/outside/);
+    expect(await openSources(con, [source])).toEqual(["duckdb"]);
     const rows = (await con.runAndReadAll('SELECT x FROM "we""ird".main.t')).getRows();
     expect(rows).toEqual([[7]]);
     await expect(con.run('INSERT INTO "we""ird".main.t VALUES (1)')).rejects.toThrow();
-    const outside = mkdtempSync(join(tmpdir(), "quackui-outside-"));
-    await expect(attachReadOnly(con, join(work, "a.duckdb"), [outside], "b")).rejects.toThrow(
-      /outside/,
-    );
   } finally {
     con.closeSync();
     db.closeSync();

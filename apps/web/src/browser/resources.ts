@@ -146,8 +146,8 @@ define(
 );
 define(
   "sources.upload",
-  z.strictObject({ file: z.file().describe("Browser File containing DuckDB data") }),
-  "Upload a DuckDB file",
+  z.strictObject({ file: z.file().describe("Browser File containing DuckDB or Parquet data") }),
+  "Upload a DuckDB or Parquet file",
   "New source and intake status",
   "Uploads the file and starts introspection",
   'new File([duckdbBytes], "orders.duckdb") as the file input',
@@ -174,7 +174,7 @@ define(
     confirmDeletion(
       `source:${sourceId}`,
       "Delete source?",
-      "The uploaded DuckDB file will be removed.",
+      "The uploaded file will be removed.",
       async () => {
         await changed(qc, SOURCES_KEY, api.deleteSource(sourceId));
         requireWorkspace().shell.dropDoc({ kind: "source", ref: sourceId });

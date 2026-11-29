@@ -81,7 +81,7 @@ export function HomePage() {
       title={firstRun ? "Welcome to QuackUI" : `${greeting()}, ${user.displayName}`}
       sub={
         firstRun
-          ? "Reports are built on models, and models on DuckDB sources."
+          ? "Reports are built on models, and models on DuckDB or Parquet sources."
           : "Start something new, or pick up where you left off."
       }
     >
@@ -126,7 +126,7 @@ export function HomePage() {
             <StartCard
               to="/sources"
               icon={Database}
-              title="Add a DuckDB file"
+              title="Add a data file"
               body="Upload, or rescan the data folder"
             />
           )}
