@@ -30,6 +30,7 @@ import {
 import { matches } from "@/shell/Palette";
 import { ROLE_LABEL } from "@/shell/TitleBar";
 import { UserTokens } from "./ApiTokens";
+import { UserAttributes } from "./UserAttributes";
 
 const ROLE_HELP: Record<Role, string> = {
   admin: "Manages users, sources and models",
@@ -254,6 +255,7 @@ function UserPreview({
         <PreviewRow k="Single sign-on" v={user.ssoLinked ? "Linked" : "Not linked"} />
         <PreviewRow k="Added" v={shortDate(user.createdAt)} />
       </PreviewSection>
+      <UserAttributes user={user} />
       <UserTokens user={user} />
       {dialog === "role" && <RoleDialog user={user} onClose={() => setDialog(null)} />}
       <ResetPasswordDialog

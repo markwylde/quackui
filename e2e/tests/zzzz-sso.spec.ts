@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { ADMIN, ADMIN_NEW_PASSWORD, openFile, shot, signIn } from "./helpers";
+import { ADMIN, ADMIN_NEW_PASSWORD, command, openFile, openRow, shot, signIn } from "./helpers";
 
 /** Sign in through the stand-in identity provider (e2e/oidc/provider.ts). */
 async function providerSignIn(
@@ -89,4 +89,117 @@ test("an existing admin is refused by email and links SSO from Account", async (
   await expect(page.getByText(/overwritten when each person next signs in/)).toBeVisible();
   await expect(page.getByText("Sasha Single")).toBeVisible();
   await shot(page, "sso-group-managed");
+});
+
+test("row rules use an attribute set by hand or mapped to a claim", async ({ page, browser }) => {
+  const origin = () => ({ origin: new URL(page.url()).origin });
+  const both = async (p: Page, name: string) => {
+    await shot(p, name);
+    await p.evaluate(() => document.documentElement.classList.add("dark"));
+    await shot(p, `${name}-dark`);
+    await p.evaluate(() => document.documentElement.classList.remove("dark"));
+  };
+  await page.context().clearCookies();
+  await signIn(page, ADMIN.email, ADMIN_NEW_PASSWORD);
+
+  // An attribute admins set, then one mapped to the provider's region claim.
+  await openFile(page, "Attributes");
+  for (const [name, claim] of [
+    ["Country", null],
+    ["Region", "region"],
+  ] as const) {
+    await page.getByRole("button", { name: "New attribute" }).click();
+    const d = page.getByRole("dialog");
+    await d.getByLabel("Name").fill(name);
+    if (claim) {
+      await d.getByLabel("Values come from").selectOption("claim");
+      await d.getByLabel("Claim", { exact: true }).fill(claim);
+      await both(page, "attributes-new");
+    }
+    await d.getByRole("button", { name: "Create attribute" }).click();
+    await expect(d).toHaveCount(0);
+    await expect(page.getByRole("row", { name })).toBeVisible();
+  }
+  await both(page, "attributes-list");
+
+  const { models } = await (await page.request.get("/api/models")).json();
+  const model = models.find((m: { name: string }) => m.name === "Retail").id as string;
+  const { groups } = await (await page.request.get("/api/groups")).json();
+  const everyone = groups.find((g: { builtin: boolean }) => g.builtin).id as string;
+  const detail = await (await page.request.get(`/api/models/${model}`)).json();
+  const country = detail.version.definition.dimensions.find(
+    (d: { table: { table: string }; column: string }) =>
+      d.table.table.includes("customer") && d.column === "country",
+  ).id as string;
+  const { attributes } = await (await page.request.get("/api/attributes")).json();
+  const idOf = (name: string) =>
+    attributes.find((a: { name: string }) => a.name === name).id as string;
+  const rule = (attribute: string) =>
+    page.request.put(`/api/models/${model}/row-rules/${everyone}`, {
+      headers: origin(),
+      data: { conditions: [{ dimension: country, attribute }] },
+    });
+  const { rules } = await (await page.request.get(`/api/models/${model}/row-security`)).json();
+  const put = (data: object) =>
+    page.request.put(`/api/models/${model}/row-security`, { headers: origin(), data });
+  const r = await put({ enabled: true });
+  if (r.status() === 409) {
+    const { error } = await r.json();
+    await put({ enabled: true, acknowledgeOverlap: error.details.overlaps });
+  }
+
+  // Signs in at the provider, with a region, and reads the countries they see.
+  const countries = async (region?: string) => {
+    const ctx = await browser.newContext();
+    const p = await ctx.newPage();
+    await p.goto("/login");
+    await p.getByRole("link", { name: "Sign in with Test IdP" }).click();
+    if (region) await p.getByLabel("Region").fill(region);
+    await providerSignIn(p, SSO_PERSON);
+    await expect(p.getByText("Sasha Single")).toBeVisible();
+    const q = await p.request.post(`/api/models/${model}/query`, {
+      headers: { origin: new URL(p.url()).origin },
+      data: { spec: { dimensions: [country] } },
+    });
+    await ctx.close();
+    return (await q.json()).rows;
+  };
+
+  // By hand: no rows until an admin sets the value.
+  expect((await rule(idOf("Country"))).ok()).toBe(true);
+  expect(await countries()).toEqual([]);
+  await openFile(page, "Users");
+  await page.getByRole("row", { name: /^Sasha Single/ }).click();
+  await page.getByRole("button", { name: "Edit Country" }).click();
+  await page.getByRole("dialog").getByLabel("Values (one per line)").fill("United Kingdom");
+  await page.getByRole("dialog").getByRole("button", { name: "Save values" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await countries()).toEqual([["United Kingdom"]]);
+
+  // Mapped: the claim decides at each sign-in, and can't be edited here.
+  expect((await rule(idOf("Region"))).ok()).toBe(true);
+  expect(await countries("France")).toEqual([["France"]]);
+  await page.reload();
+  await page.getByRole("row", { name: /^Sasha Single/ }).click();
+  await expect(page.getByRole("button", { name: "Remove Region" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit Region" })).toHaveCount(0);
+  await both(page, "attributes-user");
+
+  // The rule editor and preview name the attribute.
+  await openFile(page, "Models");
+  await openRow(page, "Models", /^Retail/);
+  await command(page, "Home", "Row security");
+  const d = page.getByRole("dialog");
+  await expect(d).toContainText("is the user’s Region");
+  await d.getByRole("button", { name: "Edit rule for Everyone" }).click();
+  await expect(d.getByLabel("Condition 1 attribute")).toHaveValue(idOf("Region"));
+  await both(page, "attributes-rule");
+
+  // Without the claim: nothing.
+  expect(await countries()).toEqual([]);
+
+  // Leave Retail as later runs of this suite expect it.
+  await put({ enabled: false });
+  if (!rules.some((x: { groupId: string }) => x.groupId === everyone))
+    await page.request.delete(`/api/models/${model}/row-rules/${everyone}`, { headers: origin() });
 });

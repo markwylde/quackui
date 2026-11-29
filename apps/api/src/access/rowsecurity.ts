@@ -7,8 +7,8 @@ import {
   type AcknowledgeOverlap,
   type ModelDefinition,
   type Overlap,
-  type RowCondition,
   type RowRule,
+  type RowRuleCondition,
   type RowWarning,
   refKey,
   rowValueFits,
@@ -16,6 +16,7 @@ import {
 import type { SQL } from "bun";
 import { LOCKS } from "../db.ts";
 import { HttpError } from "../http.ts";
+import { attributesById } from "./attributes.ts";
 import { conditionsOf, rowSettings } from "./rows.ts";
 
 type RuleRow = {
@@ -44,7 +45,7 @@ export async function rulesOf(sql: SQL, modelId: string): Promise<RuleRow[]> {
     WHERE r.model_id = ${modelId} ORDER BY g.builtin DESC, g.name`;
 }
 
-const sameBinding = (def: ModelDefinition, c: RowCondition) => {
+const sameBinding = (def: ModelDefinition, c: RowRuleCondition) => {
   const d = def.dimensions.find((x) => x.id === c.dimension);
   if (!d) return "missing" as const;
   return refKey(d.table) === refKey(c.table) && d.column === c.column && d.kind === c.kind
@@ -89,7 +90,7 @@ export type Rebound = {
   dimensions: { dimension: string; from: string; to: string }[];
 };
 
-const bindingText = (b: Pick<RowCondition, "table" | "column" | "kind">) =>
+const bindingText = (b: Pick<RowRuleCondition, "table" | "column" | "kind">) =>
   `${refKey(b.table)}.${b.column} (${b.kind})`;
 
 /**
@@ -129,10 +130,26 @@ export async function guardRules(
       { removed: list(removed), changed: list(changed) },
     );
   }
-  // A rebind to another kind keeps the values, so they must fit the new kind.
+  // A rebind to another kind keeps the values or attribute, so they must fit the new kind.
+  const attributes = await attributesById(tx);
   for (const r of rules)
     for (const c of conditionsOf(r.conditions)) {
       const d = next.dimensions.find((x) => x.id === c.dimension);
+      if ("attribute" in c) {
+        const a = attributes.get(c.attribute);
+        if (d && a?.kind !== d.kind)
+          throw new HttpError(
+            409,
+            "row_rule_conflict",
+            `The row rule of ${r.group_name} uses the attribute "${a?.name ?? c.attribute}", which isn't a ${d.kind} like "${d.label}"; change the rule first`,
+            {
+              removed: [],
+              changed: [],
+              kind: [{ dimension: c.dimension, groups: [r.group_name] }],
+            },
+          );
+        continue;
+      }
       const wrong = d && c.values.find((v) => !rowValueFits(d.kind, v));
       if (d && wrong !== undefined)
         throw new HttpError(

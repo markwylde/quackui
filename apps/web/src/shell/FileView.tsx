@@ -2,6 +2,7 @@ import { Compass, ShieldAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { AccountPage } from "@/file/AccountPage";
+import { AttributesPage } from "@/file/AttributesPage";
 import { AuditPage } from "@/file/AuditPage";
 import { DestinationsPage } from "@/file/DestinationsPage";
 import { GroupsPage } from "@/file/GroupsPage";
@@ -25,6 +26,7 @@ const PAGES: Record<FilePage, () => ReactNode> = {
   runs: () => <RunsPage />,
   users: () => <UsersPage />,
   groups: () => <GroupsPage />,
+  attributes: () => <AttributesPage />,
   destinations: () => <DestinationsPage />,
   audit: () => <AuditPage />,
   account: () => <AccountPage />,

@@ -25,6 +25,7 @@ function form(params: URLSearchParams) {
 <label for="email">Email</label><input id="email" name="email" type="email" required>
 <label for="name">Name</label><input id="name" name="name">
 <label for="groups">Groups (comma separated)</label><input id="groups" name="groups">
+<label for="region">Region</label><input id="region" name="region">
 <button type="submit">Continue</button></form></body></html>`;
 }
 
@@ -53,6 +54,7 @@ Bun.serve({
           email_verified: true,
           name: body.get("name")?.trim() || undefined,
           groups,
+          region: body.get("region")?.trim() || undefined,
         },
       });
       return new Response(null, { status: 302, headers: { location } });

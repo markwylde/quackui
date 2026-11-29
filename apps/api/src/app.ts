@@ -1,3 +1,4 @@
+import { attributeRoutes } from "./access/attributeroutes.ts";
 import { columnSecurityRoutes } from "./access/columnroutes.ts";
 import { accessRoutes } from "./access/routes.ts";
 import { rowSecurityRoutes } from "./access/rowroutes.ts";
@@ -42,6 +43,7 @@ export function createRoutes(input: AppDeps) {
     ...accessRoutes(handler),
     ...rowSecurityRoutes(handler),
     ...columnSecurityRoutes(handler),
+    ...attributeRoutes(handler),
     ...runRoutes(handler),
     ...exportRoutes(handler),
     ...deliveryRoutes(handler),

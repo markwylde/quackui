@@ -3,7 +3,7 @@
  * change it describes, so the two commit together. Details are built field by field by the caller,
  * never copied from a request: no secrets, definitions, results or answers.
  */
-import type { AuditAction, AuditOutcome, RowCondition } from "@quackui/shared";
+import type { AuditAction, AuditOutcome, RowRuleCondition } from "@quackui/shared";
 import type { SQL } from "bun";
 import { log } from "../log.ts";
 
@@ -141,18 +141,31 @@ export const listChanges = (field: string, from: string[], to: string[]) =>
 
 const MAX_RULE_VALUES = 20;
 
-/** Row rule conditions, with the first values of each and how many there are. */
-export const conditionDetails = (conditions: RowCondition[]) =>
+/** The first of a list of values, and how many there are. */
+export const valueDetails = (values: unknown[]) => ({
+  values: values.slice(0, MAX_RULE_VALUES),
+  valueCount: values.length,
+});
+
+/** Row rule conditions: the first values of each and how many there are, or its attribute. */
+export const conditionDetails = (
+  conditions: RowRuleCondition[],
+  attributeNames: ReadonlyMap<string, string>,
+) =>
   conditions.map((c) => ({
     dimension: c.dimension,
-    values: c.values.slice(0, MAX_RULE_VALUES),
-    valueCount: c.values.length,
+    ...("attribute" in c
+      ? { attribute: attributeNames.get(c.attribute) ?? null, attributeId: c.attribute }
+      : valueDetails(c.values)),
   }));
 
 /** The details of a row rule: unrestricted, or its conditions. */
-export const ruleDetails = (rule: { unrestricted: boolean; conditions: RowCondition[] } | null) =>
+export const ruleDetails = (
+  rule: { unrestricted: boolean; conditions: RowRuleCondition[] } | null,
+  attributeNames: ReadonlyMap<string, string>,
+) =>
   rule === null
     ? null
     : rule.unrestricted
       ? { unrestricted: true }
-      : { conditions: conditionDetails(rule.conditions) };
+      : { conditions: conditionDetails(rule.conditions, attributeNames) };

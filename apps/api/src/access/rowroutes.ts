@@ -3,8 +3,8 @@ import {
   type ModelDefinition,
   PutRowRuleRequestSchema,
   PutRowSecurityRequestSchema,
-  type RowCondition,
   type RowPreviewResponse,
+  type RowRuleCondition,
   type RowSecurityResponse,
   refKey,
   rowValueFits,
@@ -13,6 +13,7 @@ import type { SQL } from "bun";
 import { changesOf, listChanges, ruleDetails } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError } from "../http.ts";
 import { UUID_RE } from "../sources/repo.ts";
+import { attributeNames, attributesById } from "./attributes.ts";
 import { conditionsOf, modelSnapshot, rowAccess, rowSettings } from "./rows.ts";
 import {
   bumpRevision,
@@ -136,7 +137,8 @@ export function rowSecurityRoutes(handler: Handler) {
             SELECT name::text AS name FROM groups WHERE id = ${groupId}`;
           if (!g) throw errors.notFound("Group not found");
           const def = await currentDefinition(tx, id);
-          let conditions: RowCondition[] = [];
+          const attributes = await attributesById(tx);
+          let conditions: RowRuleCondition[] = [];
           if ("conditions" in body) {
             const dims = new Map(def.dimensions.map((d) => [d.id, d]));
             conditions = body.conditions.map((c) => {
@@ -148,6 +150,18 @@ export function rowSecurityRoutes(handler: Handler) {
                   "bad_rule",
                   `"${c.dimension}" isn't a dimension of this model`,
                 );
+              const bound = { dimension: d.id, table: d.table, column: d.column, kind: d.kind };
+              if ("attribute" in c) {
+                const a = attributes.get(c.attribute.toLowerCase());
+                if (!a) throw new HttpError(400, "bad_rule", "The user attribute doesn't exist");
+                if (a.kind !== d.kind)
+                  throw new HttpError(
+                    400,
+                    "bad_rule",
+                    `The attribute "${a.name}" is a ${a.kind}, but "${d.label}" is a ${d.kind}`,
+                  );
+                return { ...bound, attribute: a.id };
+              }
               const wrong = c.values.find((v) => !rowValueFits(d.kind, v));
               if (wrong !== undefined)
                 throw new HttpError(
@@ -155,13 +169,7 @@ export function rowSecurityRoutes(handler: Handler) {
                   "bad_rule",
                   `${JSON.stringify(wrong)} isn't a ${d.kind} value for "${d.label}"`,
                 );
-              return {
-                dimension: d.id,
-                table: d.table,
-                column: d.column,
-                kind: d.kind,
-                values: c.values,
-              };
+              return { ...bound, values: c.values };
             });
           }
           const was = await storedRule(tx, id, groupId);
@@ -172,6 +180,7 @@ export function rowSecurityRoutes(handler: Handler) {
             ON CONFLICT (model_id, group_id) DO UPDATE SET unrestricted = EXCLUDED.unrestricted,
               conditions = EXCLUDED.conditions, updated_by = EXCLUDED.updated_by, updated_at = now()`;
           await bumpRevision(tx, id, userId(ctx));
+          const names = attributeNames(attributes);
           await ctx.audit(tx, {
             action: "model.row_rule_save",
             target: { type: "model", id, name: m.name },
@@ -179,8 +188,8 @@ export function rowSecurityRoutes(handler: Handler) {
               group: g.name,
               changes: {
                 rule: {
-                  from: ruleDetails(was),
-                  to: ruleDetails({ unrestricted: "unrestricted" in body, conditions }),
+                  from: ruleDetails(was, names),
+                  to: ruleDetails({ unrestricted: "unrestricted" in body, conditions }, names),
                 },
               },
             },
@@ -199,6 +208,7 @@ export function rowSecurityRoutes(handler: Handler) {
             DELETE FROM model_row_rules WHERE model_id = ${id} AND group_id = ${groupId} RETURNING 1`;
           if (!gone.length) return;
           await bumpRevision(tx, id, userId(ctx));
+          const attributes = attributeNames(await attributesById(tx));
           const [names]: { model: string | null; grp: string | null }[] = await tx`SELECT
             (SELECT name::text FROM models WHERE id = ${id}) AS model,
             (SELECT name::text FROM groups WHERE id = ${groupId}) AS grp`;
@@ -207,7 +217,7 @@ export function rowSecurityRoutes(handler: Handler) {
             target: { type: "model", id, name: names?.model },
             details: {
               group: names?.grp ?? null,
-              changes: { rule: { from: ruleDetails(was), to: null } },
+              changes: { rule: { from: ruleDetails(was, attributes), to: null } },
             },
           });
         });
@@ -226,7 +236,16 @@ export function rowSecurityRoutes(handler: Handler) {
         const [m] = await sql`SELECT 1 FROM models WHERE id = ${id}`;
         if (!m) throw errors.notFound("Model not found");
         const access = await rowAccess(sql, who.toLowerCase(), id);
-        return { userId: who.toLowerCase(), scope: access.scope, filter: access.filter };
+        const attributes = await attributesById(sql);
+        return {
+          userId: who.toLowerCase(),
+          scope: access.scope,
+          filter: access.filter,
+          missingAttributes: access.missingAttributes.map((a) => ({
+            id: a,
+            name: attributes.get(a)?.name ?? a,
+          })),
+        };
       }),
     },
   };

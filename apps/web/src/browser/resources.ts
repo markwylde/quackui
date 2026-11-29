@@ -1,4 +1,5 @@
 import {
+  AttributeResponseSchema,
   AUDIT_PAGE_MAX,
   AuditFilterSchema,
   AuditListResponseSchema,
@@ -6,6 +7,7 @@ import {
   AuditSettingsSchema,
   ColumnPreviewResponseSchema,
   ColumnSecurityResponseSchema,
+  CreateAttributeRequestSchema,
   CreateFolderRequestSchema,
   CreateReportRequestSchema,
   DeliverySchema,
@@ -16,6 +18,7 @@ import {
   FolderSchema,
   GroupRequestSchema,
   ModelSummarySchema,
+  PutAttributeValuesRequestSchema,
   PutColumnSecurityRequestSchema,
   PutFolderGrantsRequestSchema,
   PutModelGrantsRequestSchema,
@@ -33,6 +36,9 @@ import {
   shortensRetention,
   TestDestinationRequestSchema,
   TestDestinationResponseSchema,
+  UpdateAttributeRequestSchema,
+  UserAttributeSchema,
+  UserAttributeValuesSchema,
 } from "@quackui/shared";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -41,6 +47,7 @@ import { ApiError, api } from "@/lib/api";
 import { retentionText } from "@/lib/audit";
 import { localId } from "@/lib/id";
 import {
+  ATTRIBUTES_KEY,
   AUDIT_KEY,
   AUDIT_SETTINGS_KEY,
   columnSecurityKey,
@@ -57,6 +64,7 @@ import {
   rowSecurityKey,
   SOURCES_KEY,
   schedulesKey,
+  userAttributesKey,
 } from "@/lib/keys";
 import { commandBinding, commandsFor } from "./binding";
 import { CommandError, noInput } from "./commands";
@@ -718,7 +726,7 @@ define(
   model.extend({ groupId: id, rule: PutRowRuleRequestSchema }),
   "Give a group a row rule on a model",
   rowSecurityResult,
-  "Sets the group's rule: unrestricted, or allowed values of model dimensions",
+  "Sets the group's rule: unrestricted, or allowed values or user attributes of model dimensions",
   {
     modelId: exampleId,
     groupId: exampleId,
@@ -898,6 +906,104 @@ define(
     qc.setQueryData(groupKey(groupId), detail);
     await qc.invalidateQueries({ queryKey: GROUPS_KEY, exact: true });
     return detail;
+  },
+  admin,
+);
+
+const attribute = z.strictObject({ attributeId: id });
+const attributeNotes = {
+  relatedCommands: ["attributes.list", "users.attributes", "models.setRowRule"],
+};
+define(
+  "attributes.list",
+  noInput,
+  "List user attributes",
+  {
+    ...attributeNotes,
+    description:
+      "Attributes with their kind, claim, how many users have values and models using them",
+    schema: z.array(UserAttributeSchema),
+  },
+  "Reads attributes",
+  {},
+  () => api.listAttributes(),
+  admin,
+);
+define(
+  "attributes.create",
+  CreateAttributeRequestSchema,
+  "Create a user attribute",
+  { ...attributeNotes, description: "The new attribute", schema: UserAttributeSchema },
+  "Creates an attribute without values; with a claim, single sign-on sets them",
+  { name: "Region", kind: "text" },
+  ({ qc }, input) => changed(qc, ATTRIBUTES_KEY, api.createAttribute(input)),
+  admin,
+);
+define(
+  "attributes.update",
+  attribute.extend(UpdateAttributeRequestSchema.shape),
+  "Rename or remap a user attribute",
+  {
+    ...attributeNotes,
+    description: "The attribute",
+    schema: AttributeResponseSchema.shape.attribute,
+    notes: ["Changing the claim, or removing it with null, removes every user's values at once."],
+  },
+  "Renames it, or changes the claim its values come from",
+  { attributeId: exampleId, name: "Sales region" },
+  async ({ qc }, { attributeId, ...body }) => {
+    const result = await changed(qc, ATTRIBUTES_KEY, api.updateAttribute(attributeId, body));
+    await qc.invalidateQueries({ queryKey: ["users"] });
+    return result;
+  },
+  admin,
+);
+define(
+  "attributes.delete",
+  attribute,
+  "Delete a user attribute",
+  "Pending decision",
+  "Deletes the attribute and every user's values after confirmation; refused while a rule uses it",
+  { attributeId: exampleId },
+  ({ qc }, { attributeId }) =>
+    confirmDeletion(
+      `attribute:${attributeId}`,
+      "Delete attribute?",
+      "Every user's values of it are deleted too.",
+      () => changed(qc, ATTRIBUTES_KEY, api.deleteAttribute(attributeId)),
+    ),
+  admin,
+);
+const userAttributeResult = {
+  ...attributeNotes,
+  description: "Every attribute with the user's values",
+  schema: z.array(UserAttributeValuesSchema),
+};
+define(
+  "users.attributes",
+  z.strictObject({ userId: id }),
+  "Read a user's attribute values",
+  userAttributeResult,
+  "Reads attribute values",
+  { userId: exampleId },
+  (_, { userId }) => api.userAttributes(userId),
+  admin,
+);
+define(
+  "users.setAttribute",
+  z.strictObject({ userId: id, attributeId: id, ...PutAttributeValuesRequestSchema.shape }),
+  "Set a user's values of an attribute",
+  {
+    ...userAttributeResult,
+    notes: ["An empty list removes them, which is all a mapped attribute allows."],
+  },
+  "Changes which rows attribute rules show the user from their next request",
+  { userId: exampleId, attributeId: exampleId, values: ["UK"] },
+  async ({ qc }, { userId, attributeId, values }) => {
+    const result = await api.setUserAttribute(userId, attributeId, { values });
+    qc.setQueryData(userAttributesKey(userId), result);
+    await qc.invalidateQueries({ queryKey: ATTRIBUTES_KEY });
+    return result;
   },
   admin,
 );

@@ -7,8 +7,10 @@ import {
   ROW_RULE_MAX_CONDITIONS,
   type RowFilter,
   type RowRule,
+  type RowRuleCondition,
   type RowSecurityResponse,
   refKey,
+  type UserAttribute,
 } from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
@@ -19,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
-import { GROUPS_KEY, rowSecurityKey, USERS_KEY } from "@/lib/keys";
+import { ATTRIBUTES_KEY, GROUPS_KEY, rowSecurityKey, USERS_KEY } from "@/lib/keys";
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
@@ -82,7 +84,8 @@ export function OverlapAlert({
 
 type Draft = {
   mode: "none" | "unrestricted" | "values";
-  conditions: { key: string; dimension: string; text: string }[];
+  /** `attribute` null: fixed values from `text`. */
+  conditions: { key: string; dimension: string; text: string; attribute: string | null }[];
 };
 const newKey = () => crypto.randomUUID();
 
@@ -96,7 +99,8 @@ const draftOf = (rule: RowRule | undefined): Draft =>
           conditions: rule.conditions.map((c) => ({
             key: newKey(),
             dimension: c.dimension,
-            text: c.values.map(String).join("\n"),
+            text: "values" in c ? c.values.map(String).join("\n") : "",
+            attribute: "attribute" in c ? c.attribute : null,
           })),
         };
 
@@ -155,17 +159,28 @@ export function describeFilter(def: ModelDefinition, f: RowFilter): string {
   if (f.kind === "unrestricted") return "All rows";
   if (f.kind === "none") return "No rows";
   const label = (id: string) => def.dimensions.find((d) => d.id === id)?.label ?? id;
-  return f.rules
-    .map((rule) =>
-      rule.map((c) => `${label(c.dimension)} is ${c.values.join(" or ")}`).join(" and "),
-    )
-    .join("; or ");
+  return f.rules.map((rule) => describeRule(label, rule, [])).join("; or ");
 }
 
-function ruleSummary(def: ModelDefinition, rule: RowRule | undefined) {
+function describeRule(
+  label: (dimension: string) => string,
+  rule: RowRuleCondition[],
+  attributes: UserAttribute[],
+) {
+  return rule
+    .map((c) =>
+      "attribute" in c
+        ? `${label(c.dimension)} is the user’s ${attributes.find((a) => a.id === c.attribute)?.name ?? "attribute"}`
+        : `${label(c.dimension)} is ${c.values.join(" or ")}`,
+    )
+    .join(" and ");
+}
+
+function ruleSummary(def: ModelDefinition, rule: RowRule | undefined, attributes: UserAttribute[]) {
   if (!rule) return "No rule";
   if (rule.unrestricted) return "Unrestricted";
-  return describeFilter(def, { kind: "anyOf", rules: [rule.conditions], openTables: [] });
+  const label = (id: string) => def.dimensions.find((d) => d.id === id)?.label ?? id;
+  return describeRule(label, rule.conditions, attributes);
 }
 
 function RuleEditor({
@@ -173,27 +188,44 @@ function RuleEditor({
   group,
   rule,
   definition,
+  attributes,
   onDone,
 }: {
   modelId: string;
   group: Group;
   rule: RowRule | undefined;
   definition: ModelDefinition;
+  attributes: UserAttribute[];
   onDone: () => void;
 }) {
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Draft>(() => draftOf(rule));
   const [problem, setProblem] = useState<string | null>(null);
   const dims = definition.dimensions;
+  const blank = () => ({
+    key: newKey(),
+    dimension: dims[0]?.id ?? "",
+    text: "",
+    attribute: null,
+  });
+  const choices = (dimension: string) =>
+    attributes.filter((a) => a.kind === dims.find((d) => d.id === dimension)?.kind);
   const save = useMutation({
     mutationFn: async () => {
       if (draft.mode === "none") return api.deleteRowRule(modelId, group.id);
       let body: PutRowRuleRequest = { unrestricted: true };
       if (draft.mode === "values") {
-        const conditions = [];
+        const conditions: Extract<PutRowRuleRequest, { conditions: unknown }>["conditions"] = [];
         for (const c of draft.conditions) {
           const d = dims.find((x) => x.id === c.dimension);
           if (!d) throw new Error("Pick a dimension for every condition");
+          if (c.attribute !== null) {
+            // The dimension may have changed to another kind since it was picked.
+            const a = attributes.find((x) => x.id === c.attribute && x.kind === d.kind);
+            if (!a) throw new Error(`${d.label}: pick a user attribute`);
+            conditions.push({ dimension: d.id, attribute: a.id });
+            continue;
+          }
           const values = parseValues(d.kind, c.text);
           if (typeof values === "string") throw new Error(`${d.label}: ${values}`);
           conditions.push({ dimension: d.id, values });
@@ -249,9 +281,7 @@ function RuleEditor({
                 setDraft({
                   mode,
                   conditions:
-                    mode === "values" && !draft.conditions.length
-                      ? [{ key: newKey(), dimension: dims[0]?.id ?? "", text: "" }]
-                      : draft.conditions,
+                    mode === "values" && !draft.conditions.length ? [blank()] : draft.conditions,
                 })
               }
               className="accent-[var(--color-ink)]"
@@ -263,7 +293,8 @@ function RuleEditor({
       {draft.mode === "values" && (
         <>
           <p className="text-xs text-fg-3">
-            Members see rows matching every condition. Empty values never match.
+            Members see rows matching every condition. Empty values never match. Someone with no
+            value of an attribute sees no rows through this rule.
           </p>
           {draft.conditions.map((c, i) => (
             <div key={c.key} className="flex items-start gap-2">
@@ -286,19 +317,67 @@ function RuleEditor({
                 </Select>
               </label>
               <label
-                htmlFor={`${c.key}-values`}
-                className="flex flex-1 flex-col gap-1 text-xs text-fg-2"
+                htmlFor={`${c.key}-source`}
+                className="flex w-40 flex-col gap-1 text-xs text-fg-2"
               >
-                Allowed values (one per line)
-                <textarea
-                  id={`${c.key}-values`}
-                  aria-label={`Condition ${i + 1} values`}
-                  value={c.text}
-                  rows={2}
-                  onChange={(e) => setCond(i, { text: e.target.value })}
-                  className="min-h-14 w-full border border-line bg-surface px-2 py-1 font-mono text-xs"
-                />
+                Is one of
+                <Select
+                  id={`${c.key}-source`}
+                  aria-label={`Condition ${i + 1} source`}
+                  value={c.attribute === null ? "values" : "attribute"}
+                  onChange={(e) =>
+                    setCond(i, {
+                      attribute:
+                        e.target.value === "values" ? null : (choices(c.dimension)[0]?.id ?? ""),
+                    })
+                  }
+                >
+                  <option value="values">Fixed values</option>
+                  <option value="attribute">The user’s attribute</option>
+                </Select>
               </label>
+              {c.attribute !== null ? (
+                <label
+                  htmlFor={`${c.key}-attribute`}
+                  className="flex flex-1 flex-col gap-1 text-xs text-fg-2"
+                >
+                  Attribute
+                  <Select
+                    id={`${c.key}-attribute`}
+                    aria-label={`Condition ${i + 1} attribute`}
+                    value={
+                      choices(c.dimension).some((a) => a.id === c.attribute) ? c.attribute : ""
+                    }
+                    onChange={(e) => setCond(i, { attribute: e.target.value })}
+                  >
+                    <option value="">
+                      {choices(c.dimension).length
+                        ? "Pick an attribute…"
+                        : "No attribute of this kind"}
+                    </option>
+                    {choices(c.dimension).map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              ) : (
+                <label
+                  htmlFor={`${c.key}-values`}
+                  className="flex flex-1 flex-col gap-1 text-xs text-fg-2"
+                >
+                  Allowed values (one per line)
+                  <textarea
+                    id={`${c.key}-values`}
+                    aria-label={`Condition ${i + 1} values`}
+                    value={c.text}
+                    rows={2}
+                    onChange={(e) => setCond(i, { text: e.target.value })}
+                    className="min-h-14 w-full border border-line bg-surface px-2 py-1 font-mono text-xs"
+                  />
+                </label>
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -322,10 +401,7 @@ function RuleEditor({
               onClick={() =>
                 setDraft({
                   ...draft,
-                  conditions: [
-                    ...draft.conditions,
-                    { key: newKey(), dimension: dims[0]?.id ?? "", text: "" },
-                  ],
+                  conditions: [...draft.conditions, blank()],
                 })
               }
             >
@@ -379,6 +455,8 @@ function PreviewAsUser({ modelId, definition }: { modelId: string; definition: M
       {preview.data && (
         <p data-testid="row-preview" className="text-xs">
           <Badge>{preview.data.scope}</Badge> {describeFilter(definition, preview.data.filter)}
+          {preview.data.missingAttributes.length > 0 &&
+            ` · No value for ${preview.data.missingAttributes.map((a) => a.name).join(", ")}, so rules using it don’t apply.`}
         </p>
       )}
       {preview.error && <Alert>{message(preview.error, "Couldn’t preview")}</Alert>}
@@ -391,11 +469,13 @@ function Editor({
   definition,
   data,
   groups,
+  attributes,
 }: {
   model: { id: string; name: string };
   definition: ModelDefinition;
   data: RowSecurityResponse;
   groups: Group[];
+  attributes: UserAttribute[];
 }) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState<"on" | "off" | null>(null);
@@ -506,9 +586,9 @@ function Editor({
                   <span className="w-40 shrink-0 font-medium">{g.name}</span>
                   <span
                     className="min-w-0 flex-1 truncate text-fg-2"
-                    title={ruleSummary(definition, rule)}
+                    title={ruleSummary(definition, rule, attributes)}
                   >
-                    {ruleSummary(definition, rule)}
+                    {ruleSummary(definition, rule, attributes)}
                   </span>
                   {!!rule?.invalidDimensions.length && <Badge tone="red">No longer matches</Badge>}
                   <Button
@@ -532,6 +612,7 @@ function Editor({
                     group={g}
                     rule={rule}
                     definition={definition}
+                    attributes={attributes}
                     onDone={() => setEditing(null)}
                   />
                 )}
@@ -618,6 +699,7 @@ export function RowSecurityDialog({
     queryFn: () => api.rowSecurity(model.id),
   });
   const groups = useQuery({ queryKey: GROUPS_KEY, queryFn: api.listGroups });
+  const attributes = useQuery({ queryKey: ATTRIBUTES_KEY, queryFn: api.listAttributes });
   const error = q.error ?? groups.error;
   return (
     <Dialog
@@ -630,7 +712,13 @@ export function RowSecurityDialog({
       {error ? (
         <Alert>{message(error, "Couldn’t load row security")}</Alert>
       ) : q.data && groups.data ? (
-        <Editor model={model} definition={definition} data={q.data} groups={groups.data} />
+        <Editor
+          model={model}
+          definition={definition}
+          data={q.data}
+          groups={groups.data}
+          attributes={attributes.data ?? []}
+        />
       ) : (
         <p className="text-fg-4">Loading…</p>
       )}

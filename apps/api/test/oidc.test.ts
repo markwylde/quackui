@@ -64,7 +64,32 @@ describe("claims", () => {
       emailVerified: true,
       name: "A",
       groups: ["g"],
+      attributes: new Map(),
     });
+  });
+
+  test("attribute claims: the ID token's wins whatever it holds, only own names count", () => {
+    const of = (id: object, info: object | null, ...names: string[]) =>
+      resolveClaims({ sub: "s", ...id }, info as never, "groups", names).attributes;
+    expect(of({ region: "UK" }, { region: "FR" }, "region").get("region")).toBe("UK");
+    expect(of({}, { region: "FR" }, "region").get("region")).toBe("FR");
+    for (const v of [null, "", {}, []])
+      expect(of({ region: v }, { region: "FR" }, "region").get("region")).toEqual(v as never);
+    expect(of({}, {}, "region").has("region")).toBe(false);
+    expect(of({}, {}, "constructor", "__proto__", "toString").size).toBe(0);
+    const url = "https://example.com/region";
+    expect(of({ [url]: "UK" }, null, url).get(url)).toBe("UK");
+    expect(of({ other: 1 }, null, "region").size).toBe(0);
+  });
+
+  test("an email attribute needs a verified address from one source", () => {
+    const of = (id: object, info: object | null = null) =>
+      resolveClaims({ sub: "s", ...id }, info as never, "groups", ["email"]).attributes.get(
+        "email",
+      );
+    expect(of({ email: "a@x.io", email_verified: true })).toBe("a@x.io");
+    expect(of({ email: "a@x.io", email_verified: false })).toBeUndefined();
+    expect(of({ email: "a@x.io" }, { email_verified: true })).toBeUndefined();
   });
 
   test("an incomplete ID token pair is replaced whole by UserInfo, never mixed", () => {

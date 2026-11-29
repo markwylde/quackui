@@ -17,6 +17,8 @@ export type ResolvedClaims = {
   name: string | null;
   /** Group claim values, or null when the claim is missing or not a string or string list. */
   groups: string[] | null;
+  /** Raw values of the claims user attributes read; a claim that wasn't sent isn't a key. */
+  attributes: Map<string, unknown>;
 };
 
 type Claims = Record<string, unknown>;
@@ -61,10 +63,18 @@ function groupValues(v: unknown): string[] | null {
 }
 
 /** Does the ID token lack anything UserInfo could supply? */
-export function needsUserInfo(id: Claims, groupsClaim: string, wantGroups = true): boolean {
+export function needsUserInfo(
+  id: Claims,
+  groupsClaim: string,
+  wantGroups = true,
+  attributeClaims: string[] = [],
+): boolean {
   const hasEmailPair = typeof id.email === "string" && id.email_verified !== undefined;
   return (
-    !hasEmailPair || typeof id.name !== "string" || (wantGroups && id[groupsClaim] === undefined)
+    !hasEmailPair ||
+    typeof id.name !== "string" ||
+    (wantGroups && id[groupsClaim] === undefined) ||
+    attributeClaims.some((c) => !Object.hasOwn(id, c))
   );
 }
 
@@ -77,6 +87,7 @@ export function resolveClaims(
   id: Claims,
   userInfo: Claims | null,
   groupsClaim: string,
+  attributeClaims: string[] = [],
 ): ResolvedClaims {
   const subject = typeof id.sub === "string" ? id.sub : "";
   const fromId = typeof id.email === "string" && id.email_verified !== undefined;
@@ -93,7 +104,18 @@ export function resolveClaims(
     id[groupsClaim] !== undefined
       ? groupValues(id[groupsClaim])
       : groupValues(userInfo?.[groupsClaim]);
-  return { subject, email, emailVerified, name, groups };
+  const attributes = new Map<string, unknown>();
+  for (const claim of attributeClaims) {
+    // An address decides rows only when the provider verified it.
+    if (claim === "email") {
+      if (email && emailVerified) attributes.set(claim, email);
+      continue;
+    }
+    // The ID token's claim wins whatever it holds. Own properties only: names are free text.
+    const from = [id, userInfo].find((c) => c && Object.hasOwn(c, claim));
+    if (from) attributes.set(claim, from[claim]);
+  }
+  return { subject, email, emailVerified, name, groups, attributes };
 }
 
 export type StartedFlow = { url: URL; state: string; nonce: string; codeVerifier: string };
@@ -206,6 +228,7 @@ export class OidcService {
   async complete(
     callbackQuery: string,
     checks: { state: string; nonce: string; codeVerifier: string },
+    attributeClaims: string[] = [],
   ): Promise<ResolvedClaims> {
     const config = await this.configuration();
     const current = new URL(this.settings.redirectUri);
@@ -226,7 +249,7 @@ export class OidcService {
     let userInfo: Claims | null = null;
     const hasUserInfo = Boolean(config.serverMetadata().userinfo_endpoint);
     const wantGroups = Object.keys(this.settings.groupMap).length > 0;
-    if (hasUserInfo && needsUserInfo(id, this.settings.groupsClaim, wantGroups)) {
+    if (hasUserInfo && needsUserInfo(id, this.settings.groupsClaim, wantGroups, attributeClaims)) {
       let fetched: Claims | null = null;
       try {
         fetched = (await client.fetchUserInfo(
@@ -241,7 +264,7 @@ export class OidcService {
       if (fetched && fetched.sub !== id.sub) throw new Error("UserInfo subject mismatch");
       userInfo = fetched;
     }
-    return resolveClaims(id, userInfo, this.settings.groupsClaim);
+    return resolveClaims(id, userInfo, this.settings.groupsClaim, attributeClaims);
   }
 }
 

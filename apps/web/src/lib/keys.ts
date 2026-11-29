@@ -13,6 +13,8 @@ export const PRIVATE_FOLDERS_KEY = ["folders", "private"] as const;
 export const folderGrantsKey = (id: string) => ["folders", id, "grants"] as const;
 export const GROUPS_KEY = ["groups"] as const;
 export const groupKey = (id: string) => ["groups", id] as const;
+export const ATTRIBUTES_KEY = ["attributes"] as const;
+export const userAttributesKey = (id: string) => ["users", id, "attributes"] as const;
 export const modelGrantsKey = (id: string) => ["model", id, "grants"] as const;
 export const rowSecurityKey = (id: string) => ["model", id, "row-security"] as const;
 export const columnSecurityKey = (sourceId: string) => ["column-security", sourceId] as const;

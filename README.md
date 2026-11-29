@@ -76,7 +76,13 @@ filtered on the server; admins are not restricted.
 - **Rules are allow-lists.** A group's rule is either **unrestricted** or a list of conditions, each
   "this dimension is one of these values". A row must match every condition of a rule; a user sees
   the rows allowed by any of their groups' rules. Empty values never match. There are no
-  exclusions, ranges or rules based on user attributes.
+  exclusions or ranges.
+- **User attributes.** Instead of fixed values a condition can be "this dimension is one of the
+  user's values of an attribute", so one rule gives each person their own rows. Define attributes in
+  **File › Attributes** (text, whole number, date, or true/false), and set each user's values in
+  **File › Users** or from a [single sign-on claim](#single-sign-on). Someone without a value of
+  every attribute in a rule gets no rows from that rule; their other rules still apply. Whole numbers
+  go up to 9,007,199,254,740,991; use text for longer ids. An attribute a rule uses can't be deleted.
 - **No rule means no rows.** Turning security on with no rules hides every row from non-admins.
 - **Queries that can't be filtered are refused**, not answered with fewer rows: a block whose
   fact table has no join path to a rule's dimension fails with `row_security_unreachable`, and a
@@ -87,7 +93,7 @@ filtered on the server; admins are not restricted.
   **open reference data** is listed in full when it can't be connected to your rule; measures are
   always filtered.
 - **Run history** is shown only to people whose data access matches the run's (and to admins).
-  Changing a model's row security, or a user's groups, hides the data of earlier runs from them;
+  Changing a model's row security, or a user's groups or attribute values, hides the data of earlier runs from them;
   **Run now** shows the report with their own data. Schedules run with their owner's access.
 - **Changes apply on the next request.** A browser tab that already loaded value lists or previews
   may keep showing them for a few minutes after a user's access is narrowed; signing out clears
@@ -103,7 +109,10 @@ filtered on the server; admins are not restricted.
 
 Row security adds a database migration. Rolling QuackUI back to a version without it would show
 every row to everyone who can use a secured model: before any rollback, remove model use from
-restricted groups, and back up Postgres before upgrading.
+restricted groups, and back up Postgres before upgrading. A version with row security but without
+attributes refuses queries of users whose rules use attributes, so give them other rules first. Single
+sign-on doesn't refresh values under that version: after upgrading again, change each mapped
+attribute's claim and back, which clears its values until each person's next sign-in.
 
 ### Column security
 
@@ -229,10 +238,17 @@ changes made there to a mapped group are overwritten at each member's next sign-
 is removed or a mapped group renamed, the memberships SSO gave are removed at the next restart.
 Group names that match no group are ignored and logged.
 
+**Attributes.** An admin can map an attribute to a claim in **File › Attributes** (the exact name of a
+top-level claim). Each SSO sign-in sets the user's values from that claim, a single value or a list,
+in the ID token or else UserInfo; without it, or when any part can't be used, they have none and see no
+rows through rules that use it. Values set this way can't be edited in File › Users, only removed until
+the next SSO sign-in. Changing the claim removes everyone's values at once. Map only claims people
+can't change about themselves at the provider.
+
 **Sessions.** SSO sessions end after `QUACKUI_OIDC_SESSION_MAX_HOURS` (default 24) even when active,
-so someone removed at the provider can't keep using an SSO session past that time. Group claims are
-only re-read at an SSO sign-in: an account that also has a password keeps its last SSO-set groups
-when it signs in with the password, so use `QUACKUI_PASSWORD_LOGIN=admins` if that matters, and
+so someone removed at the provider can't keep using an SSO session past that time. Group and
+attribute claims are only re-read at an SSO sign-in: an account that also has a password keeps its
+last SSO-set groups and values when it signs in with the password, so use `QUACKUI_PASSWORD_LOGIN=admins` if that matters, and
 disable an account in File › Users to end its access at once. Schedules a removed person owns keep
 running until their account is disabled. Signing out of QuackUI does not sign out of the provider.
 
@@ -242,12 +258,14 @@ with a password as a way in when the provider is down; QuackUI logs a warning at
 one.
 
 **Changing provider.** A new `QUACKUI_OIDC_ISSUER` is a new provider: sessions and links from the
-old one stop working. Non-admins are relinked by verified email on their next sign-in; admins sign
+old one stop working, and attribute values it gave are removed at startup (a new client id removes
+them too). Non-admins are relinked by verified email on their next sign-in; admins sign
 in with their password and link again from Account. An admin without a password needs another
 admin to set one first.
 
 **Turning SSO off.** Unset the `QUACKUI_OIDC_*` variables and `QUACKUI_PASSWORD_LOGIN`, then
-restart. SSO sessions end, and mapped group memberships stay as they were (admins can remove them).
+restart. SSO sessions end, attribute values from claims are removed, and mapped group memberships
+stay as they were (admins can remove them).
 Users created by SSO have no password until an admin sets one in File › Users.
 
 ## API tokens
@@ -262,13 +280,13 @@ curl -H "Authorization: Bearer $QUACKUI_TOKEN" https://bi.example.com/api/report
 - A token acts as its owner, with the role, groups, row security and column security they have at each request.
 - It can be limited to scopes. A `write` scope includes the `read` scope of its area.
 
-| Scope                           | Covers                                                          |
-| ------------------------------- | --------------------------------------------------------------- |
-| `reports:read`, `reports:write` | Reports, folders and images                                     |
-| `data:read`                     | Querying models and exporting reports                           |
-| `runs:read`, `runs:write`       | Runs and their exports, schedules and deliveries                |
-| `models:read`, `models:write`   | Models and sources                                              |
-| `admin:read`, `admin:write`     | Groups, permissions, data security, destinations, listing users |
+| Scope                           | Covers                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------- |
+| `reports:read`, `reports:write` | Reports, folders and images                                                 |
+| `data:read`                     | Querying models and exporting reports                                       |
+| `runs:read`, `runs:write`       | Runs and their exports, schedules and deliveries                            |
+| `models:read`, `models:write`   | Models and sources                                                          |
+| `admin:read`, `admin:write`     | Groups, attributes, permissions, data security, destinations, listing users |
 
 - No token can manage tokens, passwords, single sign-on links or user accounts. `GET /api/auth/me`
   works with any token.
@@ -277,7 +295,8 @@ curl -H "Authorization: Bearer $QUACKUI_TOKEN" https://bi.example.com/api/report
 - Runs, reports and schedules made with a token stay after it is revoked. After a leak, check the
   owner's schedules too.
 - Single sign-on doesn't end tokens: someone removed at the provider keeps theirs until they expire,
-  are revoked or the account is disabled. Their groups stay as at the last SSO sign-in.
+  are revoked or the account is disabled. Their groups and attribute values stay as at the last SSO
+  sign-in.
 - Only a hash is stored. An `Authorization` header without a QuackUI token (as some reverse proxies
   add) is ignored.
 

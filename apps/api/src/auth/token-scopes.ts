@@ -63,6 +63,12 @@ export const TOKEN_ROUTES: Record<string, RouteScope> = {
   "DELETE /api/sources/:id": "models:write",
 
   "GET /api/users": "admin:read",
+  "GET /api/users/:id/attributes": "admin:read",
+  "PUT /api/users/:id/attributes/:attributeId": "admin:write",
+  "GET /api/attributes": "admin:read",
+  "POST /api/attributes": "admin:write",
+  "PATCH /api/attributes/:id": "admin:write",
+  "DELETE /api/attributes/:id": "admin:write",
   "GET /api/groups": "admin:read",
   "POST /api/groups": "admin:write",
   "GET /api/groups/:id": "admin:read",

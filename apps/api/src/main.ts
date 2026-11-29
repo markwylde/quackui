@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { reconcileAttributeValues } from "./access/attributes.ts";
 import { createRoutes, notFound } from "./app.ts";
 import { ensureBootstrapAdmin } from "./auth/bootstrap.ts";
 import { purgeEndedSessions, sessionPolicy } from "./auth/session.ts";
@@ -40,6 +41,10 @@ async function main() {
     log.info("single sign-on enabled", { issuer: config.oidc.issuer });
     await reconcileManagedMemberships(sql, config.oidc);
   }
+  await reconcileAttributeValues(
+    sql,
+    config.oidc && { issuer: config.oidc.issuer, clientId: config.oidc.clientId },
+  );
   await warnIfNoPasswordAdmin(sql, config.passwordLogin);
   const ended = await purgeEndedSessions(sql, sessionPolicy(config));
   if (ended) log.info("ended sessions the sign-in settings no longer allow", { ended });
