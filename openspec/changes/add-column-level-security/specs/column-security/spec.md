@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Protected columns
-Admins SHALL be able to protect columns of a source, grant groups **full** or **masked** access to each, change those grants and remove a protection. A protection SHALL apply to every model over that source and to every field that reads the column. Only columns in the source's catalog SHALL be newly protected. Only admins SHALL read or change protections. A change that states the policy revision it was based on SHALL be refused with 409 `stale_revision` when the revision has changed.
+Admins SHALL be able to protect columns of a source, grant groups **full** or **masked** access to each, change those grants and remove a protection. A protection SHALL apply to every model over that source and to every field that reads the column. Only columns in the source's catalog SHALL be newly protected. Only admins SHALL read or change protections. A change that states the policy revision it was based on SHALL be refused with 409 `stale_revision` when the revision has changed. Each change SHALL be recorded in the audit log with the column and its grants from and to; a request that changes nothing SHALL record nothing.
 
 #### Scenario: Every field of a column
 - **WHEN** an admin protects `employees.salary`, which backs a dimension and a Sum measure in one model and an Average in another

@@ -214,6 +214,31 @@ describe.skipIf(!hasDb)("column-level security", () => {
       expect(await security()).toMatchObject({ policyRevision: before + 3, protections: [] });
     });
 
+    test("changes are audited, and saving the same grants is not", async () => {
+      const put = (grants: Any) =>
+        req(`/api/sources/${source}/column-security`, {
+          method: "PUT",
+          json: { schema: "main", table: "pay", column: "salary", grants },
+          cookie: admin(),
+        });
+      const count = async () =>
+        (
+          await app.sql`SELECT details FROM audit_log
+            WHERE action = 'source.column_security' AND target_id = ${source} ORDER BY id DESC`
+        ).map((r: Any) => (typeof r.details === "string" ? JSON.parse(r.details) : r.details));
+      await put(null);
+      const n = (await count()).length;
+      await put([]);
+      await put([]);
+      const entries = await count();
+      expect(entries.length).toBe(n + 1);
+      expect(entries[0].column).toEndWith("pay.salary");
+      expect(entries[0].changes).toEqual({
+        protected: { from: false, to: true },
+        grants: { from: null, to: [] },
+      });
+    });
+
     test("a change based on an older revision is refused", async () => {
       const put = (expectedRevision: number) =>
         req(`/api/sources/${source}/column-security`, {

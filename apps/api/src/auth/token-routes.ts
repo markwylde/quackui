@@ -20,7 +20,7 @@ export function tokenRoutes(handler: Handler) {
       }),
       POST: handler({ access: "viewer", body: CreateTokenRequestSchema }, async (ctx, body) => {
         if (!ctx.user) throw errors.unauthorized();
-        return json(await createToken(ctx.deps.sql, ctx.user, body), { status: 201 });
+        return json(await createToken(ctx.deps.sql, ctx.user, body, ctx.audit), { status: 201 });
       }),
     },
 
@@ -28,7 +28,7 @@ export function tokenRoutes(handler: Handler) {
       DELETE: handler({ access: "viewer" }, async (ctx) => {
         if (!ctx.user) throw errors.unauthorized();
         const id = idParam(ctx.params, "id", "Token");
-        if (!(await revokeToken(ctx.deps.sql, ctx.user.id, id)))
+        if (!(await revokeToken(ctx.deps.sql, ctx.user.id, id, ctx.audit)))
           throw errors.notFound("Token not found");
       }),
     },
@@ -46,7 +46,7 @@ export function tokenRoutes(handler: Handler) {
       DELETE: handler({ access: "admin" }, async (ctx) => {
         const id = idParam(ctx.params, "id", "User");
         const tokenId = idParam(ctx.params, "tokenId", "Token");
-        if (!(await revokeToken(ctx.deps.sql, id, tokenId)))
+        if (!(await revokeToken(ctx.deps.sql, id, tokenId, ctx.audit)))
           throw errors.notFound("Token not found");
       }),
     },

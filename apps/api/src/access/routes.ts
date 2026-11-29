@@ -15,6 +15,7 @@ import {
   UpdateFolderRequestSchema,
 } from "@quackui/shared";
 import type { SQL } from "bun";
+import { changesOf, listChanges } from "../audit/record.ts";
 import { LOCKS } from "../db.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { UUID_RE } from "../sources/repo.ts";
@@ -36,7 +37,7 @@ import {
   subtree,
   tooDeep,
 } from "./index.ts";
-import { bumpRevision, guardOverlaps, lockRowSecurity } from "./rowsecurity.ts";
+import { bumpRevision, guardOverlaps, lockRowSecurity, overlapDetails } from "./rowsecurity.ts";
 
 const pgCode = (err: unknown) => {
   const e = err as { errno?: string; code?: string };
@@ -262,6 +263,16 @@ async function modelGrantsOf(sql: SQL, modelId: string): Promise<ModelGrantsResp
   return { grants: rows.map((g) => ({ groupId: g.id, groupName: g.name, builtin: g.builtin })) };
 }
 
+/** A folder's name, for audit details. */
+async function folderName(sql: SQL, id: string | null): Promise<string | null> {
+  if (id === null) return null;
+  const [f]: { name: string }[] =
+    await sql`SELECT name::text AS name FROM folders WHERE id = ${id}`;
+  return f?.name ?? null;
+}
+
+const grantText = (g: { groupName: string; level: string }) => `${g.groupName}: ${g.level}`;
+
 async function requireGroups(tx: SQL, ids: string[]) {
   if (!ids.length) return;
   const found: { id: string }[] = await tx`SELECT id FROM groups WHERE id IN ${tx(ids)}`;
@@ -279,10 +290,18 @@ export function accessRoutes(handler: Handler) {
       POST: handler({ access: "admin", body: GroupRequestSchema }, async (ctx, body) => {
         const { sql } = ctx.deps;
         try {
-          const [g]: { id: string }[] = await sql`
-            INSERT INTO groups (name) VALUES (${body.name}) RETURNING id`;
+          const id = await sql.begin(async (tx) => {
+            const [g]: { id: string }[] = await tx`
+              INSERT INTO groups (name) VALUES (${body.name}) RETURNING id`;
+            const created = (g as { id: string }).id;
+            await ctx.audit(tx, {
+              action: "group.create",
+              target: { type: "group", id: created, name: body.name },
+            });
+            return created;
+          });
           return json(
-            { group: groupDto(mappedNames(ctx), await loadGroup(sql, (g as { id: string }).id)) },
+            { group: groupDto(mappedNames(ctx), await loadGroup(sql, id)) },
             { status: 201 },
           );
         } catch (err) {
@@ -302,7 +321,19 @@ export function accessRoutes(handler: Handler) {
         const g = await loadGroup(sql, id);
         if (g.builtin) throw builtinGroup();
         try {
-          await sql`UPDATE groups SET name = ${body.name}, updated_at = now() WHERE id = ${id}`;
+          await sql.begin(async (tx) => {
+            const [cur]: { name: string }[] = await tx`
+              SELECT name::text AS name FROM groups WHERE id = ${id} FOR UPDATE`;
+            if (!cur) throw errors.notFound("Group not found");
+            await tx`UPDATE groups SET name = ${body.name}, updated_at = now() WHERE id = ${id}`;
+            const changes = changesOf({ name: cur.name }, { name: body.name });
+            if (changes)
+              await ctx.audit(tx, {
+                action: "group.rename",
+                target: { type: "group", id, name: body.name },
+                details: { changes },
+              });
+          });
         } catch (err) {
           if (pgCode(err) === "23505") throw groupNameTaken();
           throw err;
@@ -314,15 +345,38 @@ export function accessRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         const g = await loadGroup(sql, id);
         if (g.builtin) throw builtinGroup();
-        // Memberships, grants, row rules and column grants go with it (ON DELETE CASCADE). Losing a rule only
+        // Memberships, grants, row rules and column grants go with it. Losing a rule only
         // narrows a union, so no one gains rows; the revision still changes for each model.
         await sql.begin(async (tx) => {
           await lockRowSecurity(tx);
+          // Locked first, so nothing new can refer to it.
+          const [cur]: { name: string }[] = await tx`
+            SELECT name::text AS name FROM groups WHERE id = ${id} FOR UPDATE`;
+          // Deleted here rather than by the cascade, so the counts are what this really removed.
+          const rules: { model_id: string }[] = await tx`
+            DELETE FROM model_row_rules WHERE group_id = ${id} RETURNING model_id`;
           await bumpColumnPoliciesOf(tx, id);
-          const models: { model_id: string }[] = await tx`
-            SELECT model_id FROM model_row_rules WHERE group_id = ${id}`;
-          await tx`DELETE FROM groups WHERE id = ${id} AND NOT builtin`;
-          for (const m of models) await bumpRevision(tx, m.model_id, ctx.user?.id ?? null);
+          const columnGrants = await tx`
+            DELETE FROM column_grants WHERE group_id = ${id} RETURNING 1`;
+          const modelGrants = await tx`
+            DELETE FROM model_grants WHERE group_id = ${id} RETURNING 1`;
+          const folderGrants = await tx`
+            DELETE FROM folder_grants WHERE group_id = ${id} RETURNING 1`;
+          const members = await tx`DELETE FROM group_members WHERE group_id = ${id} RETURNING 1`;
+          const gone = await tx`DELETE FROM groups WHERE id = ${id} AND NOT builtin RETURNING 1`;
+          if (gone.length)
+            await ctx.audit(tx, {
+              action: "group.delete",
+              target: { type: "group", id, name: cur?.name ?? g.name },
+              details: {
+                members: members.length,
+                folderGrants: folderGrants.length,
+                modelGrants: modelGrants.length,
+                rowRules: rules.length,
+                columnGrants: columnGrants.length,
+              },
+            });
+          for (const m of rules) await bumpRevision(tx, m.model_id, ctx.user?.id ?? null);
         });
       }),
     },
@@ -334,10 +388,20 @@ export function accessRoutes(handler: Handler) {
         const g = await loadGroup(sql, id);
         if (g.builtin) throw builtinGroup();
         const userId = body.userId.toLowerCase();
-        const [u] = await sql`SELECT 1 FROM users WHERE id = ${userId}`;
+        const [u]: { email: string }[] = await sql`
+          SELECT email::text AS email FROM users WHERE id = ${userId}`;
         if (!u) throw errors.notFound("User not found");
-        await sql`INSERT INTO group_members (group_id, user_id) VALUES (${id}, ${userId})
-                  ON CONFLICT DO NOTHING`;
+        await sql.begin(async (tx) => {
+          const added = await tx`
+            INSERT INTO group_members (group_id, user_id) VALUES (${id}, ${userId})
+            ON CONFLICT DO NOTHING RETURNING 1`;
+          if (added.length)
+            await ctx.audit(tx, {
+              action: "group.member_add",
+              target: { type: "group", id, name: g.name },
+              details: { userId, user: u.email },
+            });
+        });
         return groupDetail(sql, id, mappedNames(ctx));
       }),
     },
@@ -349,7 +413,18 @@ export function accessRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         const g = await loadGroup(sql, id);
         if (g.builtin) throw builtinGroup();
-        await sql`DELETE FROM group_members WHERE group_id = ${id} AND user_id = ${userId}`;
+        await sql.begin(async (tx) => {
+          const gone = await tx`
+            DELETE FROM group_members WHERE group_id = ${id} AND user_id = ${userId} RETURNING 1`;
+          if (!gone.length) return;
+          const [u]: { email: string }[] = await tx`
+            SELECT email::text AS email FROM users WHERE id = ${userId}`;
+          await ctx.audit(tx, {
+            action: "group.member_remove",
+            target: { type: "group", id, name: g.name },
+            details: { userId, user: u?.email ?? null },
+          });
+        });
         return groupDetail(sql, id, mappedNames(ctx));
       }),
     },
@@ -384,7 +459,13 @@ export function accessRoutes(handler: Handler) {
             const [f]: { id: string }[] = await tx`
               INSERT INTO folders (parent_id, root_owner_id, name, created_by)
               VALUES (${parentId}, ${owner}, ${body.name}, ${a.id}) RETURNING id`;
-            return (f as { id: string }).id;
+            const created = (f as { id: string }).id;
+            await ctx.audit(tx, {
+              action: "folder.create",
+              target: { type: "folder", id: created, name: body.name },
+              details: { parent: await folderName(tx, parentId) },
+            });
+            return created;
           });
           return json(await folderDto(sql, a, id), { status: 201 });
         } catch (err) {
@@ -498,6 +579,23 @@ export function accessRoutes(handler: Handler) {
                 parent_id = ${moving ? target : f.parent_id},
                 updated_at = now()
               WHERE id = ${id}`;
+            const name = await folderName(tx, id);
+            const nextParent = moving ? (target ?? null) : f.parent_id;
+            const changes = {
+              ...changesOf({ name: f.name }, { name: name ?? f.name }),
+              ...(nextParent !== f.parent_id && {
+                parent: {
+                  from: await folderName(tx, f.parent_id),
+                  to: await folderName(tx, nextParent),
+                },
+              }),
+            };
+            if (Object.keys(changes).length)
+              await ctx.audit(tx, {
+                action: "folder.update",
+                target: { type: "folder", id, name },
+                details: { changes },
+              });
           });
         } catch (err) {
           if (pgCode(err) === "23505") throw folderNameTaken();
@@ -520,6 +618,10 @@ export function accessRoutes(handler: Handler) {
             throw new HttpError(409, "folder_not_empty", "Only an empty folder can be deleted");
           try {
             await tx`DELETE FROM folders WHERE id = ${id}`;
+            await ctx.audit(tx, {
+              action: "folder.delete",
+              target: { type: "folder", id, name: f.name },
+            });
           } catch (err) {
             // A report or subfolder landed meanwhile.
             if (pgCode(err) === "23503")
@@ -540,8 +642,8 @@ export function accessRoutes(handler: Handler) {
         const id = uuidParam(ctx.params, "id", "Folder");
         const { sql } = ctx.deps;
         await sql.begin(async (tx) => {
-          const [f]: { root_owner_id: string | null }[] = await tx`
-            SELECT root_owner_id FROM folders WHERE id = ${id} FOR UPDATE`;
+          const [f]: { root_owner_id: string | null; name: string }[] = await tx`
+            SELECT root_owner_id, name::text AS name FROM folders WHERE id = ${id} FOR UPDATE`;
           if (!f) throw errors.notFound("Folder not found");
           if (f.root_owner_id)
             throw new HttpError(400, "private_folder", "Folders in My reports can't be shared");
@@ -550,10 +652,22 @@ export function accessRoutes(handler: Handler) {
             tx,
             grants.map((g) => g.groupId),
           );
+          const before = (await grantsOf(tx, id)).grants.map(grantText);
           await tx`DELETE FROM folder_grants WHERE folder_id = ${id}`;
           for (const g of grants)
             await tx`INSERT INTO folder_grants (folder_id, group_id, level)
                      VALUES (${id}, ${g.groupId}, ${g.level})`;
+          const changes = listChanges(
+            "grants",
+            before,
+            (await grantsOf(tx, id)).grants.map(grantText),
+          );
+          if (changes)
+            await ctx.audit(tx, {
+              action: "folder.grants",
+              target: { type: "folder", id, name: f.name },
+              details: { changes },
+            });
         });
         return grantsOf(sql, id);
       }),
@@ -571,15 +685,28 @@ export function accessRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         await sql.begin(async (tx) => {
           await lockRowSecurity(tx);
-          const [m] = await tx`SELECT 1 FROM models WHERE id = ${id} FOR UPDATE`;
+          const [m]: { name: string }[] = await tx`
+            SELECT name::text AS name FROM models WHERE id = ${id} FOR UPDATE`;
           if (!m) throw errors.notFound("Model not found");
           const ids = body.groupIds.map((g) => g.toLowerCase());
           await requireGroups(tx, ids);
+          const before = (await modelGrantsOf(tx, id)).grants.map((g) => g.groupName);
           await tx`DELETE FROM model_grants WHERE model_id = ${id}`;
           for (const g of ids)
             await tx`INSERT INTO model_grants (model_id, group_id) VALUES (${id}, ${g})`;
           // A grant can make an unsecured model share tables with a secured one (D11).
-          await guardOverlaps(tx, id, body.acknowledgeOverlap, ctx.user?.id ?? null);
+          const acked = await guardOverlaps(tx, id, body.acknowledgeOverlap, ctx.user?.id ?? null);
+          const changes = listChanges(
+            "groups",
+            before,
+            (await modelGrantsOf(tx, id)).grants.map((g) => g.groupName),
+          );
+          if (changes || acked.length)
+            await ctx.audit(tx, {
+              action: "model.grants",
+              target: { type: "model", id, name: m.name },
+              details: { ...(changes && { changes }), ...overlapDetails(id, acked) },
+            });
         });
         return modelGrantsOf(sql, id);
       }),

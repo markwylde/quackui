@@ -6,6 +6,7 @@ import {
   type TokenScope,
 } from "@quackui/shared";
 import type { SQL } from "bun";
+import type { AuditFn } from "../audit/record.ts";
 import { type Ctx, errors, HttpError, type SessionUser } from "../http.ts";
 import { hashToken, newToken } from "./session.ts";
 import { toUser, type UserRow } from "./users-repo.ts";
@@ -33,7 +34,11 @@ const toToken = (r: TokenRow): ApiToken => ({
   lastUsedAt: r.last_used_at ? iso(r.last_used_at) : null,
 });
 
-export type TokenAuth = { user: SessionUser; scopes: TokenScope[] | null };
+export type TokenAuth = {
+  user: SessionUser;
+  scopes: TokenScope[] | null;
+  token: { id: string; name: string };
+};
 
 /**
  * The QuackUI token a request presents. Anything else in `Authorization` belongs to a proxy in
@@ -49,9 +54,13 @@ export function readApiToken(req: Request): string | null {
 export async function tokenResolver(ctx: Ctx, token: string): Promise<TokenAuth | null> {
   const { sql, config } = ctx.deps;
   const issuer = config.oidc?.issuer ?? null;
-  const [row]: (UserRow & { token_id: string; token_scopes: string | null; stale: boolean })[] =
-    await sql`
-    SELECT t.id AS token_id, to_json(t.scopes)::text AS token_scopes, u.*,
+  const [row]: (UserRow & {
+    token_id: string;
+    token_name: string;
+    token_scopes: string | null;
+    stale: boolean;
+  })[] = await sql`
+    SELECT t.id AS token_id, t.name AS token_name, to_json(t.scopes)::text AS token_scopes, u.*,
       (t.last_used_at IS NULL
         OR t.last_used_at < now() - make_interval(mins => ${TOUCH_MINUTES})) AS stale,
       EXISTS (SELECT 1 FROM user_identities i
@@ -67,7 +76,11 @@ export async function tokenResolver(ctx: Ctx, token: string): Promise<TokenAuth 
       AND (last_used_at IS NULL OR last_used_at < now() - make_interval(mins => ${TOUCH_MINUTES}))`;
   const scopes = row.token_scopes ? (JSON.parse(row.token_scopes) as TokenScope[]) : null;
   // A pending password change concerns password sessions only.
-  return { user: { ...toUser(row), mustChangePassword: false, sessionId: null }, scopes };
+  return {
+    user: { ...toUser(row), mustChangePassword: false, sessionId: null },
+    scopes,
+    token: { id: row.token_id, name: row.token_name },
+  };
 }
 
 /** A user's usable and recently expired tokens, newest first. */
@@ -87,6 +100,7 @@ export async function createToken(
   sql: SQL,
   me: SessionUser,
   req: CreateTokenRequest,
+  audit: AuditFn,
 ): Promise<{ token: ApiToken; secret: string }> {
   const secret = `${TOKEN_PREFIX}${newToken()}`;
   const scopes = req.scopes ? [...new Set(req.scopes)] : null;
@@ -112,16 +126,37 @@ export async function createToken(
               (SELECT array_agg(value) FROM json_array_elements_text(${scopes ? JSON.stringify(scopes) : "[]"}::text::json)),
               now() + make_interval(days => ${req.expiresInDays}))
       RETURNING id, name, created_at, expires_at, last_used_at`;
-    return toToken({ ...(row as TokenRow), scopes });
+    const made = toToken({ ...(row as TokenRow), scopes });
+    await audit(tx, {
+      action: "token.create",
+      target: { type: "token", id: made.id, name: made.name },
+      details: { user: me.email, scopes: scopes ?? "all", expiresAt: made.expiresAt },
+    });
+    return made;
   });
   return { token, secret };
 }
 
 /** Revoke one of a user's tokens; false when they have no such token. */
-export async function revokeToken(sql: SQL, userId: string, id: string): Promise<boolean> {
-  const rows = await sql`
-    DELETE FROM api_tokens WHERE id = ${id} AND user_id = ${userId} RETURNING id`;
-  return rows.length > 0;
+export async function revokeToken(
+  sql: SQL,
+  userId: string,
+  id: string,
+  audit: AuditFn,
+): Promise<boolean> {
+  return sql.begin(async (tx) => {
+    const [gone]: { name: string }[] = await tx`
+      DELETE FROM api_tokens WHERE id = ${id} AND user_id = ${userId} RETURNING name`;
+    if (!gone) return false;
+    const [owner]: { email: string }[] = await tx`
+      SELECT email::text AS email FROM users WHERE id = ${userId}`;
+    await audit(tx, {
+      action: "token.revoke",
+      target: { type: "token", id, name: gone.name },
+      details: { user: owner?.email ?? null, userId },
+    });
+    return true;
+  });
 }
 
 /** Drop tokens that can't work again: long expired, or ended by an epoch change. */

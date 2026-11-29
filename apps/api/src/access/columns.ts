@@ -17,6 +17,7 @@ import {
   tableKey,
 } from "@quackui/shared";
 import type { SQL } from "bun";
+import { type AuditFn, changesOf } from "../audit/record.ts";
 import { errors, HttpError } from "../http.ts";
 import { catalogOf, parseJson, type SourceWithCatalogRow } from "../sources/repo.ts";
 import { type Actor, isAdmin, loadActor, userGroups } from "./index.ts";
@@ -139,6 +140,7 @@ export async function putColumnSecurity(
   sourceId: string,
   body: PutColumnSecurityRequest,
   userId: string | null,
+  audit: AuditFn,
 ) {
   const { schema, table, column } = body;
   await sql.begin(async (tx) => {
@@ -158,10 +160,33 @@ export async function putColumnSecurity(
     const where = tx`source_id = ${sourceId} AND schema_name = ${schema}
       AND table_name = ${table} AND column_name = ${column}`;
     const [existing] = await tx`SELECT 1 FROM column_protections WHERE ${where}`;
+    const grantsNow = async () => {
+      const rows: { name: string; level: string }[] = await tx`
+        SELECT g.name::text AS name, c.level FROM column_grants c JOIN groups g ON g.id = c.group_id
+        WHERE ${where} ORDER BY g.name, g.id`;
+      return rows.map((r) => ({ group: r.name, level: r.level }));
+    };
+    const was = existing ? await grantsNow() : null;
+    const record = async () => {
+      const [source]: { name: string }[] =
+        await tx`SELECT name FROM sources WHERE id = ${sourceId}`;
+      await audit(tx, {
+        action: "source.column_security",
+        target: { type: "source", id: sourceId, name: source?.name },
+        details: {
+          column: `${tableKey(schema, table)}.${column}`,
+          changes: {
+            ...changesOf({ protected: was !== null }, { protected: body.grants !== null }),
+            grants: { from: was, to: body.grants === null ? null : await grantsNow() },
+          },
+        },
+      });
+    };
     if (body.grants === null) {
       if (!existing) return;
       await tx`DELETE FROM column_protections WHERE ${where}`;
       await bump(tx, sourceId);
+      await record();
       return;
     }
     if (!existing && !hasColumn(catalog, body))
@@ -195,6 +220,7 @@ export async function putColumnSecurity(
         INSERT INTO column_grants (source_id, schema_name, table_name, column_name, group_id, level)
         VALUES (${sourceId}, ${schema}, ${table}, ${column}, ${g.groupId}, ${g.level})`;
     await bump(tx, sourceId);
+    await record();
   });
 }
 

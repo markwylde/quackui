@@ -18,7 +18,7 @@ export function columnSecurityRoutes(handler: Handler) {
       ),
       PUT: handler({ access: "admin", body: PutColumnSecurityRequestSchema }, async (ctx, body) => {
         const id = sourceId(ctx.params);
-        await putColumnSecurity(ctx.deps.sql, id, body, ctx.user?.id ?? null);
+        await putColumnSecurity(ctx.deps.sql, id, body, ctx.user?.id ?? null, ctx.audit);
         return columnSecurityOf(ctx.deps.sql, id);
       }),
     },

@@ -40,6 +40,7 @@ import {
   requireReport,
 } from "../access/index.ts";
 import { rowAccess } from "../access/rows.ts";
+import { changesOf } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 import { checkWriteFeatures } from "../write-features.ts";
@@ -289,6 +290,12 @@ async function holdFolder(tx: SQL, folderId: string) {
   if (!f) throw errors.notFound("Folder not found");
 }
 
+/** A folder's name, for audit details. */
+async function folderName(tx: SQL, id: string): Promise<string | null> {
+  const [f]: { name: string }[] = await tx`SELECT name::text AS name FROM folders WHERE id = ${id}`;
+  return f?.name ?? null;
+}
+
 /** A folder the actor may create reports in (404 hidden, 403 view only). */
 async function targetFolder(sql: SQL, a: Actor, folderId: string | undefined): Promise<string> {
   if (!folderId) return privateRoot(sql, a.id);
@@ -328,7 +335,13 @@ export function reportRoutes(handler: Handler) {
               INSERT INTO reports (name, description, model_id, folder_id, definition, created_by, updated_by)
               VALUES (${body.name}, ${body.description ?? null}, ${modelId}, ${folderId}, ${JSON.stringify(def)}::jsonb, ${user}, ${user})
               RETURNING id`;
-            return (r as { id: string }).id;
+            const created = (r as { id: string }).id;
+            await ctx.audit(tx, {
+              action: "report.create",
+              target: { type: "report", id: created, name: body.name },
+              details: { folder: await folderName(tx, folderId) },
+            });
+            return created;
           });
           return json(await detail(sql, a, id), { status: 201 });
         } catch (err) {
@@ -350,8 +363,14 @@ export function reportRoutes(handler: Handler) {
         await requireReport(sql, a, id, "edit");
         try {
           await sql.begin(async (tx) => {
-            const [r]: { model_id: string; revision: number; definition: unknown }[] = await tx`
-              SELECT model_id, revision, definition FROM reports WHERE id = ${id} FOR UPDATE`;
+            const [r]: {
+              model_id: string;
+              revision: number;
+              definition: unknown;
+              name: string;
+              description: string | null;
+            }[] = await tx`
+              SELECT model_id, revision, definition, name::text AS name, description FROM reports WHERE id = ${id} FOR UPDATE`;
             if (!r) throw errors.notFound("Report not found");
             // Again under the row lock, so a move or revoke that committed first wins.
             await requireReport(tx, a, id, "edit");
@@ -382,6 +401,17 @@ export function reportRoutes(handler: Handler) {
                 definition = ${JSON.stringify(definition)}::jsonb, revision = revision + 1,
                 updated_by = ${ctx.user?.id ?? null}, updated_at = now()
               WHERE id = ${id}`;
+            const changes = changesOf({ name: r.name }, { name: body.name });
+            await ctx.audit(tx, {
+              action: "report.update",
+              target: { type: "report", id, name: body.name },
+              details: {
+                revision: r.revision + 1,
+                contentChanged: !Bun.deepEquals(previous, definition),
+                descriptionChanged: (r.description ?? null) !== (body.description ?? null),
+                ...(changes && { changes }),
+              },
+            });
           });
         } catch (err) {
           if (pgCode(err) === "23505") throw nameTaken();
@@ -400,8 +430,14 @@ export function reportRoutes(handler: Handler) {
             SELECT id FROM report_schedules WHERE report_id = ${id}`;
           const runIds: { id: string }[] = await tx`
             SELECT id FROM report_runs WHERE report_id = ${id} AND status IN ('queued', 'running')`;
-          const rows = await tx`DELETE FROM reports WHERE id = ${id} RETURNING id`;
+          const rows: { name: string }[] = await tx`
+            DELETE FROM reports WHERE id = ${id} RETURNING name::text AS name`;
           if (!rows.length) throw errors.notFound("Report not found");
+          await ctx.audit(tx, {
+            action: "report.delete",
+            target: { type: "report", id, name: rows[0]?.name },
+            details: { schedules: scheduleIds.length },
+          });
           return { schedules: scheduleIds.map((r) => r.id), runs: runIds.map((r) => r.id) };
         });
         // After commit: stop the runs here and drop the cron entries (reconcile repairs failures).
@@ -453,6 +489,15 @@ export function reportRoutes(handler: Handler) {
                   (r as { id: string }).id,
                   ReportDefinitionReadSchema.parse(parseJson(row.definition)),
                 );
+                await ctx.audit(tx, {
+                  action: "report.duplicate",
+                  target: { type: "report", id: (r as { id: string }).id, name },
+                  details: {
+                    from: row.name,
+                    fromId: id,
+                    folder: await folderName(tx, folderId),
+                  },
+                });
                 return (r as { id: string }).id;
               });
               return json(await detail(sql, a, newId), { status: 201 });
@@ -482,7 +527,9 @@ export function reportRoutes(handler: Handler) {
         );
         try {
           await sql.begin(async (tx) => {
-            await tx`SELECT 1 FROM reports WHERE id = ${id} FOR UPDATE`;
+            const [r]: { name: string; folder_id: string }[] = await tx`
+              SELECT name::text AS name, folder_id FROM reports WHERE id = ${id} FOR UPDATE`;
+            if (!r) throw errors.notFound("Report not found");
             await holdFolder(tx, folderId);
             // Again under the locks, so a concurrent move or revoke that committed first wins.
             await requireReport(tx, a, id, "edit", "You can't move this report");
@@ -495,6 +542,19 @@ export function reportRoutes(handler: Handler) {
             );
             // The definition, revision, schedules and runs stay; who can reach them changes now.
             await tx`UPDATE reports SET folder_id = ${folderId} WHERE id = ${id}`;
+            if (r.folder_id !== folderId)
+              await ctx.audit(tx, {
+                action: "report.move",
+                target: { type: "report", id, name: r.name },
+                details: {
+                  changes: {
+                    folder: {
+                      from: await folderName(tx, r.folder_id),
+                      to: await folderName(tx, folderId),
+                    },
+                  },
+                },
+              });
           });
         } catch (err) {
           if (pgCode(err) === "23505") throw nameTaken();

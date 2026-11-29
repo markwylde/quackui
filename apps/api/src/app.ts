@@ -1,6 +1,7 @@
 import { columnSecurityRoutes } from "./access/columnroutes.ts";
 import { accessRoutes } from "./access/routes.ts";
 import { rowSecurityRoutes } from "./access/rowroutes.ts";
+import { auditRoutes } from "./audit/routes.ts";
 import { OidcService } from "./auth/oidc.ts";
 import { authRoutes } from "./auth/routes.ts";
 import { sessionResolver } from "./auth/session.ts";
@@ -44,6 +45,7 @@ export function createRoutes(input: AppDeps) {
     ...runRoutes(handler),
     ...exportRoutes(handler),
     ...deliveryRoutes(handler),
+    ...auditRoutes(handler),
   };
   applyTokenScopes(routes);
   return routes;
