@@ -14,7 +14,7 @@
 
 ## 3. Integration checks
 
-- [ ] 3.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh` and verify they pass
+- [x] 3.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh` and verify they pass
 
 ## Workflow follow-up
 
