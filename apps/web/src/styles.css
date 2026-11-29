@@ -36,6 +36,7 @@
   /* Grounds */
   --color-canvas: #faf9f5;
   --color-snap-dot: #d6d3d1;
+  --color-grid-column: #fafaf9;
   --color-surface: #ffffff;
   --color-chrome: #f3f1ea;
   --color-strip: #f2f0ea;
@@ -124,6 +125,7 @@ html {
 
   --color-canvas: #161513;
   --color-snap-dot: #3d3a36;
+  --color-grid-column: #262421;
   --color-surface: #1f1d1a;
   --color-chrome: #262421;
   --color-strip: #1b1a17;
@@ -333,6 +335,7 @@ a {
   --color-duck-600: #a87a00;
   --color-canvas: #faf9f5;
   --color-snap-dot: #d6d3d1;
+  --color-grid-column: #fafaf9;
   --color-surface: #ffffff;
   --color-chrome: #f3f1ea;
   --color-strip: #f2f0ea;
