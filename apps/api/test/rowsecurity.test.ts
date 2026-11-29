@@ -493,6 +493,15 @@ describe.skipIf(!hasDb)("row-level security", () => {
       const ok = await saveModel(model, edit, { confirmRowRules: [country] });
       expect(ok.status).toBe(200);
       expect(await revision()).toBeGreaterThan(r0);
+      // Each moved rule is a change of access, with the columns it left and went to.
+      const moved = await app.sql`
+        SELECT details->>'group' AS name, details->'rebound'->0->>'from' AS was,
+          details->'rebound'->0->>'to' AS now
+        FROM audit_log WHERE action = 'model.row_rule_save' AND target_id = ${model}
+          AND details->>'modelSaved' = 'true'`;
+      expect(moved.map((m: { name: string }) => m.name).sort()).toEqual(["UK Sales", "US Sales"]);
+      expect(moved[0].was).toEndWith(".country (text)");
+      expect(moved[0].now).toEndWith(".region (text)");
       const s = await body(req(`/api/models/${model}/row-security`, { cookie: admin() }));
       expect(
         s.rules.find((x: { groupId: string }) => x.groupId === ukGroup).conditions[0].column,
@@ -995,6 +1004,11 @@ describe.skipIf(!hasDb)("row-level security", () => {
       expect(
         (await body(req(`/api/models/${m}/row-security`, { cookie: admin() }))).openTables,
       ).toEqual([]);
+      const [pruned] = await app.sql`
+        SELECT details->'changes'->'openTables'->'from'->>0 AS was FROM audit_log
+        WHERE action = 'model.row_security' AND target_id = ${m}
+          AND details->>'modelSaved' = 'true'`;
+      expect(pruned?.was).toBe("retail.main.gone");
     });
 
     test("a run answers 404 once the user loses use of its model", async () => {

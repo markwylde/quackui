@@ -205,5 +205,12 @@
     "destinations.delete",
     "workspace.openFile"
   ],
+  "File / Audit log": [
+    "audit.list",
+    "audit.export",
+    "audit.settings",
+    "audit.setRetention",
+    "workspace.filterList"
+  ],
   "Run delivery": ["runs.send", "runs.deliveries", "runs.retryDelivery"]
 }

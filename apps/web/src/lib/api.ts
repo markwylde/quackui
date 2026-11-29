@@ -1,5 +1,8 @@
 import {
   type AcknowledgeOverlap,
+  type AuditFilter,
+  AuditListResponseSchema,
+  AuditSettingsSchema,
   type AuthOptionsResponse,
   AuthOptionsResponseSchema,
   CHART_WRITE_VERSION,
@@ -40,6 +43,7 @@ import {
   PASSWORD_CHANGE_REQUIRED,
   PrivateFolderListResponseSchema,
   type Problem,
+  type PutAuditSettingsRequest,
   type PutFolderGrantsRequest,
   type PutRowRuleRequest,
   type PutRowSecurityRequest,
@@ -423,6 +427,20 @@ export const api = {
     (await request(`/api/schedules/${id}`, ScheduleResponseSchema, { method: "PUT", body }))
       .schedule,
   deleteSchedule: (id: string) => request(`/api/schedules/${id}`, null, { method: "DELETE" }),
+
+  /** Audit entries, newest first, after the cursor `before`. */
+  listAudit: (q: AuditFilter & { before?: string; limit?: number } = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
+    const qs = p.toString();
+    return request(`/api/audit${qs ? `?${qs}` : ""}`, AuditListResponseSchema);
+  },
+  /** Every matching entry as CSV. */
+  exportAudit: (filter: AuditFilter, signal?: AbortSignal) =>
+    exportFile("/api/audit/export", filter, signal),
+  auditSettings: () => request("/api/audit/settings", AuditSettingsSchema),
+  saveAuditSettings: (body: PutAuditSettingsRequest) =>
+    request("/api/audit/settings", AuditSettingsSchema, { method: "PUT", body }),
 
   /** Everything but secrets for admins; names, types and whether enabled for editors. */
   listDestinations: () => request("/api/destinations", DestinationListResponseSchema),

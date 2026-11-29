@@ -17,6 +17,7 @@ export type FilePage =
   | "users"
   | "groups"
   | "destinations"
+  | "audit"
   | "account";
 
 export type Route =
@@ -35,6 +36,7 @@ export const FILE_PATH: Record<FilePage, string> = {
   users: "/admin/users",
   groups: "/admin/groups",
   destinations: "/admin/destinations",
+  audit: "/admin/audit",
   account: "/account",
 };
 
@@ -43,6 +45,7 @@ const FILE_MIN_ROLE: Partial<Record<FilePage, Role>> = {
   users: "admin",
   groups: "admin",
   destinations: "admin",
+  audit: "admin",
 };
 
 /** Who may switch a document of this kind to Editing. */

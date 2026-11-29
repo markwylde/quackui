@@ -1,5 +1,6 @@
 import type { SQL } from "bun";
 import { fromBunSql, PgBoss } from "pg-boss";
+import { purgeAudit } from "./audit/routes.ts";
 import { cleanupSessions } from "./auth/session.ts";
 import { cleanupTokens } from "./auth/tokens.ts";
 import { DELIVER_QUEUE, DELIVERIES_RECONCILE_QUEUE } from "./delivery/outbox.ts";
@@ -21,6 +22,7 @@ import type { SourcesService } from "./sources/service.ts";
 export const CLEANUP_QUEUE = "auth.cleanup";
 export const SCAN_QUEUE = "sources.scan";
 export const IMAGES_PURGE_QUEUE = "report-images.purge";
+export const AUDIT_PURGE_QUEUE = "audit.purge";
 export const CACHE_PURGE_QUEUE = "query-cache.purge";
 
 export async function startJobs(
@@ -60,6 +62,13 @@ export async function startJobs(
     if (n) log.info("unused report images purged", { n });
   });
   await boss.schedule(IMAGES_PURGE_QUEUE, "29 * * * *");
+
+  await boss.createQueue(AUDIT_PURGE_QUEUE, { policy: "stately" });
+  await boss.work(AUDIT_PURGE_QUEUE, async () => {
+    const n = await purgeAudit(sql);
+    if (n) log.info("old audit entries purged", { n });
+  });
+  await boss.schedule(AUDIT_PURGE_QUEUE, "41 * * * *");
 
   sources.enqueue = async () => {
     await boss.send(SCAN_QUEUE, {});

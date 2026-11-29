@@ -40,7 +40,7 @@ export function deliveryRoutes(handler: Handler) {
       ),
       POST: handler({ access: "admin", body: DestinationRequestSchema }, async (ctx, body) =>
         json(
-          { destination: await ctx.deps.destinations.create(body, actor(ctx).id) },
+          { destination: await ctx.deps.destinations.create(body, actor(ctx).id, ctx.audit) },
           { status: 201 },
         ),
       ),
@@ -52,16 +52,17 @@ export function deliveryRoutes(handler: Handler) {
           idParam(ctx.params, "Destination"),
           body,
           actor(ctx).id,
+          ctx.audit,
         ),
       })),
       DELETE: handler({ access: "admin" }, async (ctx) => {
-        await ctx.deps.destinations.remove(idParam(ctx.params, "Destination"));
+        await ctx.deps.destinations.remove(idParam(ctx.params, "Destination"), ctx.audit);
       }),
     },
 
     "/api/destinations/:id/test": {
       POST: handler({ access: "admin", body: TestDestinationRequestSchema }, async (ctx, body) =>
-        ctx.deps.destinations.test(idParam(ctx.params, "Destination"), body),
+        ctx.deps.destinations.test(idParam(ctx.params, "Destination"), body, ctx.audit),
       ),
     },
 
@@ -75,7 +76,12 @@ export function deliveryRoutes(handler: Handler) {
         const id = idParam(ctx.params, "Run");
         await requireSendable(ctx.deps.sql, actor(ctx), id);
         const user = ctx.user as NonNullable<typeof ctx.user>;
-        await ctx.deps.deliveries.sendRun(id, body, { id: user.id, name: user.displayName });
+        await ctx.deps.deliveries.sendRun(
+          id,
+          body,
+          { id: user.id, name: user.displayName },
+          ctx.audit,
+        );
         return json({ deliveries: await ctx.deps.deliveries.list(id) }, { status: 202 });
       }),
     },
@@ -88,7 +94,7 @@ export function deliveryRoutes(handler: Handler) {
           SELECT run_id FROM deliveries WHERE id = ${id}`;
         if (!d) throw errors.notFound("Delivery not found");
         await requireSendable(sql, actor(ctx), d.run_id, "Delivery");
-        await deliveries.retry(id);
+        await deliveries.retry(id, ctx.audit);
         return { deliveries: await deliveries.list(d.run_id) };
       }),
     },

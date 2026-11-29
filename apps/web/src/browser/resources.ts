@@ -1,4 +1,9 @@
 import {
+  AUDIT_PAGE_MAX,
+  AuditFilterSchema,
+  AuditListResponseSchema,
+  AuditRetentionSchema,
+  AuditSettingsSchema,
   CreateFolderRequestSchema,
   CreateReportRequestSchema,
   DeliverySchema,
@@ -22,14 +27,19 @@ import {
   SchedulePreviewRequestSchema,
   ScheduleRequestSchema,
   SendRunRequestSchema,
+  shortensRetention,
   TestDestinationRequestSchema,
   TestDestinationResponseSchema,
 } from "@quackui/shared";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
+import { saveFile } from "@/components/export/exports";
 import { ApiError, api } from "@/lib/api";
+import { retentionText } from "@/lib/audit";
 import { localId } from "@/lib/id";
 import {
+  AUDIT_KEY,
+  AUDIT_SETTINGS_KEY,
   DESTINATIONS_KEY,
   FOLDERS_KEY,
   folderGrantsKey,
@@ -944,6 +954,92 @@ define(
       "Its secrets are removed. A destination that schedules use can only be disabled.",
       () => changed(qc, DESTINATIONS_KEY, api.deleteDestination(destinationId)),
     ),
+  admin,
+);
+
+const auditFilter = z.strictObject(AuditFilterSchema.shape);
+define(
+  "audit.list",
+  auditFilter.extend({
+    before: z.string().min(1).max(100).optional(),
+    limit: z.number().int().min(1).max(AUDIT_PAGE_MAX).optional(),
+  }),
+  "List audit entries",
+  {
+    description: "Entries, newest first, and a cursor when more exist",
+    schema: AuditListResponseSchema,
+    notes: [
+      "Pass next as before for the following page. to is exclusive; from and to are instants.",
+      "q matches people's names and emails and item names, literally and ignoring case.",
+    ],
+    relatedCommands: ["audit.export", "workspace.filterList"],
+  },
+  "Reads audit entries",
+  { kind: "sign_in", outcome: "failure" },
+  (_, input) => api.listAudit(input),
+  admin,
+);
+define(
+  "audit.export",
+  auditFilter,
+  "Export audit entries as CSV",
+  {
+    description: "The downloaded file's name, size and type",
+    schema: z.object({ fileName: z.string(), bytes: z.number(), contentType: z.string() }),
+    notes: ["audit_export_too_large: narrow the filters. The export is recorded as an entry."],
+  },
+  "Downloads every matching entry",
+  { kind: "access", from: "2026-01-01T00:00:00Z" },
+  async ({ qc }, input) => {
+    const file = await api.exportAudit(input);
+    saveFile(file);
+    await qc.invalidateQueries({ queryKey: AUDIT_KEY });
+    return { fileName: file.fileName, bytes: file.blob.size, contentType: file.blob.type };
+  },
+  admin,
+);
+define(
+  "audit.settings",
+  noInput,
+  "Read audit log retention",
+  { description: "Days entries are kept; null is forever", schema: AuditSettingsSchema },
+  "Reads the setting",
+  {},
+  () => api.auditSettings(),
+  admin,
+);
+define(
+  "audit.setRetention",
+  z.strictObject({ retentionDays: AuditRetentionSchema }),
+  "Set audit log retention",
+  "Whether it was saved and the days kept (null is forever), or a pending decision when entries would be kept for less",
+  "Saves the setting; entries older than it are deleted for good",
+  { retentionDays: 365 },
+  async ({ qc }, { retentionDays }) => {
+    const { retentionDays: expected } = await api.auditSettings();
+    const save = async () => {
+      try {
+        const saved = await api.saveAuditSettings({ retentionDays, expected });
+        qc.setQueryData(AUDIT_SETTINGS_KEY, saved);
+        return { saved: true, ...saved };
+      } finally {
+        await qc.invalidateQueries({ queryKey: AUDIT_KEY });
+        await qc.invalidateQueries({ queryKey: AUDIT_SETTINGS_KEY });
+      }
+    };
+    if (!shortensRetention(expected, retentionDays)) return save();
+    const { decisions } = requireWorkspace();
+    return decisions.run(async (prompt) => {
+      const choice = await askToDelete(
+        prompt,
+        "audit-retention",
+        "Delete older entries?",
+        `Entries older than ${retentionText(retentionDays)} will be deleted for good, within the hour and from then on. This can’t be undone.`,
+        "Delete older entries",
+      );
+      return choice === "cancel" ? { saved: false, retentionDays: expected } : save();
+    });
+  },
   admin,
 );
 

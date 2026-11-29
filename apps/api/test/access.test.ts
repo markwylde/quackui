@@ -1104,6 +1104,11 @@ describe.skipIf(!hasDb)("access control", () => {
       "GET /api/auth/oidc/callback": { kind: "open" },
       "POST /api/auth/oidc/link": { kind: "open" },
       "GET /api/users": { kind: "open" },
+      // Admin only; the roles are covered in audit.test.ts.
+      "GET /api/audit": { kind: "open" },
+      "POST /api/audit/export": { kind: "open" },
+      "GET /api/audit/settings": { kind: "open" },
+      "PUT /api/audit/settings": { kind: "open" },
       "POST /api/users": { kind: "open" },
       "PATCH /api/users/:id": { kind: "item", role: "admin", body: { disabled: false } },
       "POST /api/users/:id/password": {

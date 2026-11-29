@@ -226,6 +226,8 @@ describe("api proxy", () => {
     const opts = { queryBatchTimeoutS: 30, exportTimeoutS: 300 };
     expect(longRouteTimeout("POST", "/api/reports/r1/export", opts)).toBe(310_000);
     expect(longRouteTimeout("POST", "/api/runs/r1/export/", opts)).toBe(310_000);
+    expect(longRouteTimeout("POST", "/api/audit/export", opts)).toBe(310_000);
+    expect(longRouteTimeout("GET", "/api/audit", opts)).toBeNull();
     expect(longRouteTimeout("POST", "/api/models/m1/query/batch", opts)).toBe(40_000);
     expect(longRouteTimeout("POST", "/api/reports/r1/export")).toBe(130_000);
     expect(longRouteTimeout("GET", "/api/reports/r1/export", opts)).toBeNull();

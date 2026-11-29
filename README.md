@@ -332,6 +332,28 @@ is incomplete, the alert isn't evaluated, and recipients who asked for failure n
 A failed send is retried for about two and a half hours; the run's **Deliveries** tab shows every
 attempt and has Retry. Limits are set with `QUACKUI_DELIVERY_*` in [`.env.example`](.env.example).
 
+## Audit log
+
+**File › Audit log** shows admins who did what and when: sign-ins (refused ones too), changes to
+users, API tokens, groups, grants and row security, edits to reports, folders, models, sources, schedules and
+destinations, exports, and deliveries. Entries can be filtered and exported as CSV, and the export
+is recorded too.
+
+- **What an entry holds.** The time, the person (and the API token, if one was used), the action, the item, the client's IP address and
+  what changed, such as a role from viewer to editor or the values of a row rule. It never holds
+  passwords, tokens, secrets, report or model definitions, query results or prompt answers.
+- **What isn't recorded.** Looking at reports, running them (see **File › Runs**), refused requests
+  other than sign-ins, and anything before the upgrade that added the log.
+- **If an entry can't be stored**, the change it describes isn't made. A message already sent and a
+  refused sign-in stand, and the problem is in the API's log.
+- **Retention.** Entries are kept for 365 days unless an admin chooses otherwise, from 30 to 3650
+  days or forever. Older ones are deleted hourly. Changing it is recorded.
+- **Personal data.** Entries hold names, email addresses, IP addresses and, for refused sign-ins,
+  whatever was typed as the email. They outlive the accounts they name. Choose a retention that fits
+  your policy, and treat exported files accordingly.
+- **Limits.** The app can't change or delete single entries, but anyone with access to the database
+  can. Copy exports elsewhere if you need evidence that an administrator can't touch.
+
 ## Development
 
 See [`AGENTS.md`](AGENTS.md).

@@ -19,6 +19,7 @@ import type { SQL } from "bun";
 import type { z } from "zod";
 import { type Actor, canEditSchedules, EDIT, reportLevel } from "../access/index.ts";
 import { canViewRunData, rowSettings } from "../access/rows.ts";
+import { type AuditFn, changesOf } from "../audit/record.ts";
 import { cancelPending } from "../delivery/destinations.ts";
 import { afterRun, readPlan } from "../delivery/outbox.ts";
 import { type CheckedDelivery, checkDelivery } from "../delivery/validate.ts";
@@ -116,6 +117,53 @@ type Guard = (tx: SQL) => Promise<void>;
 async function lockReportOf(tx: SQL, scheduleId: string) {
   await tx`SELECT 1 FROM reports r JOIN report_schedules s ON s.report_id = r.id
            WHERE s.id = ${scheduleId} FOR SHARE OF r`;
+}
+
+/** What audit entries say about a schedule: its settings and who gets it, not its answers. */
+async function auditedSchedule(tx: SQL, id: string) {
+  const [s]: {
+    name: string;
+    cron: string;
+    timezone: string;
+    enabled: boolean;
+    owner: string | null;
+    report: string;
+    answers: string;
+    alert: string | null;
+  }[] = await tx`
+    SELECT s.name::text AS name, s.cron, s.timezone, s.enabled, u.email::text AS owner,
+      r.name::text AS report, s.answers::text AS answers, s.alert::text AS alert
+    FROM report_schedules s JOIN reports r ON r.id = s.report_id
+    LEFT JOIN users u ON u.id = s.owner_id WHERE s.id = ${id}`;
+  if (!s) return null;
+  const deliveries: {
+    name: string;
+    recipients: unknown;
+    channel: string | null;
+    content: unknown;
+    note: string | null;
+    failure_notices: boolean;
+  }[] = await tx`
+    SELECT d.name::text AS name, sd.recipients, sd.channel, sd.content, sd.note,
+      sd.failure_notices FROM schedule_deliveries sd
+    JOIN delivery_destinations d ON d.id = sd.destination_id
+    WHERE sd.schedule_id = ${id} ORDER BY sd.position`;
+  const { report, answers, alert, ...settings } = s;
+  return {
+    report,
+    answers,
+    alert,
+    notes: JSON.stringify(deliveries.map((d) => d.note)),
+    settings: {
+      ...settings,
+      deliveries: deliveries.map((d) => ({
+        destination: d.name,
+        to: d.channel ?? parseJson<string[]>(d.recipients) ?? [],
+        content: parseJson<Record<string, unknown>>(d.content) ?? {},
+        failureNotices: d.failure_notices,
+      })),
+    },
+  };
 }
 
 export class ScheduleService {
@@ -390,7 +438,7 @@ export class ScheduleService {
     }
   }
 
-  async create(reportId: string, body: Body, user: Actor): Promise<Schedule> {
+  async create(reportId: string, body: Body, user: Actor, audit: AuditFn): Promise<Schedule> {
     await this.check(reportId, body);
     const userId = user.id;
     try {
@@ -402,6 +450,12 @@ export class ScheduleService {
         RETURNING id`;
         const created = (row as { id: string }).id;
         await this.writeDelivery(tx, created, body, true);
+        const s = await auditedSchedule(tx, created);
+        await audit(tx, {
+          action: "schedule.create",
+          target: { type: "schedule", id: created, name: body.name },
+          details: { report: s?.report, reportId, ...s?.settings },
+        });
         return created;
       });
       await this.registerSoon({ id, ...body });
@@ -415,6 +469,7 @@ export class ScheduleService {
     id: string,
     body: Body,
     user: Actor,
+    audit: AuditFn,
     guard: Guard = async () => {},
   ): Promise<Schedule> {
     const userId = user.id;
@@ -426,13 +481,31 @@ export class ScheduleService {
       const rows = await this.sql.begin(async (tx) => {
         await lockReportOf(tx, id);
         await guard(tx);
+        await tx`SELECT 1 FROM report_schedules WHERE id = ${id} FOR UPDATE`;
+        const before = await auditedSchedule(tx, id);
         const changed = await tx`
         UPDATE report_schedules SET name = ${body.name}, cron = ${body.cron},
           timezone = ${body.timezone}, answers = ${JSON.stringify(body.answers)}::jsonb,
           enabled = ${body.enabled}, updated_by = ${userId}, owner_id = ${userId}, updated_at = now(),
           config_rev = config_rev + 1
         WHERE id = ${id} RETURNING id`;
-        if (changed.length) await this.writeDelivery(tx, id, body, false);
+        if (changed.length) {
+          await this.writeDelivery(tx, id, body, false);
+          const after = await auditedSchedule(tx, id);
+          const changes = changesOf(before?.settings ?? {}, after?.settings ?? {});
+          await audit(tx, {
+            action: "schedule.update",
+            target: { type: "schedule", id, name: body.name },
+            details: {
+              report: after?.report,
+              reportId: cur.report_id,
+              ...(changes && { changes }),
+              answersChanged: before?.answers !== after?.answers,
+              alertChanged: before?.alert !== after?.alert,
+              notesChanged: before?.notes !== after?.notes,
+            },
+          });
+        }
         return changed;
       });
       if (!rows.length) throw errors.notFound("Schedule not found");
@@ -443,16 +516,26 @@ export class ScheduleService {
     return this.get(id, user);
   }
 
-  async remove(id: string, guard: Guard = async () => {}): Promise<void> {
+  async remove(id: string, audit: AuditFn, guard: Guard = async () => {}): Promise<void> {
     const rows = await this.sql.begin(async (tx) => {
       await lockReportOf(tx, id);
       await guard(tx);
+      // Locked before its pending deliveries, as an update does.
+      await tx`SELECT 1 FROM report_schedules WHERE id = ${id} FOR UPDATE`;
       await cancelPending(
         tx,
         tx`schedule_delivery_id IN (SELECT id FROM schedule_deliveries WHERE schedule_id = ${id})`,
         "schedule_removed",
       );
-      return tx`DELETE FROM report_schedules WHERE id = ${id} RETURNING id`;
+      const s = await auditedSchedule(tx, id);
+      const gone = await tx`DELETE FROM report_schedules WHERE id = ${id} RETURNING id`;
+      if (gone.length)
+        await audit(tx, {
+          action: "schedule.delete",
+          target: { type: "schedule", id, name: s?.settings.name },
+          details: { report: s?.report },
+        });
+      return gone;
     });
     if (!rows.length) throw errors.notFound("Schedule not found");
     await this.unregister([id]);

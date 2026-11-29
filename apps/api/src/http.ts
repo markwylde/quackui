@@ -7,6 +7,7 @@ import {
 } from "@quackui/shared";
 import type { Server, SQL } from "bun";
 import type { z } from "zod";
+import { type AuditFn, recordAudit } from "./audit/record.ts";
 import type { OidcService } from "./auth/oidc.ts";
 import { readApiToken, type TokenAuth } from "./auth/tokens.ts";
 import type { Config } from "./config.ts";
@@ -99,8 +100,12 @@ export type Ctx = {
   user: SessionUser | null;
   /** The scopes of the API token used; null for a session or an unlimited token. */
   tokenScopes: TokenScope[] | null;
+  /** The API token used; null for a session. */
+  apiToken: { id: string; name: string } | null;
   /** Headers to attach to the response (e.g. Set-Cookie). */
   headers: Headers;
+  /** Records an audit entry as the caller, in the transaction of the change it describes. */
+  audit: AuditFn;
 };
 
 const ROLE_RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2 };
@@ -223,7 +228,22 @@ export function makeHandler(
         secureCookies: publicOrigin.startsWith("https:"),
         user: null,
         tokenScopes: null,
+        apiToken: null,
         headers: new Headers(),
+        audit: (tx, entry) => {
+          const u = ctx.user;
+          return recordAudit(
+            tx,
+            u
+              ? { kind: "user", id: u.id, name: u.displayName, email: u.email }
+              : { kind: "anonymous" },
+            // Which of the person's tokens acted, if one did.
+            ctx.apiToken
+              ? { ...entry, details: { ...entry.details, apiToken: ctx.apiToken } }
+              : entry,
+            ctx.ip,
+          );
+        },
       };
       let res: Response;
       try {
@@ -241,6 +261,7 @@ export function makeHandler(
           }
           ctx.user = auth.user;
           ctx.tokenScopes = auth.scopes;
+          ctx.apiToken = auth.token;
         } else checkOrigin(req, publicOrigin);
         if (opts.access !== "public") {
           if (token === null) ctx.user = await sessionResolver(ctx);

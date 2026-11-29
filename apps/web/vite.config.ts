@@ -12,8 +12,8 @@ const seconds = (value: string | undefined, fallback: number) => {
 };
 export const EXPORT_PROXY_TIMEOUT_MS =
   (seconds(process.env.QUACKUI_EXPORT_TIMEOUT_S, 120) + MARGIN_S) * 1000;
-/** Export routes (`POST /api/reports/:id/export`, `POST /api/runs/:id/export`). */
-export const EXPORT_PROXY_ROUTE = "^/api/(reports|runs)/[^/]+/export/?$";
+/** Export routes (`POST /api/reports/:id/export`, `POST /api/runs/:id/export`, `POST /api/audit/export`). */
+export const EXPORT_PROXY_ROUTE = "^/api/(?:(?:reports|runs)/[^/]+|audit)/export/?$";
 
 // Same contract as the production proxy (server.ts): Host preserved, client-sent forwarding
 // headers dropped, X-Forwarded-* set from the connection Vite actually received.

@@ -10,13 +10,15 @@ import {
   rowValueFits,
 } from "@quackui/shared";
 import type { SQL } from "bun";
+import { changesOf, listChanges, ruleDetails } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError } from "../http.ts";
 import { UUID_RE } from "../sources/repo.ts";
-import { modelSnapshot, rowAccess, rowSettings } from "./rows.ts";
+import { conditionsOf, modelSnapshot, rowAccess, rowSettings } from "./rows.ts";
 import {
   bumpRevision,
   guardOverlaps,
   lockRowSecurity,
+  overlapDetails,
   overlapsOf,
   rowWarnings,
   ruleDto,
@@ -53,6 +55,14 @@ export async function rowSecurityOf(sql: SQL, modelId: string): Promise<RowSecur
   };
 }
 
+/** A group's rule as stored, for audit details. Only rule writes (under the lock) change it. */
+async function storedRule(tx: SQL, modelId: string, groupId: string) {
+  const [r]: { unrestricted: boolean; conditions: unknown }[] = await tx`
+    SELECT unrestricted, conditions FROM model_row_rules
+    WHERE model_id = ${modelId} AND group_id = ${groupId}`;
+  return r ? { unrestricted: r.unrestricted, conditions: conditionsOf(r.conditions) } : null;
+}
+
 const userId = (ctx: Ctx) => ctx.user?.id ?? null;
 
 export function rowSecurityRoutes(handler: Handler) {
@@ -66,7 +76,8 @@ export function rowSecurityRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         await sql.begin(async (tx) => {
           await lockRowSecurity(tx);
-          const [m] = await tx`SELECT 1 FROM models WHERE id = ${id} FOR UPDATE`;
+          const [m]: { name: string }[] = await tx`
+            SELECT name::text AS name FROM models WHERE id = ${id} FOR UPDATE`;
           if (!m) throw errors.notFound("Model not found");
           const def = await currentDefinition(tx, id);
           const before = await rowSettings(tx, id);
@@ -94,7 +105,18 @@ export function rowSecurityRoutes(handler: Handler) {
             open_tables = ${JSON.stringify(openTables)}::jsonb WHERE model_id = ${id}`;
           // Both ways: turning security off makes this model an unrestricted path to tables
           // another secured model reads.
-          await guardOverlaps(tx, id, body.acknowledgeOverlap, userId(ctx));
+          const acked = await guardOverlaps(tx, id, body.acknowledgeOverlap, userId(ctx));
+          await ctx.audit(tx, {
+            action: "model.row_security",
+            target: { type: "model", id, name: m.name },
+            details: {
+              changes: {
+                ...changesOf({ enabled: before.enabled }, { enabled }),
+                ...listChanges("openTables", before.openTables.slice().sort(), openTables),
+              },
+              ...overlapDetails(id, acked),
+            },
+          });
         });
         return rowSecurityOf(sql, id);
       }),
@@ -107,9 +129,11 @@ export function rowSecurityRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         await sql.begin(async (tx) => {
           await lockRowSecurity(tx);
-          const [m] = await tx`SELECT 1 FROM models WHERE id = ${id} FOR UPDATE`;
+          const [m]: { name: string }[] = await tx`
+            SELECT name::text AS name FROM models WHERE id = ${id} FOR UPDATE`;
           if (!m) throw errors.notFound("Model not found");
-          const [g] = await tx`SELECT 1 FROM groups WHERE id = ${groupId}`;
+          const [g]: { name: string }[] = await tx`
+            SELECT name::text AS name FROM groups WHERE id = ${groupId}`;
           if (!g) throw errors.notFound("Group not found");
           const def = await currentDefinition(tx, id);
           let conditions: RowCondition[] = [];
@@ -140,6 +164,7 @@ export function rowSecurityRoutes(handler: Handler) {
               };
             });
           }
+          const was = await storedRule(tx, id, groupId);
           await tx`
             INSERT INTO model_row_rules (model_id, group_id, unrestricted, conditions, updated_by)
             VALUES (${id}, ${groupId}, ${"unrestricted" in body}, ${JSON.stringify(conditions)}::jsonb,
@@ -147,6 +172,19 @@ export function rowSecurityRoutes(handler: Handler) {
             ON CONFLICT (model_id, group_id) DO UPDATE SET unrestricted = EXCLUDED.unrestricted,
               conditions = EXCLUDED.conditions, updated_by = EXCLUDED.updated_by, updated_at = now()`;
           await bumpRevision(tx, id, userId(ctx));
+          await ctx.audit(tx, {
+            action: "model.row_rule_save",
+            target: { type: "model", id, name: m.name },
+            details: {
+              group: g.name,
+              changes: {
+                rule: {
+                  from: ruleDetails(was),
+                  to: ruleDetails({ unrestricted: "unrestricted" in body, conditions }),
+                },
+              },
+            },
+          });
         });
         return rowSecurityOf(sql, id);
       }),
@@ -156,9 +194,22 @@ export function rowSecurityRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         await sql.begin(async (tx) => {
           await lockRowSecurity(tx);
+          const was = await storedRule(tx, id, groupId);
           const gone = await tx`
             DELETE FROM model_row_rules WHERE model_id = ${id} AND group_id = ${groupId} RETURNING 1`;
-          if (gone.length) await bumpRevision(tx, id, userId(ctx));
+          if (!gone.length) return;
+          await bumpRevision(tx, id, userId(ctx));
+          const [names]: { model: string | null; grp: string | null }[] = await tx`SELECT
+            (SELECT name::text FROM models WHERE id = ${id}) AS model,
+            (SELECT name::text FROM groups WHERE id = ${groupId}) AS grp`;
+          await ctx.audit(tx, {
+            action: "model.row_rule_delete",
+            target: { type: "model", id, name: names?.model },
+            details: {
+              group: names?.grp ?? null,
+              changes: { rule: { from: ruleDetails(was), to: null } },
+            },
+          });
         });
         return rowSecurityOf(sql, id);
       }),

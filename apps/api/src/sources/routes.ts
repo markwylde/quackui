@@ -102,6 +102,12 @@ export function sourceRoutes(handler: Handler) {
               VALUES (${id}, 'uploads', ${`${id}/${name}`}, ${name}, ${st.size}, ${Math.floor(st.mtimeMs)},
                       ${ctx.user?.id ?? null})
               RETURNING *`;
+            // Before the file moves, so a failed entry leaves none behind.
+            await ctx.audit(tx, {
+              action: "source.upload",
+              target: { type: "source", id, name },
+              details: { bytes: st.size },
+            });
             const dir = join(config.uploadsDir, id);
             mkdirSync(dir, { recursive: true });
             renameSync(tmp, join(dir, name));
@@ -177,6 +183,10 @@ export function sourceRoutes(handler: Handler) {
               `This source is used by model ${users.map((u) => `"${u.name}"`).join(", ")}`,
             );
           await tx`DELETE FROM sources WHERE id = ${id}`;
+          await ctx.audit(tx, {
+            action: "source.delete",
+            target: { type: "source", id, name: row.name },
+          });
         });
         // The upload directory is named after the source id (checked to be a uuid above).
         rmSync(join(config.uploadsDir, id), { recursive: true, force: true });
