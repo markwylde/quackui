@@ -2,6 +2,7 @@ import { PASSWORD_MIN_LENGTH, ROLES, type Role, type User } from "@quackui/share
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { ME_KEY } from "@/auth";
+import { askToDelete, useDecisions } from "@/browser/decisions";
 import { useFileListCommands } from "@/browser/file-list";
 import { ROLE_TONE, shortDate } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
@@ -11,7 +12,7 @@ import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
-import { USERS_KEY } from "@/lib/keys";
+import { USERS_KEY, userTokensKey } from "@/lib/keys";
 import { useShell } from "@/shell/context";
 import {
   Cell,
@@ -28,6 +29,7 @@ import {
 } from "@/shell/ListPreview";
 import { matches } from "@/shell/Palette";
 import { ROLE_LABEL } from "@/shell/TitleBar";
+import { UserTokens } from "./ApiTokens";
 
 const ROLE_HELP: Record<Role, string> = {
   admin: "Manages users, sources and models",
@@ -168,8 +170,32 @@ function UserPreview({
   const [dialog, setDialog] = useState<"role" | "reset" | null>(null);
   const toggle = useMutation({
     mutationFn: () => api.updateUser(user.id, { disabled: !user.disabled }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: USERS_KEY }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: USERS_KEY });
+      await qc.invalidateQueries({ queryKey: userTokensKey(user.id) });
+    },
   });
+  const decisions = useDecisions();
+  // Enabling again doesn't bring API tokens back, so say so before ending any.
+  async function onToggle() {
+    const tokens = user.disabled
+      ? []
+      : await qc
+          .fetchQuery({
+            queryKey: userTokensKey(user.id),
+            queryFn: () => api.listUserTokens(user.id),
+          })
+          .catch(() => null);
+    if (tokens?.length === 0) return toggle.mutate();
+    await askToDelete(
+      decisions.ask,
+      `user:${user.id}`,
+      `Disable ${user.displayName}?`,
+      "They are signed out and their API tokens are revoked for good. Enabling them again doesn’t bring the tokens back.",
+      "Disable user",
+      () => toggle.mutateAsync(),
+    ).catch(() => {});
+  }
   const reason = isYou
     ? "You’re the only active admin. Add another admin first."
     : "This is the only active admin. Add another admin first.";
@@ -211,7 +237,7 @@ function UserPreview({
           className={user.disabled ? undefined : "text-bad"}
           aria-disabled={(lastAdmin && !user.disabled) || toggle.isPending || undefined}
           title={lastAdmin && !user.disabled ? reason : undefined}
-          onClick={() => !(lastAdmin && !user.disabled) && !toggle.isPending && toggle.mutate()}
+          onClick={() => !(lastAdmin && !user.disabled) && !toggle.isPending && void onToggle()}
         >
           {user.disabled ? "Enable" : "Disable"}
         </Button>
@@ -228,6 +254,7 @@ function UserPreview({
         <PreviewRow k="Single sign-on" v={user.ssoLinked ? "Linked" : "Not linked"} />
         <PreviewRow k="Added" v={shortDate(user.createdAt)} />
       </PreviewSection>
+      <UserTokens user={user} />
       {dialog === "role" && <RoleDialog user={user} onClose={() => setDialog(null)} />}
       <ResetPasswordDialog
         user={dialog === "reset" ? user : null}
@@ -399,7 +426,7 @@ function ResetPasswordDialog({ user, onClose }: { user: User | null; onClose: ()
         }
       }}
       title="Reset password"
-      description={`${user?.email ?? ""} will be signed out everywhere, and must choose a new password when they next sign in with one.`}
+      description={`${user?.email ?? ""} will be signed out everywhere, and must choose a new password when they next sign in with one. Their API tokens stop working.`}
     >
       <form
         onSubmit={(e) => {

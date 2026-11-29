@@ -11,6 +11,8 @@ import {
   type CreateFolderRequest,
   type CreateModelRequest,
   type CreateReportRequest,
+  type CreateTokenRequest,
+  CreateTokenResponseSchema,
   type CreateUserRequest,
   DeliveryListResponseSchema,
   DestinationListResponseSchema,
@@ -74,6 +76,7 @@ import {
   SqlPreviewSchema,
   type TestDestinationRequest,
   TestDestinationResponseSchema,
+  TokenListResponseSchema,
   type UpdateFolderRequest,
   type UpdateModelRequest,
   type UpdateReportRequest,
@@ -225,6 +228,16 @@ export const api = {
     (await request(`/api/users/${id}`, UserResponseSchema, { method: "PATCH", body })).user,
   resetPassword: async (id: string, password: string): Promise<User> =>
     (await request(`/api/users/${id}/password`, UserResponseSchema, { body: { password } })).user,
+
+  listTokens: async () => (await request("/api/tokens", TokenListResponseSchema)).tokens,
+  /** The only response holding the token itself; don't cache it. */
+  createToken: (body: CreateTokenRequest) =>
+    request("/api/tokens", CreateTokenResponseSchema, { body }),
+  revokeToken: (id: string) => request(`/api/tokens/${id}`, null, { method: "DELETE" }),
+  listUserTokens: async (userId: string) =>
+    (await request(`/api/users/${userId}/tokens`, TokenListResponseSchema)).tokens,
+  revokeUserToken: (userId: string, id: string) =>
+    request(`/api/users/${userId}/tokens/${id}`, null, { method: "DELETE" }),
 
   listSources: () => request("/api/sources", SourceListResponseSchema),
   getSource: (id: string) => request(`/api/sources/${id}`, SourceDetailResponseSchema),

@@ -6,6 +6,8 @@ export const MODELS_KEY = ["models"] as const;
 export const SOURCES_KEY = ["sources"] as const;
 export const RUNS_KEY = ["runs"] as const;
 export const USERS_KEY = ["users"] as const;
+export const tokensKey = (userId: string) => ["tokens", userId] as const;
+export const userTokensKey = (id: string) => ["users", id, "tokens"] as const;
 export const FOLDERS_KEY = ["folders"] as const;
 export const PRIVATE_FOLDERS_KEY = ["folders", "private"] as const;
 export const folderGrantsKey = (id: string) => ["folders", id, "grants"] as const;

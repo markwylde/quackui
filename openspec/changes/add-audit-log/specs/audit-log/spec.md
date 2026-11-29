@@ -42,7 +42,7 @@ The system SHALL record successful and refused password and single sign-on sign-
 - **THEN** one entry records the account's creation by the system and another the sign-in
 
 ### Requirement: Recorded permission changes
-The system SHALL record creating users, changing their role or disabled state, resetting their password, creating, renaming and deleting groups, adding and removing members, and changes to folder grants, model grants, row security and row rules. Each entry SHALL say what changed, from and to. A request that changes nothing SHALL record nothing.
+The system SHALL record creating users, changing their role or disabled state, resetting their password, creating and revoking API tokens, creating, renaming and deleting groups, adding and removing members, and changes to folder grants, model grants, row security and row rules. Each entry SHALL say what changed, from and to. A request that changes nothing SHALL record nothing.
 
 #### Scenario: Role change
 - **WHEN** an admin changes a user from viewer to editor
@@ -55,6 +55,10 @@ The system SHALL record creating users, changing their role or disabled state, r
 #### Scenario: Same grants saved
 - **WHEN** an admin saves the grants a folder already has
 - **THEN** no entry is recorded
+
+#### Scenario: API token
+- **WHEN** a user creates an API token, changes a group with it and an admin revokes it
+- **THEN** entries record the creation with its scopes, the change by the user with that token named, and the revocation by the admin, and none holds the token
 
 #### Scenario: Group deleted
 - **WHEN** a group with members, grants and row rules is deleted
@@ -149,7 +153,7 @@ An entry SHALL be committed if and only if the stored change it describes is. Fi
 - **THEN** no source is registered and no uploaded file is left behind
 
 ### Requirement: Entry content
-An entry SHALL hold its time, actor, action, result, the affected item's type, id and name, the client IP for requests, and action details. Actor and item names SHALL be kept as they were at the time. Entries SHALL NOT hold passwords, tokens, secrets, report or model definitions, query results or prompt answers, and SHALL be bounded in size.
+An entry SHALL hold its time, actor, action, result, the affected item's type, id and name, the client IP for requests, the API token used if any, and action details. Actor and item names SHALL be kept as they were at the time. Entries SHALL NOT hold passwords, tokens, secrets, report or model definitions, query results or prompt answers, and SHALL be bounded in size.
 
 #### Scenario: User renamed or removed
 - **WHEN** a user or item no longer exists
@@ -164,7 +168,7 @@ An entry SHALL hold its time, actor, action, result, the affected item's type, i
 - **THEN** the entry holds the first 20 values of each condition and the number of values
 
 ### Requirement: Admin only
-Only admins SHALL read or export entries or read or change retention. The API SHALL offer no way to change or delete single entries.
+Only admins SHALL read or export entries or read or change retention, and only from a signed-in session, not with an API token. The API SHALL offer no way to change or delete single entries.
 
 #### Scenario: Editor asks
 - **WHEN** an editor requests the list, an export or retention

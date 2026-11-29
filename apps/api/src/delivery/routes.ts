@@ -1,6 +1,7 @@
 import {
   DestinationRequestSchema,
   SendRunRequestSchema,
+  scopeAllows,
   TestDestinationRequestSchema,
 } from "@quackui/shared";
 import type { SQL } from "bun";
@@ -32,7 +33,10 @@ export function deliveryRoutes(handler: Handler) {
   return {
     "/api/destinations": {
       GET: handler({ access: "editor" }, async (ctx) =>
-        ctx.deps.destinations.list(isAdmin(actor(ctx))),
+        // Settings are for admins, and for their tokens only with the admin scope.
+        ctx.deps.destinations.list(
+          isAdmin(actor(ctx)) && scopeAllows(ctx.tokenScopes, "admin:read"),
+        ),
       ),
       POST: handler({ access: "admin", body: DestinationRequestSchema }, async (ctx, body) =>
         json(

@@ -115,6 +115,9 @@ const RECORDED = [
   "POST /api/users",
   "PATCH /api/users/:id",
   "POST /api/users/:id/password",
+  "POST /api/tokens",
+  "DELETE /api/tokens/:id",
+  "DELETE /api/users/:id/tokens/:tokenId",
   "POST /api/groups",
   "PATCH /api/groups/:id",
   "DELETE /api/groups/:id",
@@ -414,6 +417,49 @@ describe.skipIf(!hasDb)("audit log", () => {
       const e = await only();
       expect(e).toMatchObject({ action: "user.password_reset", target_name: email });
       expect(JSON.stringify(e)).not.toContain("reset-pass");
+    });
+
+    test("API tokens: created, used, revoked, holding no secret; closed to the log", async () => {
+      const u = await x.user("admin");
+      await clear(app);
+      const make = async (name: string) =>
+        readJson(await ok(send("POST", "/api/tokens", { name, expiresInDays: 30 }, u.cookie), 201));
+      const one = await make("CI");
+      expect(await only()).toMatchObject({
+        action: "token.create",
+        actor_id: u.id,
+        target_id: one.token.id,
+        target_name: "CI",
+        details: { user: u.email, scopes: "all" },
+      });
+      expect(JSON.stringify(await entriesOf(app))).not.toContain(one.secret);
+      await clear(app);
+      const auth = { authorization: `Bearer ${one.secret}` };
+      await ok(x.req("/api/groups", { json: { name: `G ${uid()}` }, headers: auth }), 201);
+      expect(await only()).toMatchObject({
+        action: "group.create",
+        actor_id: u.id,
+        details: { apiToken: { id: one.token.id, name: "CI" } },
+      });
+      expect((await x.req("/api/audit", { headers: auth })).status).toBe(403);
+      await clear(app);
+      await ok(send("DELETE", `/api/tokens/${one.token.id}`, undefined, u.cookie), 204);
+      expect(
+        (await send("DELETE", `/api/tokens/${one.token.id}`, undefined, u.cookie)).status,
+      ).toBe(404);
+      expect(await only()).toMatchObject({ action: "token.revoke", actor_id: u.id });
+      const two = await make("Two");
+      await clear(app);
+      await ok(send("DELETE", `/api/users/${u.id}/tokens/${two.token.id}`), 204);
+      expect(await only()).toMatchObject({
+        action: "token.revoke",
+        actor_id: adminId,
+        details: { user: u.email },
+      });
+      await make("Three");
+      await clear(app);
+      await ok(send("PATCH", `/api/users/${u.id}`, { disabled: true }));
+      expect((await only()).details.tokensRevoked).toBe(1);
     });
 
     test("groups and members; deleting says what went with it", async () => {

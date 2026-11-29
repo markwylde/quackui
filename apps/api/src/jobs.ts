@@ -2,6 +2,7 @@ import type { SQL } from "bun";
 import { fromBunSql, PgBoss } from "pg-boss";
 import { purgeAudit } from "./audit/routes.ts";
 import { cleanupSessions } from "./auth/session.ts";
+import { cleanupTokens } from "./auth/tokens.ts";
 import { DELIVER_QUEUE, DELIVERIES_RECONCILE_QUEUE } from "./delivery/outbox.ts";
 import type { DeliveryService } from "./delivery/service.ts";
 import { log } from "./log.ts";
@@ -38,6 +39,7 @@ export async function startJobs(
   await boss.createQueue(CLEANUP_QUEUE);
   await boss.work(CLEANUP_QUEUE, async () => {
     await cleanupSessions(sql);
+    await cleanupTokens(sql);
   });
   await boss.schedule(CLEANUP_QUEUE, "0 * * * *");
 

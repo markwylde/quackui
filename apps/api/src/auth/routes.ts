@@ -90,9 +90,10 @@ export function authRoutes(handler: Handler) {
     "/api/auth/logout": {
       POST: handler({ access: "optional", allowPasswordChangePending: true }, async (ctx) => {
         const me = ctx.user;
-        if (me)
+        const sessionId = me?.sessionId;
+        if (me && sessionId)
           await ctx.deps.sql.begin(async (tx) => {
-            if (!(await deleteSession(tx, me.sessionId))) return;
+            if (!(await deleteSession(tx, sessionId))) return;
             await ctx.audit(tx, {
               action: "auth.sign_out",
               target: { type: "user", id: me.id, name: me.email },
@@ -117,7 +118,7 @@ export function authRoutes(handler: Handler) {
         async (ctx, body) => {
           const { sql } = ctx.deps;
           const me = ctx.user;
-          if (!me) throw errors.unauthorized();
+          if (!me?.sessionId) throw errors.unauthorized();
           // Verify and update under the user's row lock so a concurrent admin reset/disable (or a
           // second change) is serialised: whichever commits second sees the other's new epoch.
           const updated = await sql.begin(async (tx) => {
@@ -144,6 +145,9 @@ export function authRoutes(handler: Handler) {
             // End every other session; keep this one alive on the new epoch.
             await tx`DELETE FROM sessions WHERE user_id = ${me.id} AND id <> ${me.sessionId}`;
             await tx`UPDATE sessions SET auth_epoch = ${u.auth_epoch} WHERE id = ${me.sessionId}`;
+            // API tokens survive the owner's own change; ones an earlier reset ended stay ended.
+            await tx`UPDATE api_tokens SET auth_epoch = ${u.auth_epoch}
+                     WHERE user_id = ${me.id} AND auth_epoch = ${row.auth_epoch}`;
             await ctx.audit(tx, {
               action: "auth.password_change",
               target: { type: "user", id: me.id, name: me.email },

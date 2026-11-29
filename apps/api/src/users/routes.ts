@@ -98,7 +98,12 @@ export function userRoutes(handler: Handler) {
               auth_epoch = auth_epoch + ${disabling ? 1 : 0},
               updated_at = now()
             WHERE id = ${id} RETURNING *`;
-          if (disabling) await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+          let tokensRevoked = 0;
+          if (disabling) {
+            await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+            const gone = await tx`DELETE FROM api_tokens WHERE user_id = ${id} RETURNING 1`;
+            tokensRevoked = gone.length;
+          }
           // A demotion can end password sessions (admins-only password sign-in); delete them so
           // a later promotion doesn't revive them.
           else if (nextRole !== cur.role) {
@@ -112,7 +117,7 @@ export function userRoutes(handler: Handler) {
             await ctx.audit(tx, {
               action: "user.update",
               target: { type: "user", id, name: cur.email },
-              details: { changes },
+              details: { changes, ...(tokensRevoked && { tokensRevoked }) },
             });
           return u as UserRow;
         });
@@ -131,9 +136,11 @@ export function userRoutes(handler: Handler) {
             WHERE id = ${id} RETURNING *`;
           if (!u) throw errors.notFound("User not found");
           await tx`DELETE FROM sessions WHERE user_id = ${id}`;
+          const tokens = await tx`DELETE FROM api_tokens WHERE user_id = ${id} RETURNING 1`;
           await ctx.audit(tx, {
             action: "user.password_reset",
             target: { type: "user", id, name: u.email },
+            details: tokens.length ? { tokensRevoked: tokens.length } : {},
           });
           return u;
         });

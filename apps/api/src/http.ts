@@ -1,8 +1,15 @@
-import { PASSWORD_CHANGE_REQUIRED, type Role, type User } from "@quackui/shared";
+import {
+  PASSWORD_CHANGE_REQUIRED,
+  type Role,
+  scopeAllows,
+  type TokenScope,
+  type User,
+} from "@quackui/shared";
 import type { Server, SQL } from "bun";
 import type { z } from "zod";
 import { type AuditFn, recordAudit } from "./audit/record.ts";
 import type { OidcService } from "./auth/oidc.ts";
+import { readApiToken, type TokenAuth } from "./auth/tokens.ts";
 import type { Config } from "./config.ts";
 import type { DestinationService } from "./delivery/destinations.ts";
 import type { DeliveryService } from "./delivery/service.ts";
@@ -60,7 +67,8 @@ export function errorResponse(err: HttpError): Response {
   );
 }
 
-export type SessionUser = User & { sessionId: string };
+/** The authenticated user; `sessionId` is null when an API token authenticated the request. */
+export type SessionUser = User & { sessionId: string | null };
 
 export type SampleState = {
   status: "disabled" | "pending" | "generating" | "ready" | "failed";
@@ -90,6 +98,10 @@ export type Ctx = {
   publicOrigin: string;
   secureCookies: boolean;
   user: SessionUser | null;
+  /** The scopes of the API token used; null for a session or an unlimited token. */
+  tokenScopes: TokenScope[] | null;
+  /** The API token used; null for a session. */
+  apiToken: { id: string; name: string } | null;
   /** Headers to attach to the response (e.g. Set-Cookie). */
   headers: Headers;
   /** Records an audit entry as the caller, in the transaction of the change it describes. */
@@ -152,12 +164,21 @@ type HandlerOpts<B extends z.ZodType | undefined> = {
 
 type Body<B> = B extends z.ZodType ? z.infer<B> : undefined;
 
-export type RouteHandler = (
-  req: Request & { params?: Record<string, string> },
-  server: Server<unknown>,
-) => Promise<Response>;
+/** One scope, any one of several, or "any": no scope needed. */
+export type RouteScope = TokenScope | readonly TokenScope[] | "any";
+
+export type RouteHandler = {
+  (req: Request & { params?: Record<string, string> }, server: Server<unknown>): Promise<Response>;
+  access?: Access;
+  /**
+   * The scope an API token needs here, from the table in auth/token-scopes.ts.
+   * Without it the route is for sessions only, so a new route is closed to tokens.
+   */
+  tokenScope?: RouteScope;
+};
 
 export type SessionResolver = (ctx: Ctx) => Promise<SessionUser | null>;
+export type TokenResolver = (ctx: Ctx, token: string) => Promise<TokenAuth | null>;
 
 async function readJsonBody(req: Request, maxBytes?: number): Promise<unknown> {
   if (maxBytes === undefined) return req.json();
@@ -186,12 +207,16 @@ async function readJsonBody(req: Request, maxBytes?: number): Promise<unknown> {
   }
 }
 
-export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
+export function makeHandler(
+  deps: AppDeps,
+  sessionResolver: SessionResolver,
+  tokenResolver: TokenResolver,
+) {
   return function handler<B extends z.ZodType | undefined = undefined>(
     opts: HandlerOpts<B>,
     fn: (ctx: Ctx, body: Body<B>) => Promise<Response | unknown>,
   ): RouteHandler {
-    return async (req, server) => {
+    const route: RouteHandler = async (req, server) => {
       const started = performance.now();
       const publicOrigin = resolvePublicOrigin(req, deps.config);
       const ctx: Ctx = {
@@ -202,6 +227,8 @@ export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
         publicOrigin,
         secureCookies: publicOrigin.startsWith("https:"),
         user: null,
+        tokenScopes: null,
+        apiToken: null,
         headers: new Headers(),
         audit: (tx, entry) => {
           const u = ctx.user;
@@ -210,16 +237,34 @@ export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
             u
               ? { kind: "user", id: u.id, name: u.displayName, email: u.email }
               : { kind: "anonymous" },
-            entry,
+            // Which of the person's tokens acted, if one did.
+            ctx.apiToken
+              ? { ...entry, details: { ...entry.details, apiToken: ctx.apiToken } }
+              : entry,
             ctx.ip,
           );
         },
       };
       let res: Response;
       try {
-        checkOrigin(req, publicOrigin);
+        // A token replaces the cookie altogether. Browsers don't send one by themselves, so it
+        // needs no origin check; public routes ignore it.
+        const token = opts.access === "public" ? null : readApiToken(req);
+        if (token !== null) {
+          const auth = await tokenResolver(ctx, token);
+          if (!auth) throw errors.unauthorized("Invalid or expired API token");
+          if (!route.tokenScope) throw errors.forbidden("API tokens can't be used here");
+          if (route.tokenScope !== "any") {
+            const accepted = [route.tokenScope].flat();
+            if (!accepted.some((s) => scopeAllows(auth.scopes, s)))
+              throw errors.forbidden(`This API token needs the ${accepted.join(" or ")} scope`);
+          }
+          ctx.user = auth.user;
+          ctx.tokenScopes = auth.scopes;
+          ctx.apiToken = auth.token;
+        } else checkOrigin(req, publicOrigin);
         if (opts.access !== "public") {
-          ctx.user = await sessionResolver(ctx);
+          if (token === null) ctx.user = await sessionResolver(ctx);
           if (ctx.user?.mustChangePassword && !opts.allowPasswordChangePending) {
             throw errors.passwordChangeRequired();
           }
@@ -277,6 +322,8 @@ export function makeHandler(deps: AppDeps, sessionResolver: SessionResolver) {
       });
       return res;
     };
+    route.access = opts.access;
+    return route;
   };
 }
 
