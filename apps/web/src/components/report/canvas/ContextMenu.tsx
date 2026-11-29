@@ -92,7 +92,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
                 it.onSelect();
               }}
               className={cn(
-                "flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-hover focus:bg-hover focus:outline-none disabled:text-fg-faint",
+                "flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-hover focus:bg-hover focus:outline-none dark:focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent-rule)] disabled:text-fg-faint",
                 it.danger && "text-red-700",
               )}
             >

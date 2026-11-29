@@ -26,7 +26,24 @@ const palettes = {
   },
 };
 
-export function chartPalette(preset: ChartPreset, surface: "light" | "dark") {
+export type ChartSurface = "light" | "dark";
+
+/**
+ * What charts draw with on a dark surface, apart from series colours. Canvas can't read CSS
+ * variables, so these repeat the `.dark` tokens in styles.css; a test keeps them equal.
+ */
+export const CHART_DARK = {
+  surface: "#1f1d1a",
+  raised: "#2e2b27",
+  text: "#c6c0b6",
+  strong: "#f1ede6",
+  boundary: "#9b958a",
+  grid: "#36332f",
+  /** Text on a series colour: they are all light. */
+  ink: "#161513",
+};
+
+export function chartPalette(preset: ChartPreset, surface: ChartSurface) {
   if (preset === "legacy") return undefined;
   const colors = palettes[preset === "automatic" ? "harbour" : preset];
   const dark = surface === "dark";
@@ -34,23 +51,30 @@ export function chartPalette(preset: ChartPreset, surface: "light" | "dark") {
     categorical: colors[surface].split(" "),
     sequential: colors.sequential[surface].split(" "),
     diverging: colors.diverging[surface].split(" "),
-    text: dark ? "#CBD5E1" : "#334155",
-    boundary: dark ? "#94A3B8" : "#64748B",
-    background: dark ? "#111827" : "#FFFFFF",
+    text: dark ? CHART_DARK.text : "#334155",
+    boundary: dark ? CHART_DARK.boundary : "#64748B",
+    background: dark ? CHART_DARK.surface : "#FFFFFF",
   };
 }
 
-const activeSurface = (): "light" | "dark" =>
+const activeSurface = (): ChartSurface =>
   document.documentElement.classList.contains("dark") ? "dark" : "light";
 function subscribeSurface(listener: () => void) {
   const observer = new MutationObserver(listener);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
   return () => observer.disconnect();
 }
+/** The surface charts are drawn on now. Paper is always light. */
+export function useChartSurface(): ChartSurface {
+  const surface = useSyncExternalStore(
+    subscribeSurface,
+    activeSurface,
+    (): ChartSurface => "light",
+  );
+  return usePrinting() ? "light" : surface;
+}
 export function useChartPalette(preset: ChartPreset) {
-  const surface = useSyncExternalStore(subscribeSurface, activeSurface, (): "light" => "light");
-  // Paper is always light.
-  const mode = usePrinting() ? "light" : surface;
+  const mode = useChartSurface();
   return useMemo(() => chartPalette(preset, mode), [preset, mode]);
 }
 

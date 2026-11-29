@@ -27,9 +27,10 @@ import {
   overrideChartColors,
   useChartPalette,
   useChartSlots,
+  useChartSurface,
 } from "./chartPalette";
 import { chartText, type TooltipItem, tooltipTemplate } from "./chartRuntime";
-import { PALETTE } from "./legacyOptions";
+import { legacyPalette } from "./legacyOptions";
 import { SupplementalChartData } from "./SupplementalChartData";
 import { templatePlot } from "./templateOptions";
 import { styleTemplateSeries, templatePaletteIdentities } from "./templatePalette";
@@ -98,6 +99,7 @@ export function TemplateChart({
     [series],
   );
   const identities = useMemo(() => templatePaletteIdentities(series), [series]);
+  const surface = useChartSurface();
   const slots = useChartSlots(identities, block.chart, slotMemory);
   const resolutionInput = useMemo<ResolveChartOptionsInput | undefined>(() => {
     if (!plot.defaults) return;
@@ -120,7 +122,7 @@ export function TemplateChart({
         ? { min: midpoint - domain, max: midpoint + domain }
         : undefined;
     const defaults: ChartOptionObject = !palette
-      ? { color: PALETTE, ...plot.defaults }
+      ? { color: legacyPalette(surface), ...plot.defaults }
       : {
           ...plot.defaults,
           backgroundColor: palette.background,
@@ -199,7 +201,7 @@ export function TemplateChart({
           }
         : undefined,
     };
-  }, [plot, ids, series, slots, palette, block, result]);
+  }, [plot, ids, series, slots, palette, surface, block, result]);
   const resolution = useResolvedChartOptions(resolutionInput);
   const table = useMemo(() => {
     const draft = newBlock("table", block.id, block.layout, block.tabId);

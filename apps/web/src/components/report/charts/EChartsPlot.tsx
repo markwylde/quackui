@@ -71,6 +71,8 @@ import { LabelLayout } from "echarts/features";
 import { CanvasRenderer, SVGRenderer } from "echarts/renderers";
 import { useEffect, useRef, useState } from "react";
 import { ChartRenderError } from "./ChartPlot";
+import { useChartSurface } from "./chartPalette";
+import { darkChartTheme } from "./chartTheme";
 import type { ChartViewportSelection } from "./useResolvedChartOptions";
 
 use([
@@ -281,6 +283,7 @@ export default function EChartsPlot({
   keyboardInteractions?: boolean;
   map?: ResolvedChartMap;
 }) {
+  const surface = useChartSurface();
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<EChartsType | null>(null);
   const retryWithCurrentOption = useRef<(() => void) | undefined>(undefined);
@@ -425,7 +428,7 @@ export default function EChartsPlot({
           recordResult.current(null);
           return;
         }
-        const chart = init(element, undefined, { renderer });
+        const chart = init(element, surface === "dark" ? darkChartTheme : undefined, { renderer });
         instance.current = chart;
         chart.on("click", "series", (event) =>
           current.current.onSeriesClick?.(event, () => chart.getOption()),
@@ -475,7 +478,7 @@ export default function EChartsPlot({
       instance.current?.dispose();
       instance.current = null;
     };
-  }, [renderer]);
+  }, [renderer, surface]);
 
   const zoom = (direction: "in" | "out" | "reset") => {
     const chart = instance.current;

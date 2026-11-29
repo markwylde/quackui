@@ -97,8 +97,9 @@ html {
 
 /*
  * Dark theme. Surfaces are warm near-blacks stepping up in lightness from canvas to surface to
- * chrome; text steps are set for at least 4.5:1 on the surface. The title bar and File menu stay
- * the darkest layer so the window keeps its shape.
+ * chrome; text down to fg-muted is at least 4.5:1 on every ground including hover and selected, and
+ * field borders and fg-faint icons at least 3:1 (dark-contrast.test.ts). The title bar and File menu
+ * stay the darkest layer so the window keeps its shape.
  */
 .dark {
   color-scheme: dark;
@@ -108,7 +109,7 @@ html {
   --color-stone-100: #2a2825;
   --color-stone-200: #36332f;
   --color-stone-300: #4a4641;
-  --color-stone-400: #7d776f;
+  --color-stone-400: #9b958a;
   --color-stone-500: #a39d95;
   --color-stone-600: #bab4ac;
   --color-stone-700: #d3cec7;
@@ -134,13 +135,13 @@ html {
   --color-line: #3a3732;
   --color-line-soft: #2e2b27;
   --color-line-strip: #34312c;
-  --color-field: #4a4640;
+  --color-field: #7d776f;
   --color-fg: #f1ede6;
   --color-fg-2: #ddd8cf;
   --color-fg-3: #c6c0b6;
   --color-fg-4: #aaa398;
-  --color-fg-muted: #8f897f;
-  --color-fg-faint: #6c675f;
+  --color-fg-muted: #9b958a;
+  --color-fg-faint: #7d776f;
   --color-accent-ink: #f2cf57;
   --color-accent-deep: #f5d766;
   --color-tint: #3a3112;

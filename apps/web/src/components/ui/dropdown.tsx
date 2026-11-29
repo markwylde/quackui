@@ -29,7 +29,7 @@ export function DropdownItem({ className, ...props }: ComponentProps<typeof M.It
   return (
     <M.Item
       className={cn(
-        "flex h-7 cursor-default items-center gap-2 px-3 text-[13px] text-fg outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-hover [&_svg]:size-3.5 [&_svg]:text-fg-4",
+        "flex h-7 cursor-default items-center gap-2 px-3 text-[13px] text-fg outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-hover dark:focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent-rule)] [&_svg]:size-3.5 [&_svg]:text-fg-4",
         className,
       )}
       {...props}

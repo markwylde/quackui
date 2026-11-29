@@ -79,7 +79,7 @@ Size limits also apply to derived rendering work. Every option that scales work 
 
 ### 5. Use full palettes and stable series identities
 
-Automatic chooses Harbour, with a categorical palette for discrete series, a sequential ramp for ordered intensity, and a diverging ramp when the editor sets a midpoint. Harbour, Orchid and Terracotta are versioned. The chart surfaces are white in light mode and `#111827` in dark mode. Use `#334155` and `#CBD5E1` for default text and `#64748B` and `#94A3B8` for interactive boundaries respectively.
+Automatic chooses Harbour, with a categorical palette for discrete series, a sequential ramp for ordered intensity, and a diverging ramp when the editor sets a midpoint. Harbour, Orchid and Terracotta are versioned. The chart surfaces are white in light mode and the app's dark surface, `#1f1d1a`, in dark mode. Use `#334155` and `#C6C0B6` for default text and `#64748B` and `#9B958A` for interactive boundaries respectively.
 
 | Preset | Appearance | Categorical colours in slot order |
 | --- | --- | --- |
