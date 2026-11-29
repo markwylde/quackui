@@ -318,7 +318,9 @@ describe("Browser commands", () => {
     ).toMatchObject({ ok: true });
     await waitFor(() => expect(router.state.location.search).toContain("kind=access"));
     expect(router.state.location.search).toContain("from=2026-05-01");
-    expect((screen.getByLabelText("Kind") as HTMLSelectElement).value).toBe("access");
+    await waitFor(() =>
+      expect((screen.getByLabelText("Kind") as HTMLSelectElement).value).toBe("access"),
+    );
     expect(await invoke("workspace.filterList", { from: "2026-02-31" })).toMatchObject({
       ok: false,
       error: { code: "invalid_input" },

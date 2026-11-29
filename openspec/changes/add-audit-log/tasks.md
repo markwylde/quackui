@@ -19,7 +19,7 @@
 - [x] 3.1 Add File › Audit log with filters, preview, paging, export and retention with confirmation, and the menu item for admins; verify with web tests, including days across a clock change and a 409
 - [x] 3.2 Add browser commands and list filters and their coverage entries; verify with command tests that non-admins send no request and a cancelled confirmation saves nothing
 - [x] 3.3 Document the audit log in `README.md`; verify it names what is recorded, retention and personal data
-- [ ] 3.4 Add an e2e test that changes a role and reads, filters and exports the entry; verify with `scripts/e2e.sh`
+- [x] 3.4 Add an e2e test that changes a role and reads, filters and exports the entry; verify with `scripts/e2e.sh`
 
 ## 4. Integration
 
