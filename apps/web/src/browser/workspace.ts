@@ -41,13 +41,6 @@ const page = z.enum(
 const side = z.enum(["left", "right", "bottom"]);
 const ref = z.string().regex(/^[a-zA-Z0-9_-]+$/);
 
-function workspaceMessages() {
-  const user = workspace.get()?.shell.user;
-  return user?.mustChangePassword && user.hasPassword
-    ? [{ code: "password_change_required", page: "account" }]
-    : [];
-}
-
 define(
   "workspace.inspect",
   noInput,
@@ -66,7 +59,6 @@ define(
       tools: slots.tools().map(({ choose: _choose, ...tool }) => tool),
       activeTool: slots.selection()?.key,
       decision: decisions.current(),
-      messages: workspaceMessages(),
     };
   },
 );
@@ -332,15 +324,6 @@ define(
     setRibbon(tabId);
     return { tabId };
   },
-);
-define(
-  "auth.signOut",
-  noInput,
-  "Sign out",
-  "Pending operation if there are unsaved changes",
-  "Ends the signed-in session",
-  {},
-  ({ shell, decisions }) => decisions.run((prompt) => shell.signOut(prompt)),
 );
 define(
   "operations.inspect",

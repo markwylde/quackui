@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { ensureSamples } from "@quackui/seed";
 import type { ModelDefinition } from "@quackui/shared";
-import { ADMIN, readJson, startApp, type TestApp } from "./harness.ts";
+import { ADMIN, readJson, settlePasswords, startApp, type TestApp } from "./harness.ts";
 
 let generated: Promise<string> | null = null;
 
@@ -69,6 +69,7 @@ export async function createUser(
     cookie: app.admin,
   });
   if (r.status !== 201) throw new Error(`create user: ${r.status}`);
+  await settlePasswords(app.sql);
   return (await app.login(email, "password-123")).cookie ?? "";
 }
 

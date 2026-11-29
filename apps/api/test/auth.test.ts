@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { hashPassword } from "../src/auth/password.ts";
 import { EMAIL_LIMIT, IP_LIMIT } from "../src/auth/ratelimit.ts";
 import { loadSession } from "../src/auth/session.ts";
-import { ADMIN, hasDb, readJson, startApp, type TestApp } from "./harness.ts";
+import { ADMIN, hasDb, readJson, settlePasswords, startApp, type TestApp } from "./harness.ts";
 
 describe.skipIf(!hasDb)("auth API", () => {
   let app: TestApp;
@@ -18,6 +18,7 @@ describe.skipIf(!hasDb)("auth API", () => {
       cookie: cookie ?? "",
     });
     expect(r.status).toBe(201);
+    await settlePasswords(app.sql);
     return (await readJson(r)).user;
   }
 
@@ -32,7 +33,7 @@ describe.skipIf(!hasDb)("auth API", () => {
     expect(body.user).toMatchObject({
       email: ADMIN.email,
       role: "admin",
-      mustChangePassword: true,
+      mustChangePassword: false,
     });
     const me = await app.req("/api/auth/me", { cookie: cookie ?? "" });
     expect(me.status).toBe(200);
@@ -191,20 +192,6 @@ describe.skipIf(!hasDb)("auth API", () => {
     expect((await app.login("self@x.io", "first-password")).res.status).toBe(401);
     expect((await app.login("self@x.io", "second-password")).res.status).toBe(200);
   });
-
-  test("changing the bootstrap password clears the banner flag", async () => {
-    const other = await startApp();
-    try {
-      const { cookie } = await other.login(ADMIN.email, ADMIN.password);
-      const r = await other.req("/api/auth/password", {
-        json: { currentPassword: ADMIN.password, newPassword: "much-better-pass" },
-        cookie: cookie ?? "",
-      });
-      expect((await readJson(r)).user.mustChangePassword).toBe(false);
-    } finally {
-      await other.close();
-    }
-  });
 });
 
 describe.skipIf(!hasDb)("CSRF and roles", () => {
@@ -282,6 +269,7 @@ describe.skipIf(!hasDb)("CSRF and roles", () => {
         json: { email, displayName: role, role, password: "password-123" },
         cookie: cookie ?? "",
       });
+      await settlePasswords(app.sql);
       const u = await app.login(email, "password-123");
       expect((await app.req("/api/users", { cookie: u.cookie ?? "" })).status).toBe(403);
     }

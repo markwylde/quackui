@@ -41,11 +41,11 @@ State-changing API requests (POST, PUT, PATCH, DELETE) SHALL be rejected with 40
 - **THEN** the response is 403
 
 ### Requirement: Admin user management
-Admins SHALL be able to list users, create users (email, display name, role, initial password), change a user's role, disable or re-enable a user, and reset a user's password. Disabling a user or resetting their password SHALL end that user's sessions, including any session created by a login that was in progress when the change committed, and revoke their API tokens.
+Admins SHALL be able to list users, create users (email, display name, role, initial password), change a user's role, disable or re-enable a user, and reset a user's password. A password set this way SHALL be one the user must change. Disabling a user or resetting their password SHALL end that user's sessions, including any session created by a login that was in progress when the change committed, and revoke their API tokens.
 
 #### Scenario: Create user
 - **WHEN** an admin creates a user with a unique email
-- **THEN** the user can log in with the given password
+- **THEN** the user can log in with the given password and must then change it
 
 #### Scenario: Duplicate email
 - **WHEN** an admin creates a user with an email that already exists (case-insensitive)

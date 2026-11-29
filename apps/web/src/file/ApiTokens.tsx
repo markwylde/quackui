@@ -106,17 +106,10 @@ export function ApiTokensPanel() {
         <TokenRows tokens={tokens.data} revoke={revoke.mutateAsync} />
       )}
       {tokens.data?.length === 0 && <p className="text-fg-4">You have no API tokens.</p>}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          variant="outline"
-          disabled={user.mustChangePassword}
-          onClick={() => setCreating(true)}
-        >
+      <div>
+        <Button variant="outline" onClick={() => setCreating(true)}>
           Create token
         </Button>
-        {user.mustChangePassword && (
-          <span className="text-xs text-fg-4">Change your password first.</span>
-        )}
       </div>
       {creating && <CreateTokenDialog onClose={() => setCreating(false)} />}
     </FormPanel>

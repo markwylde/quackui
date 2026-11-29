@@ -170,20 +170,7 @@ describe("navigation", () => {
   });
 });
 
-describe("banners and status", () => {
-  test("default-password banner", async () => {
-    mockApi({
-      "GET /api/auth/me": { body: { user: { ...admin, mustChangePassword: true } } },
-      "GET /api/health": healthReady,
-    });
-    renderApp("/reports");
-    expect(await screen.findByText(/default admin password/)).toBeTruthy();
-    // The link goes to File › Account; the bar stays until the password is changed.
-    await userEvent.click(screen.getByRole("link", { name: "Change password" }));
-    await screen.findByRole("heading", { name: "Account", level: 1 });
-    expect(screen.getByText(/default admin password/)).toBeTruthy();
-  });
-
+describe("status", () => {
   test("sample data indicator while generating", async () => {
     mockApi({
       "GET /api/auth/me": { body: { user: viewer } },

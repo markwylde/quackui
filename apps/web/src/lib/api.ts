@@ -37,6 +37,7 @@ import {
   ModelVersionSchema,
   type OidcLinkRequest,
   OidcLinkResponseSchema,
+  PASSWORD_CHANGE_REQUIRED,
   PrivateFolderListResponseSchema,
   type Problem,
   type PutFolderGrantsRequest,
@@ -105,6 +106,8 @@ export class ApiError extends Error {
 
 /** Raised for any 401 so the app can send the user to the login page. */
 export const UNAUTHORIZED_EVENT = "quackui:unauthorized";
+/** Raised when the server says this session must change its password first. */
+export const PASSWORD_CHANGE_EVENT = "quackui:password-change";
 
 async function request<S extends z.ZodType>(
   path: string,
@@ -143,6 +146,7 @@ async function responseError(res: Response, silent401 = false): Promise<ApiError
   if (Number.isFinite(retry) && retry > 0)
     details = { ...(typeof details === "object" && details ? details : {}), retryAfter: retry };
   if (res.status === 401 && !silent401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  if (code === PASSWORD_CHANGE_REQUIRED) window.dispatchEvent(new Event(PASSWORD_CHANGE_EVENT));
   return new ApiError(res.status, code, message, details);
 }
 

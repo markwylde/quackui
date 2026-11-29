@@ -150,13 +150,6 @@ describe("File › Account API tokens", () => {
     await user.click(await screen.findByRole("button", { name: "Revoke token" }));
     expect(await screen.findByText("You have no API tokens.")).toBeTruthy();
   });
-
-  test("not while the password must be changed", async () => {
-    serve({ ...viewer, mustChangePassword: true }, "/api/tokens", []);
-    renderApp("/account");
-    const button = within(await panel()).getByRole("button", { name: "Create token" });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
-  });
 });
 
 describe("File › Users API tokens", () => {

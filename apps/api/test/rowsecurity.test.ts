@@ -11,7 +11,7 @@ import {
   sourceByPath,
   startSourcesApp,
 } from "./fixtures.ts";
-import { hasDb, readJson } from "./harness.ts";
+import { hasDb, readJson, settlePasswords } from "./harness.ts";
 
 const D = (t: string, c: string) => `d:retail.main.${t}.${c}`;
 const M = (t: string, c: string, a: string) => `m:retail.main.${t}.${c}.${a}`;
@@ -70,6 +70,7 @@ describe.skipIf(!hasDb)("row-level security", () => {
       cookie: admin(),
     });
     const { user: u } = await readJson(r);
+    await settlePasswords(app.sql);
     return { id: u.id, cookie: (await app.login(email, "password-123")).cookie ?? "" };
   }
   async function group(name: string, members: U[]): Promise<string> {

@@ -53,7 +53,7 @@ export function authRoutes(handler: Handler) {
     },
 
     "/api/auth/logout": {
-      POST: handler({ access: "optional" }, async (ctx) => {
+      POST: handler({ access: "optional", allowPasswordChangePending: true }, async (ctx) => {
         if (ctx.user?.sessionId) await deleteSession(ctx.deps.sql, ctx.user.sessionId);
         ctx.headers.append("set-cookie", clearSessionCookie(ctx.secureCookies));
         return undefined;
@@ -61,7 +61,7 @@ export function authRoutes(handler: Handler) {
     },
 
     "/api/auth/me": {
-      GET: handler({ access: "optional" }, async (ctx) => {
+      GET: handler({ access: "optional", allowPasswordChangePending: true }, async (ctx) => {
         if (!ctx.user) throw errors.unauthorized();
         const { sessionId: _s, ...user } = ctx.user;
         return { user };
@@ -69,44 +69,47 @@ export function authRoutes(handler: Handler) {
     },
 
     "/api/auth/password": {
-      POST: handler({ access: "viewer", body: ChangePasswordRequestSchema }, async (ctx, body) => {
-        const { sql } = ctx.deps;
-        const me = ctx.user;
-        if (!me?.sessionId) throw errors.unauthorized();
-        // Verify and update under the user's row lock so a concurrent admin reset/disable (or a
-        // second change) is serialised: whichever commits second sees the other's new epoch.
-        const updated = await sql.begin(async (tx) => {
-          const [row]: UserRow[] = await tx`
+      POST: handler(
+        { access: "viewer", allowPasswordChangePending: true, body: ChangePasswordRequestSchema },
+        async (ctx, body) => {
+          const { sql } = ctx.deps;
+          const me = ctx.user;
+          if (!me?.sessionId) throw errors.unauthorized();
+          // Verify and update under the user's row lock so a concurrent admin reset/disable (or a
+          // second change) is serialised: whichever commits second sees the other's new epoch.
+          const updated = await sql.begin(async (tx) => {
+            const [row]: UserRow[] = await tx`
             SELECT * FROM users WHERE id = ${me.id} AND disabled_at IS NULL FOR UPDATE`;
-          const [session] = row
-            ? await tx`SELECT 1 FROM sessions WHERE id = ${me.sessionId} AND auth_epoch = ${row.auth_epoch}`
-            : [];
-          if (!row || !session) throw errors.unauthorized();
-          if (!row.password_hash) {
-            throw errors.badRequest(
-              "This account signs in with single sign-on and has no password to change",
-            );
-          }
-          if (!(await verifyPassword(body.currentPassword, row.password_hash))) {
-            throw errors.badRequest("Current password is incorrect");
-          }
-          const hash = await hashPassword(body.newPassword);
-          const [u]: UserRow[] = await tx`
+            const [session] = row
+              ? await tx`SELECT 1 FROM sessions WHERE id = ${me.sessionId} AND auth_epoch = ${row.auth_epoch}`
+              : [];
+            if (!row || !session) throw errors.unauthorized();
+            if (!row.password_hash) {
+              throw errors.badRequest(
+                "This account signs in with single sign-on and has no password to change",
+              );
+            }
+            if (!(await verifyPassword(body.currentPassword, row.password_hash))) {
+              throw errors.badRequest("Current password is incorrect");
+            }
+            const hash = await hashPassword(body.newPassword);
+            const [u]: UserRow[] = await tx`
             UPDATE users SET password_hash = ${hash}, must_change_password = false,
                    auth_epoch = auth_epoch + 1, updated_at = now()
             WHERE id = ${me.id} RETURNING *`;
-          if (!u) throw errors.unauthorized();
-          // End every other session; keep this one alive on the new epoch.
-          await tx`DELETE FROM sessions WHERE user_id = ${me.id} AND id <> ${me.sessionId}`;
-          await tx`UPDATE sessions SET auth_epoch = ${u.auth_epoch} WHERE id = ${me.sessionId}`;
-          // API tokens survive the owner's own change; ones an earlier reset ended stay ended.
-          await tx`UPDATE api_tokens SET auth_epoch = ${u.auth_epoch}
-                   WHERE user_id = ${me.id} AND auth_epoch = ${row.auth_epoch}`;
-          return u;
-        });
-        const [linked] = await withSsoLinks(sql, [updated], ctx.deps.config.oidc?.issuer ?? null);
-        return { user: toUser(linked ?? updated) };
-      }),
+            if (!u) throw errors.unauthorized();
+            // End every other session; keep this one alive on the new epoch.
+            await tx`DELETE FROM sessions WHERE user_id = ${me.id} AND id <> ${me.sessionId}`;
+            await tx`UPDATE sessions SET auth_epoch = ${u.auth_epoch} WHERE id = ${me.sessionId}`;
+            // API tokens survive the owner's own change; ones an earlier reset ended stay ended.
+            await tx`UPDATE api_tokens SET auth_epoch = ${u.auth_epoch}
+                     WHERE user_id = ${me.id} AND auth_epoch = ${row.auth_epoch}`;
+            return u;
+          });
+          const [linked] = await withSsoLinks(sql, [updated], ctx.deps.config.oidc?.issuer ?? null);
+          return { user: toUser(linked ?? updated) };
+        },
+      ),
     },
   };
 }

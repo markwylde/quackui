@@ -233,6 +233,7 @@ export function ssoRoutes(handler: Handler) {
           const live = await loadSession(sql, token, new Date(), sessionPolicy(config));
           linkSessionValid =
             live !== null &&
+            !live.mustChangePassword &&
             live.sessionId === flow.link_session_id &&
             live.id === flow.link_user_id;
         }

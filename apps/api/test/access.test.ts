@@ -5,7 +5,7 @@ import { createRoutes } from "../src/app.ts";
 import type { AppDeps } from "../src/http.ts";
 import { loadMigrations, migrate } from "../src/migrate.ts";
 import { reviewAll, type SourcesApp, sourceByPath, startSourcesApp } from "./fixtures.ts";
-import { freshDatabase, hasDb, readJson } from "./harness.ts";
+import { freshDatabase, hasDb, readJson, settlePasswords } from "./harness.ts";
 
 const D = (t: string, c: string) => `d:retail.main.${t}.${c}`;
 const M = (t: string, c: string, a: string) => `m:retail.main.${t}.${c}.${a}`;
@@ -155,6 +155,7 @@ describe.skipIf(!hasDb)("access control", () => {
     });
     expect(r.status).toBe(201);
     const { user: u } = await readJson(r);
+    await settlePasswords(app.sql);
     return { id: u.id, cookie: (await app.login(email, "password-123")).cookie ?? "" };
   }
 

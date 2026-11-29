@@ -25,7 +25,7 @@ import {
   sharedFolder,
   startSourcesApp,
 } from "./fixtures.ts";
-import { readJson } from "./harness.ts";
+import { readJson, settlePasswords } from "./harness.ts";
 
 export const SECRET_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString("base64");
 export const SIGNING = "signing-secret-0123456789";
@@ -210,6 +210,7 @@ export async function startDeliveryApp(
       cookie: admin(),
     });
     const { user: u } = await readJson(r);
+    await settlePasswords(app.sql);
     return { id: u.id, email, name, cookie: await login(email, "password-123") };
   };
   const group = async (name: string, members: U[]) => {

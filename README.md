@@ -20,9 +20,14 @@ cd quackui
 docker compose up
 ```
 
-Open <http://localhost:8080> and sign in as `admin@quackui.local` / `quackui-admin`. Sample retail
-and web analytics databases are generated on first boot, so you can start building reports straight
-away.
+Open <http://localhost:8080> and sign in as `admin@quackui.local` / `quackui-admin`. You choose
+a new password before anything else. Sample retail and web analytics databases are generated on
+first boot, so you can start building reports straight away.
+
+Anyone who knows the default password can make that first change, so set `QUACKUI_ADMIN_PASSWORD`
+before exposing a new install to others; a password you set there need not be changed. Initial and
+reset passwords set in File › Users must also be changed at the next password sign-in, and until
+then the API answers 403 `password_change_required`.
 
 Put your own `.duckdb` files in `./data`. Settings are in [`.env.example`](.env.example).
 

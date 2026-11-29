@@ -98,8 +98,12 @@ export async function loadSession(
   const issuer = policy.oidc?.issuer ?? null;
   const maxHours = policy.oidc?.sessionMaxHours ?? 0;
   const allPasswords = policy.passwordLogin === "all";
-  const rows: (UserRow & { session_id: string; last_seen_at: Date })[] = await sql`
-    SELECT s.id AS session_id, s.last_seen_at, u.*,
+  const rows: (UserRow & {
+    session_id: string;
+    last_seen_at: Date;
+    auth_method: "password" | "sso";
+  })[] = await sql`
+    SELECT s.id AS session_id, s.last_seen_at, s.auth_method, u.*,
       EXISTS (SELECT 1 FROM user_identities i
               WHERE i.user_id = u.id AND i.issuer = ${issuer}::text) AS sso_linked
     FROM sessions s JOIN users u ON u.id = s.user_id
@@ -116,7 +120,10 @@ export async function loadSession(
   if (!row) return null;
   const touched = now.getTime() - new Date(row.last_seen_at).getTime() > TOUCH_INTERVAL_MS;
   if (touched) await sql`UPDATE sessions SET last_seen_at = ${now} WHERE id = ${id}`;
-  return { ...toUser(row), sessionId: id, touched };
+  const user = toUser(row);
+  // Only a session that used the password has to change it.
+  const mustChangePassword = user.mustChangePassword && row.auth_method === "password";
+  return { ...user, mustChangePassword, sessionId: id, touched };
 }
 
 export async function deleteSession(sql: SQL, sessionId: string) {

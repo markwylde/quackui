@@ -115,8 +115,6 @@ describe.skipIf(!hasDb)("API tokens", () => {
 
   beforeAll(async () => {
     app = await startApp({}, {});
-    const { sql } = app;
-    await sql`UPDATE users SET must_change_password = false`;
     admin = (await app.login(ADMIN.email, ADMIN.password)).cookie ?? "";
   });
   afterAll(() => app?.close());
@@ -330,7 +328,9 @@ describe.skipIf(!hasDb)("API tokens", () => {
 
   test("no token while the password must be changed", async () => {
     await app.sql`UPDATE users SET must_change_password = true WHERE id = ${me.id}`;
-    expect((await create(me.cookie)).status).toBe(403);
+    const res = await create(me.cookie);
+    expect(res.status).toBe(403);
+    expect((await readJson(res)).error.code).toBe("password_change_required");
     expect(await app.sql`SELECT 1 FROM api_tokens WHERE user_id = ${me.id}`).toHaveLength(0);
   });
 

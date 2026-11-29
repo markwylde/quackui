@@ -88,8 +88,6 @@ export async function createToken(
   me: SessionUser,
   req: CreateTokenRequest,
 ): Promise<{ token: ApiToken; secret: string }> {
-  if (me.mustChangePassword)
-    throw errors.forbidden("Change your password before creating an API token");
   const secret = `${TOKEN_PREFIX}${newToken()}`;
   const scopes = req.scopes ? [...new Set(req.scopes)] : null;
   const token = await sql.begin(async (tx) => {
