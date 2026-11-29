@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 [ -f .env ] && set -a && . ./.env && set +a
 PORT="${QUACKUI_PORT:-8080}"
+PORT="${PORT##*:}" # QUACKUI_PORT may bind loopback (127.0.0.1:8080)
 BASE="http://localhost:${PORT}"
 EMAIL="${QUACKUI_ADMIN_EMAIL:-admin@quackui.local}"
 PASSWORD="${SMOKE_PASSWORD:-${QUACKUI_ADMIN_PASSWORD:-quackui-admin}}"

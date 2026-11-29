@@ -111,7 +111,7 @@ export function resolvePublicOrigin(req: Request, config: Pick<Config, "publicUr
 
 /**
  * Client IP. The API is only reachable through QuackUI's web proxy, which overwrites
- * X-Forwarded-For with the address it observed, so the header is trusted as a single value.
+ * X-Forwarded-For with the one client address it resolved, so the header is trusted as a single value.
  */
 export function resolveClientIp(
   req: Request,
