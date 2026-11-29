@@ -42,7 +42,7 @@ The system SHALL record successful and refused password and single sign-on sign-
 - **THEN** one entry records the account's creation by the system and another the sign-in
 
 ### Requirement: Recorded permission changes
-The system SHALL record creating users, changing their role or disabled state, resetting their password, creating and revoking API tokens, creating, renaming and deleting groups, adding and removing members, and changes to folder grants, model grants, row security and row rules. Each entry SHALL say what changed, from and to. A request that changes nothing SHALL record nothing.
+The system SHALL record creating users, changing their role or disabled state, resetting their password, creating and revoking API tokens, creating, renaming and deleting groups, adding and removing members, and changes to folder grants, model grants, row security, row rules, user attributes and their values. Each entry SHALL say what changed, from and to. A request that changes nothing SHALL record nothing.
 
 #### Scenario: Role change
 - **WHEN** an admin changes a user from viewer to editor
@@ -79,6 +79,18 @@ The system SHALL record creating users, changing their role or disabled state, r
 #### Scenario: Overlap acknowledged
 - **WHEN** an admin's save acknowledges that another model reads the same tables, even if nothing else changed
 - **THEN** an entry names the other model
+
+#### Scenario: Attribute value set
+- **WHEN** an admin changes a user's values of an attribute
+- **THEN** an entry names the user, the attribute and up to 20 values before and after, with their number
+
+#### Scenario: Attribute values from single sign-on
+- **WHEN** a single sign-on sign-in changes a user's values
+- **THEN** an entry records the change with the system as actor, and a sign-in that changes none records none
+
+#### Scenario: Mapping changed
+- **WHEN** an admin changes an attribute's claim
+- **THEN** an entry records the claim before and after and how many users' values were removed
 
 ### Requirement: Recorded edits
 The system SHALL record creating, updating, moving, duplicating and deleting reports; creating, renaming, moving and deleting folders; creating, updating and deleting models, schedules and destinations; uploading and deleting sources; and changing the audit retention.
