@@ -21,8 +21,8 @@
 
 - [x] 4.1 Add File › Attributes, the values section of File › Users, and browser commands; verify with component tests and the command coverage test
 - [x] 4.2 Add attribute conditions and missing attributes to the Row security editor and preview, and audit labels; verify with component tests
-- [ ] 4.3 Add an e2e test of a manual and an SSO-mapped attribute limiting rows, with light and dark screenshots
+- [x] 4.3 Add an e2e test of a manual and an SSO-mapped attribute limiting rows, with light and dark screenshots
 
 ## 5. Integration
 
-- [ ] 5.1 Run lint, typecheck, unit, integration and e2e suites through the Docker scripts and `openspec validate --all`, and confirm they pass
+- [x] 5.1 Run lint, typecheck, unit, integration and e2e suites through the Docker scripts and `openspec validate --all`, and confirm they pass
