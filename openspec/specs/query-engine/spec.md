@@ -139,14 +139,14 @@ Queries SHALL run off the API's main thread in a private in-memory DuckDB attach
 - **THEN** its file's bytes and modification time are unchanged
 
 ### Requirement: Result format
-A result SHALL list columns (field id, label, role, kind, DuckDB type) and rows as arrays in column order. Integers SHALL be JSON numbers within ±2^53 and strings beyond; decimals numbers when they have at most 15 significant digits, else strings; non-finite floats strings; booleans booleans; dates `YYYY-MM-DD`; timestamps ISO 8601 (`Z` only for time-zone-aware types). It SHALL include SQL, parameters, row count, truncation, duration, model version and cache status.
+A result SHALL list columns (field id, label, role, kind, DuckDB type, and whether it is masked for the caller) and rows as arrays in column order. Integers SHALL be JSON numbers within ±2^53 and strings beyond; decimals numbers when they have at most 15 significant digits, else strings; non-finite floats strings; booleans booleans; dates `YYYY-MM-DD`; timestamps ISO 8601 (`Z` only for time-zone-aware types). It SHALL include SQL, parameters, row count, truncation, duration, model version and cache status.
 
 #### Scenario: Typed columns
 - **WHEN** a query asks for year and sales quantity
 - **THEN** the columns name both fields with their roles and types, and each row is `[year, quantity]` with numbers
 
 ### Requirement: Result cache
-Results SHALL be cached in Postgres under a key hashing the engine version, model id and version, normalised spec, effective limit, the caller's effective row filter, and each source's id, fingerprint and current file size and modification time read at query time. A result SHALL not be stored if a file changed while it ran. Entries SHALL expire after a TTL (0 disables the cache) and be purged periodically, also when the cache exceeds its total size cap. Callers MAY bypass the cache.
+Results SHALL be cached in Postgres under a key hashing the engine version, model id and version, normalised spec, effective limit, the caller's effective row filter and column access, and each source's id, fingerprint and current file size and modification time read at query time. A result SHALL not be stored if a file changed while it ran. Entries SHALL expire after a TTL (0 disables the cache) and be purged periodically, also when the cache exceeds its total size cap. Callers MAY bypass the cache.
 
 #### Scenario: Repeat query served from cache
 - **WHEN** the same query runs twice in a row
@@ -168,6 +168,10 @@ Results SHALL be cached in Postgres under a key hashing the engine version, mode
 - **WHEN** a user's rule changes and they repeat a cached query
 - **THEN** the result reflects the new rule
 
+#### Scenario: Different column access
+- **WHEN** a user with full access and one with a column masked run the same query
+- **THEN** neither receives the other's cached result
+
 ### Requirement: Query access
 A signed-in user SHALL be able to run, batch and preview queries only on models they have use of; admins on all. For any other model the API SHALL answer 404 before compiling, running or reading the cache. Anonymous requests SHALL get 401, and requests failing the origin check 403.
 
@@ -180,7 +184,7 @@ A signed-in user SHALL be able to run, batch and preview queries only on models 
 - **THEN** each answers 404 and reveals nothing about the model
 
 ### Requirement: SQL preview
-`POST /api/models/:id/query/sql` SHALL check and compile a spec like a query, including the caller's effective row filter and its refusals, and return its SQL and parameters without running it or touching the cache.
+`POST /api/models/:id/query/sql` SHALL check and compile a spec like a query, including the caller's effective row filter and column access and their refusals, and return its SQL and parameters without running it or touching the cache.
 
 #### Scenario: Preview
 - **WHEN** an editor previews a two-fact query

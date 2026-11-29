@@ -89,7 +89,7 @@ Before each attempt, the sender or schedule owner SHALL still be active, hold th
 - **THEN** the retry is cancelled, including a webhook carrying only inline rows or alert values
 
 ### Requirement: Recipient data protection
-An email address matching a QuackUI account SHALL get result data only when that account is active and allowed to read the run's results. On a model without row security, other addresses, Slack and webhooks SHALL be allowed to get data. On a model with row security enabled, even with no rules, data SHALL go only to eligible users: such an account whose current email is the delivery address and, if linked to SSO, also the email last verified by the identity provider.
+An email address matching a QuackUI account SHALL get result data only when that account is active and allowed to read the run's results. On a model without row security and without fields that read a protected column, other addresses, Slack and webhooks SHALL be allowed to get data. On a model with either, even with no row rules, data SHALL go only to eligible users: such an account whose current email is the delivery address and, if linked to SSO, also the email last verified by the identity provider.
 
 #### Scenario: Matching and non-matching recipients
 - **WHEN** content computed with "Country = UK" on a secured model is sent unconditionally to a user restricted to UK, a user restricted to France and an outside address
@@ -115,8 +115,12 @@ An email address matching a QuackUI account SHALL get result data only when that
 - **WHEN** access changes between a run and a retry so that a recipient may no longer read the run's results
 - **THEN** the retry carries no data
 
+#### Scenario: Protected columns
+- **WHEN** a full-access owner's schedule on a model with a field on a protected column delivers files to a webhook, an outside address and an account with the same column access
+- **THEN** only the account gets files, and the others get a link only
+
 ### Requirement: Restricted alerts reach only eligible users
-On a model with row security, a delivery triggered by an alert, and any notice that an alert couldn't be evaluated, SHALL be sent only to eligible users. Every other target SHALL receive nothing, and the history SHALL record why.
+On a model with row security or with fields that read a protected column, a delivery triggered by an alert, and any notice that an alert couldn't be evaluated, SHALL be sent only to eligible users. Every other target SHALL receive nothing, and the history SHALL record why.
 
 #### Scenario: Alert to a webhook
 - **WHEN** an alert fires on a secured model whose deliveries are a webhook and an eligible user
