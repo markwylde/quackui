@@ -606,7 +606,17 @@ describe.skipIf(!hasDb)("single sign-on", () => {
         json: { currentPassword: "password-123", newPassword: "my-own-password" },
       });
       expect(change.status).toBe(200);
-      expect((await link(cookie ?? "", "my-own-password")).status).toBe(200);
+      const again = await link(cookie ?? "", "my-own-password");
+      expect(again.status).toBe(200);
+      const againPath = fake.authorize(
+        (await readJson(again)).url,
+        person("pending-sub", "p@corp.test"),
+      );
+      const linked = await app.req(againPath, {
+        redirect: "manual",
+        cookie: `quackui_oidc=${cookieValue(again, "quackui_oidc")}; ${cookie}`,
+      });
+      expect(linked.headers.get("location")).toBe(`${app.base}/account?sso=linked`);
     });
 
     test("a link completed without the session that started it links nothing", async () => {
