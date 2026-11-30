@@ -120,7 +120,7 @@ A user SHALL be able to list and revoke their own tokens, and an admin any user'
 - **THEN** the response is 404 and the token still works
 
 ### Requirement: Account changes end tokens
-Disabling a user or an admin resetting their password SHALL revoke all their tokens, including one whose creation was in progress, even if it is done by an earlier version that has no tokens. Re-enabling SHALL NOT restore them. A user changing their own password SHALL keep them.
+Disabling a user, an admin resetting their password or a reset by emailed link SHALL revoke all their tokens, including one whose creation was in progress, even if it is done by an earlier version that has no tokens. Re-enabling SHALL NOT restore them. A user changing their own password SHALL keep them.
 
 #### Scenario: Disabled and re-enabled
 - **WHEN** a user is disabled and enabled again
@@ -137,6 +137,10 @@ Disabling a user or an admin resetting their password SHALL revoke all their tok
 #### Scenario: Rolled back and upgraded
 - **WHEN** a version without tokens resets a user's password and QuackUI is upgraded again
 - **THEN** that user's earlier tokens answer 401
+
+#### Scenario: Reset by link
+- **WHEN** a user resets their password by link, also while a token of theirs is being created
+- **THEN** their earlier tokens and that one answer 401
 
 ### Requirement: Work created with a token
 Runs, reports, schedules and deliveries made with a token SHALL belong to its owner and SHALL continue after the token ends, under the rules that apply to the owner.
