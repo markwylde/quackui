@@ -25,6 +25,7 @@ export const QueryBatchOutcomeSchema = z.union([
       code: z.enum([
         "invalid_query",
         "query_too_large",
+        "query_out_of_memory",
         "row_security_unreachable",
         "row_security_invalid",
         "column_masked",

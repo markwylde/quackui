@@ -290,6 +290,36 @@ describe.skipIf(!hasDb)("query engine API", () => {
     expect(largest[0]?.bytes).toBeGreaterThanOrEqual(largest[1]?.bytes as number);
   });
 
+  test("a query that runs out of memory names the limit and fails alone", async () => {
+    const svc = service({ memoryMb: 8, threads: 1, concurrency: 1, cacheTtlMs: 0 });
+    const light = S({ measures: [salesQty] });
+    // One row returned, but every product and customer pair is grouped and sorted for it.
+    const heavy = S({
+      dimensions: [D("dim_product", "product_name"), D("dim_customer", "last_name")],
+      measures: [salesQty],
+      limit: 1,
+    });
+    const error = {
+      code: "query_out_of_memory",
+      message:
+        "The query needs more memory than its limit of 8 MB; add filters or use fewer fields",
+    };
+    await expect(svc.run(SYSTEM, retailModel, heavy)).rejects.toMatchObject({
+      ...error,
+      status: 422,
+    });
+    expect(svc.limiter.running).toBe(0);
+    expect((await svc.run(SYSTEM, retailModel, light)).rowCount).toBe(1);
+    const { outcomes } = QueryBatchResponseSchema.parse(
+      JSON.parse(await svc.runBatch(SYSTEM, retailModel, batchBody([light, heavy, light]))),
+    );
+    expect(outcomes).toMatchObject([
+      { result: { rowCount: 1 } },
+      { error },
+      { result: { rowCount: 1 } },
+    ]);
+  }, 60_000);
+
   test("report batch rejects a source replacement or changed WAL between queries", async () => {
     const file = join(app.dataDir, "samples", "retail.duckdb");
     const backup = `${file}.backup`;
@@ -1025,6 +1055,28 @@ describe("query worker", () => {
     );
     expect(r.ok ? "ok" : r.code).toBe("too_large");
   });
+
+  test("running out of memory is not a result that is too large", async () => {
+    for (const sql of [
+      "SELECT count(DISTINCT i) FROM range(50000000) t(i)",
+      "SELECT hash(i) AS h FROM range(50000000) t(i) ORDER BY h LIMIT 30000000",
+      "SELECT length(string_agg(i::VARCHAR, ',')) FROM range(50000000) t(i)",
+    ]) {
+      const r = await runQueryWorker({ ...job(sql), memoryMb: 64 }, { timeoutMs: 60_000 });
+      expect([sql, r.ok ? "ok" : r.code]).toEqual([sql, "out_of_memory"]);
+    }
+  }, 200_000);
+
+  test("another error that quotes the words is not out of memory", async () => {
+    for (const sql of [
+      "SELECT 'out of memory'::INTEGER",
+      "SELECT 'Out of Memory Error: x'::INTEGER",
+      "SELECT error('memory limit')",
+    ]) {
+      const r = await runQueryWorker(job(sql), { timeoutMs: 30_000 });
+      expect([sql, r.ok ? "ok" : r.code]).toEqual([sql, "failed"]);
+    }
+  }, 120_000);
 
   test("repeated timeouts stop the query and leave no threads behind", async () => {
     const slow = job("SELECT count(*) FROM range(100000000000) a");

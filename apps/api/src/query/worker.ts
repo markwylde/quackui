@@ -23,7 +23,11 @@ export type QueryJob = {
 
 export type QueryReply =
   | { ok: true; types: string[]; rows: JsonValue[][]; durationMs: number }
-  | { ok: false; code: "cancelled" | "too_large" | "containment" | "failed"; error: string };
+  | {
+      ok: false;
+      code: "cancelled" | "too_large" | "out_of_memory" | "containment" | "failed";
+      error: string;
+    };
 
 let con: DuckDBConnection | null = null;
 let cancelled = false;
@@ -92,8 +96,8 @@ async function run(job: QueryJob): Promise<QueryReply> {
   } catch (e) {
     const msg = (e as Error).message ?? String(e);
     if (cancelled || /interrupt/i.test(msg)) return { ok: false, code: "cancelled", error: msg };
-    if (/out of memory|memory limit/i.test(msg))
-      return { ok: false, code: "too_large", error: msg };
+    // The prefix only: other errors can quote these words from the data.
+    if (/^Out of Memory Error:/.test(msg)) return { ok: false, code: "out_of_memory", error: msg };
     return { ok: false, code: "failed", error: msg };
   } finally {
     con = null;
