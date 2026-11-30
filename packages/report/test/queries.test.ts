@@ -184,6 +184,18 @@ test("drill: year to quarter to month with breadcrumb back up", () => {
   expect(specOf(q).filters).toHaveLength(2);
 });
 
+test("drill keeps numbers returned as strings, clicked and from the row", () => {
+  const yq = block({ id: "t", type: "table", columns: ["d:year", "d:quarter", "m:qty"] });
+  const row = { "d:year": "9007199254740995", "d:quarter": "9007199254740993" };
+  const s = drillInto(null, yq, "d:quarter", "9007199254740993", row, model);
+  const filters = [
+    { field: "d:quarter", op: "eq", values: ["9007199254740993"] },
+    { field: "d:year", op: "eq", values: ["9007199254740995"] },
+  ];
+  expect<unknown>(drillFilters(s)).toEqual(filters);
+  expect<unknown>(specOf(blockQueries(yq, plain, model, { drill: s })).filters).toEqual(filters);
+});
+
 test("drill takes ancestors from the row and isn't offered onto a shown level", () => {
   const yq = block({ id: "t", type: "table", columns: ["d:year", "d:quarter", "m:qty"] });
   // Year's next level (quarter) is shown: not drillable. Quarter is.

@@ -1,5 +1,5 @@
 /** Query spec normalisation and field checks. Pure and browser-safe. */
-import { kindOfType, type SourceCatalogs } from "@quackui/catalog/validate";
+import { isIntegerType, kindOfType, type SourceCatalogs } from "@quackui/catalog/validate";
 import {
   type Analysis,
   Analyzer,
@@ -20,6 +20,7 @@ import {
   dimensionMeasure,
   type Filter,
   type FilterValue,
+  isNumberFilterValue,
   type Measure,
   type ModelDefinition,
   measureWithAggregation,
@@ -121,6 +122,25 @@ export function measureKind(m: Measure, catalogs: SourceCatalogs): Kind {
   return "number";
 }
 
+/** DuckDB type of a measure's values; null when floating point. */
+function measureType(m: Measure, column: string | null): string | null {
+  switch (m.aggregation) {
+    case "count":
+    case "count_distinct":
+      return "BIGINT";
+    case "min":
+    case "max":
+      return column;
+    case "sum": {
+      const scale = /^(?:DECIMAL|NUMERIC)\(\d+,\s*(\d+)\)$/i.exec(column ?? "")?.[1];
+      if (scale !== undefined) return `DECIMAL(38,${scale})`;
+      return column && isIntegerType(column) && !/^UHUGEINT$/i.test(column) ? "HUGEINT" : null;
+    }
+    default:
+      return null;
+  }
+}
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export function isDateString(v: unknown): v is string {
   if (typeof v !== "string" || !DATE_RE.test(v)) return false;
@@ -131,7 +151,7 @@ export function isDateString(v: unknown): v is string {
 function valueFits(kind: Kind, v: FilterValue): boolean {
   switch (kind) {
     case "number":
-      return typeof v === "number" && Number.isFinite(v);
+      return isNumberFilterValue(v);
     case "date":
       return isDateString(v);
     case "boolean":
@@ -185,6 +205,8 @@ export type Resolved = {
     index: number;
     kind: Kind;
     timestamp: boolean;
+    /** DuckDB type of its values; null when unknown or floating point. */
+    type: string | null;
     filter: NormalisedSpec["filters"][number];
   }[];
   /** Label of the first field filtered on whose values the caller may not see. */
@@ -446,17 +468,21 @@ export function resolve(
     );
 
   /** Kind of a requested measure, for filters. */
-  const outputKind = (index: number): { kind: Kind; timestamp: boolean } => {
+  const outputKind = (index: number): { kind: Kind; timestamp: boolean; type: string | null } => {
     const o = resolved.outputs[index] as Output;
-    if (o.kind === "calc") return { kind: o.calcKind, timestamp: false };
+    if (o.kind === "calc") return { kind: o.calcKind, timestamp: false, type: null };
     const m = resolved.measures[o.leaf] as QMeasure;
     if (m.exprKind) {
       const ordered = m.aggregation === "min" || m.aggregation === "max";
-      return { kind: ordered ? m.exprKind : "number", timestamp: false };
+      return { kind: ordered ? m.exprKind : "number", timestamp: false, type: null };
     }
     const kind = measureKind(m, catalogs);
     const type = m.column ? columnType(catalogs, m.table, m.column) : null;
-    return { kind, timestamp: kind === "date" && isTimestampType(type) };
+    return {
+      kind,
+      timestamp: kind === "date" && isTimestampType(type),
+      type: measureType(m, type),
+    };
   };
   const labelOf = (id: string) =>
     env.calculation(id)?.label ?? dimById.get(id)?.label ?? measureById.get(id)?.label ?? id;

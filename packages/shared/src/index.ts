@@ -18,6 +18,7 @@ export * from "./inference-identity.ts";
 export * from "./layout.ts";
 export * from "./model-merge.ts";
 export * from "./models.ts";
+export * from "./numbers.ts";
 export * from "./periods.ts";
 export * from "./query.ts";
 export * from "./query-batch.ts";

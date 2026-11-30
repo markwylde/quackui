@@ -5,6 +5,7 @@ import {
   type FilterValue,
   isDataBlock,
   isLegacyChartType,
+  isNumberFilterValue,
   MAX_BLOCK_FIELDS,
   type ModelDefinition,
   OP_ARITY,
@@ -41,7 +42,7 @@ type Kind = FieldInfo["kind"];
 function valueFits(kind: Kind, v: FilterValue): boolean {
   switch (kind) {
     case "number":
-      return typeof v === "number" && Number.isFinite(v);
+      return isNumberFilterValue(v);
     case "date":
       return typeof v === "string" && DATE.test(v) && !Number.isNaN(Date.parse(v));
     case "boolean":

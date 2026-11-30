@@ -105,6 +105,72 @@ describe.skipIf(!hasDb)("query engine API", () => {
   });
   afterAll(() => app.close());
 
+  test("values returned as strings filter the same field exactly", async () => {
+    await makeDb(join(app.dataDir, "big.duckdb"), [
+      "CREATE TABLE fact_big (id BIGINT, price DECIMAL(20,4), ratio DOUBLE)",
+      `INSERT INTO fact_big VALUES (9007199254740992, 1234567890123456.0001, 1),
+        (9007199254740993, 1234567890123456.0002, 'NaN'), (9007199254740994, 5, 'Infinity')`,
+    ]);
+    await app.sources.run();
+    const source = await sourceByPath(app, "big.duckdb");
+    const draft = await readJson(
+      await app.req("/api/models/draft", {
+        json: { sources: [{ sourceId: source.id }] },
+        cookie: app.admin,
+      }),
+    );
+    const { alias } = draft.sources[0];
+    const table = { alias, schema: "main", table: "fact_big" };
+    const definition = {
+      tables: [{ id: "t:big", ref: table, role: "fact", label: "Big" }],
+      measures: [
+        {
+          id: "m:n",
+          label: "n",
+          table,
+          column: null,
+          aggregation: "count",
+          additivity: { kind: "additive" },
+        },
+      ],
+      joins: [],
+      dimensions: ["id", "price", "ratio"].map((column) => ({
+        id: `d:${column}`,
+        label: column,
+        table,
+        column,
+        kind: "number",
+      })),
+      hierarchies: [],
+    };
+    const r = await app.req("/api/models", {
+      json: { name: "Big", sources: draft.sources, definition },
+      cookie: app.admin,
+    });
+    expect(r.status).toBe(201);
+    const id = (await readJson(r)).model.id as string;
+    await shareModel(app, id);
+    for (const field of ["d:id", "d:price", "d:ratio"]) {
+      const all = (await readJson(await run(id, { spec: { dimensions: [field] } })))
+        .rows as unknown[][];
+      expect(all).toHaveLength(3);
+      expect(all.flat().some((v) => typeof v === "string")).toBe(true);
+      for (const [value] of all)
+        for (const op of ["eq", "in"]) {
+          const body = { dimensions: [field], filters: [{ field, op, values: [value] }] };
+          expect((await readJson(await run(id, { spec: body }))).rows).toEqual([[value]]);
+        }
+      const values = all.flat();
+      const body = { dimensions: [field], filters: [{ field, op: "in", values }] };
+      expect((await readJson(await run(id, { spec: body }))).rows).toEqual(all);
+    }
+    const bad = await run(id, {
+      spec: { dimensions: ["d:id"], filters: [{ field: "d:id", op: "eq", values: ["1e20"] }] },
+    });
+    expect(bad.status).toBe(400);
+    expect((await readJson(bad)).error.code).toBe("invalid_query");
+  });
+
   const service = (over: Partial<SourcesApp["config"]["query"]> = {}) =>
     new QueryService(app.sql, { ...app.config.query, ...over }, app.sources);
   const batchPath = () => `/api/models/${retailModel}/query/batch`;
