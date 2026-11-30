@@ -2,11 +2,14 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
+  existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -588,13 +591,107 @@ describe.skipIf(!hasDb)("query engine API", () => {
     ]);
   });
 
+  /** Commits without checkpointing, so the change stays in the WAL after the writer closes. */
+  const commitToWal = (file: string, statement: string) =>
+    makeDb(file, ["PRAGMA disable_checkpoint_on_shutdown", statement]);
+
+  async function walModel(name: string, target?: string) {
+    const path = join(app.dataDir, `${name}.duckdb`);
+    const dir = join(app.dataDir, `.${name}`);
+    if (target) mkdirSync(dir);
+    const file = target ? join(dir, `${target}.duckdb`) : path;
+    await makeDb(file, [
+      "CREATE TABLE dim_kind (kind_id INTEGER, kind_name VARCHAR)",
+      "CREATE TABLE fact_sale (sale_id INTEGER PRIMARY KEY, kind_id INTEGER, amount DOUBLE)",
+      "INSERT INTO dim_kind VALUES (1, 'a'), (2, 'b')",
+      "INSERT INTO fact_sale VALUES (1, 1, 1)",
+    ]);
+    if (target) symlinkSync(file, path);
+    await app.sources.run();
+    const model = await createModel(name, (await sourceByPath(app, `${name}.duckdb`)).id);
+    const spec = S({ measures: [`m:${name}.main.fact_sale.amount.sum`] });
+    // DuckDB inserts the suffix before a `?` in the path.
+    const wal = target?.endsWith("?") ? file.replace("?", ".wal?") : `${file}.wal`;
+    return { file, wal, model, spec };
+  }
+
+  for (const [source, name, target] of [
+    ["a plain source", "wal"],
+    ["a symlinked source", "wal_linked", "target"],
+    ["a source with ? in its path", "wal_question", "target?"],
+  ] as const) {
+    test(`a change only in the WAL invalidates the cache of ${source}`, async () => {
+      const { file, wal, model, spec } = await walModel(name, target);
+      const query = async () => {
+        const r = (await readJson(await run(model, { spec }))) as QueryResult;
+        return [r.rows, r.cached];
+      };
+      expect(await query()).toEqual([[[1]], false]);
+      expect(await query()).toEqual([[[1]], true]);
+      const { size, mtimeMs } = statSync(file);
+      // The second commit changes a WAL that already exists.
+      for (const [id, total] of [
+        [2, 3],
+        [3, 6],
+      ] as const) {
+        await commitToWal(file, `INSERT INTO fact_sale VALUES (${id}, 1, ${id})`);
+        expect(statSync(file)).toMatchObject({ size, mtimeMs });
+        expect(existsSync(wal)).toBe(true);
+        expect(await query()).toEqual([[[total]], false]);
+        expect(await query()).toEqual([[[total]], true]);
+      }
+      // Without its WAL alone, the file is back at its first state, which is still cached.
+      renameSync(wal, `${wal}.kept`);
+      expect(await query()).toEqual([[[1]], true]);
+      renameSync(`${wal}.kept`, wal);
+      await makeDb(file, ["CHECKPOINT"]);
+      expect(existsSync(wal)).toBe(false);
+      expect(await query()).toEqual([[[6]], false]);
+    });
+  }
+
+  test("a result whose WAL changed while it ran is returned but not cached", async () => {
+    const { file, wal, model, spec } = await walModel("wal_race");
+    const changes: [total: number, stored: number, change: () => Promise<void>][] = [
+      [1, 1, async () => {}],
+      [1, 0, () => commitToWal(file, "INSERT INTO fact_sale VALUES (2, 1, 2)")],
+      [3, 0, () => commitToWal(file, "INSERT INTO fact_sale VALUES (3, 1, 3)")],
+      [6, 0, async () => rmSync(wal)],
+    ];
+    for (const [total, stored, change] of changes) {
+      await app.sql`DELETE FROM query_cache`;
+      const svc = service();
+      const execute = svc.execute.bind(svc);
+      spyOn(svc, "execute").mockImplementation(async (...args) => {
+        const result = await execute(...args);
+        await change();
+        return result;
+      });
+      expect((await svc.run(SYSTEM, model, spec)).rows).toEqual([[total]]);
+      const [{ n }] = await app.sql`SELECT count(*)::int AS n FROM query_cache`;
+      expect(n).toBe(stored);
+    }
+  });
+
+  test("an unreadable WAL never matches a result cached without one", async () => {
+    const { wal, model, spec } = await walModel("wal_unreadable");
+    expect((await service().run(SYSTEM, model, spec)).cached).toBe(false);
+    expect((await service().run(SYSTEM, model, spec)).cached).toBe(true);
+    symlinkSync(wal, wal); // stat fails with ELOOP
+    try {
+      expect(await code(service().run(SYSTEM, model, spec))).toBe("source_not_ready");
+    } finally {
+      rmSync(wal);
+    }
+  });
+
   test("a result whose file changed while it ran is returned but not cached", async () => {
     await app.sql`DELETE FROM query_cache`;
     class Racy extends QueryService {
       calls = 0;
       protected override async fileState(loaded: Parameters<QueryService["fileState"]>[0]) {
         const state = await super.fileState(loaded);
-        return this.calls++ === 0 ? state : state.map((s) => [...s.slice(0, 4), 1]);
+        return this.calls++ === 0 ? state : state.map((s) => s.with(4, 1));
       }
     }
     const racy = new Racy(app.sql, app.config.query, app.sources);

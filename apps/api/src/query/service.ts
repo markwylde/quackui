@@ -187,11 +187,30 @@ async function sourceIdentity(path: string, roots: string[]) {
   ] as const;
 }
 
+/** Where DuckDB keeps the WAL of a file, given its real path: it inserts the suffix before a `?`. */
+const walPath = (real: string) => real.replace(/\?|$/, (end) => `.wal${end}`);
+
+/** A committed change can be in the WAL alone. DuckDB looks for it beside the source's real path. */
+async function walState(
+  path: string,
+): Promise<[size: number | string | null, mtime: number | null]> {
+  const real = await realpath(path).catch(() => null);
+  // Neither an unresolved source nor an unreadable WAL may match a result cached without a WAL.
+  if (real === null) return ["unresolved", null];
+  try {
+    const wal = await stat(walPath(real));
+    return [wal.size, wal.mtimeMs];
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return [code === "ENOENT" ? null : (code ?? "unknown"), null];
+  }
+}
+
 async function batchSourceState(loaded: Loaded): Promise<string> {
   const state = await Promise.all(
     loaded.sources.map(async ({ path, roots }) => {
       const main = await sourceIdentity(path, roots);
-      const wal = await sourceIdentity(`${main[0]}.wal`, roots).catch((error) => {
+      const wal = await sourceIdentity(walPath(main[0]), roots).catch((error) => {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
         throw error;
       });
@@ -367,8 +386,18 @@ export class QueryService {
   protected async fileState(loaded: Loaded) {
     return Promise.all(
       loaded.sources.map(async (s) => {
+        // The WAL first: a checkpoint in between changes the main file, so it can't look like the
+        // state before the commit.
+        const wal = await walState(s.path);
         const st = await stat(s.path).catch(() => null);
-        return [s.alias, s.row.id, s.row.fingerprint, st?.size ?? null, st?.mtimeMs ?? null];
+        return [
+          s.alias,
+          s.row.id,
+          s.row.fingerprint,
+          st?.size ?? null,
+          st?.mtimeMs ?? null,
+          ...wal,
+        ];
       }),
     );
   }
