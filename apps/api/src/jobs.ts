@@ -17,6 +17,7 @@ import {
   SCHEDULED_QUEUE,
   SCHEDULES_RECONCILE_QUEUE,
 } from "./runs/service.ts";
+import { cleanupShareLinks } from "./share/links.ts";
 import type { SourcesService } from "./sources/service.ts";
 
 export const CLEANUP_QUEUE = "auth.cleanup";
@@ -40,6 +41,7 @@ export async function startJobs(
   await boss.work(CLEANUP_QUEUE, async () => {
     await cleanupSessions(sql);
     await cleanupTokens(sql);
+    await cleanupShareLinks(sql);
   });
   await boss.schedule(CLEANUP_QUEUE, "0 * * * *");
 

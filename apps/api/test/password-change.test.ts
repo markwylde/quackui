@@ -15,6 +15,7 @@ const ALLOWED = new Set([
   "GET /api/auth/options",
   "GET /api/auth/oidc/start",
   "GET /api/auth/oidc/callback",
+  "POST /api/share/view",
 ]);
 
 describe.skipIf(!hasDb)("required password change", () => {

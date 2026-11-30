@@ -24,6 +24,9 @@ export const AUDIT_ACTIONS = {
     "attribute.update",
     "attribute.delete",
     "user.attributes",
+    "share.create",
+    "share.revoke",
+    "share.settings",
   ],
   edit: [
     "report.create",
@@ -47,7 +50,7 @@ export const AUDIT_ACTIONS = {
     "destination.delete",
     "audit.retention",
   ],
-  export: ["report.export", "run.export", "audit.export"],
+  export: ["report.export", "run.export", "audit.export", "share.view"],
   delivery: ["delivery.send", "delivery.retry", "delivery.result", "destination.test"],
 } as const;
 

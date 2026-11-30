@@ -25,7 +25,11 @@ import { type BlockState, describeError } from "@/components/report/results";
 import { PRINT_MAX_ROWS } from "./layout";
 
 /** What the app prints: images come from this report's own route, not from the payload. */
-export type PrintPayload = RenderPayload & { imageReport?: string };
+export type PrintPayload = RenderPayload & {
+  imageReport?: string;
+  /** Draw images from data URLs: the app's content policy has no object URLs. */
+  inlineImages?: boolean;
+};
 
 /** A definition with only the tab on screen, which is what Print prints. */
 export const onlyTab = (def: ReportDefinition, tabId: string): ReportDefinition => ({

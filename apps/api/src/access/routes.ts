@@ -363,6 +363,7 @@ export function accessRoutes(handler: Handler) {
           const folderGrants = await tx`
             DELETE FROM folder_grants WHERE group_id = ${id} RETURNING 1`;
           const members = await tx`DELETE FROM group_members WHERE group_id = ${id} RETURNING 1`;
+          const shareLinks = await tx`DELETE FROM share_links WHERE group_id = ${id} RETURNING 1`;
           const gone = await tx`DELETE FROM groups WHERE id = ${id} AND NOT builtin RETURNING 1`;
           if (gone.length)
             await ctx.audit(tx, {
@@ -374,6 +375,7 @@ export function accessRoutes(handler: Handler) {
                 modelGrants: modelGrants.length,
                 rowRules: rules.length,
                 columnGrants: columnGrants.length,
+                shareLinks: shareLinks.length,
               },
             });
           for (const m of rules) await bumpRevision(tx, m.model_id, ctx.user?.id ?? null);

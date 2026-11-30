@@ -217,6 +217,14 @@
     "destinations.delete",
     "workspace.openFile"
   ],
+  "Share links": [
+    "reports.shareLinks",
+    "reports.revokeShareLink",
+    "shareLinks.list",
+    "shareLinks.settings",
+    "shareLinks.setSettings",
+    "workspace.filterList"
+  ],
   "File / Audit log": [
     "audit.list",
     "audit.export",

@@ -33,6 +33,8 @@ import {
   SchedulePreviewRequestSchema,
   ScheduleRequestSchema,
   SendRunRequestSchema,
+  ShareLinkSchema,
+  ShareSettingsSchema,
   shortensRetention,
   TestDestinationRequestSchema,
   TestDestinationResponseSchema,
@@ -43,6 +45,7 @@ import {
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { saveFile } from "@/components/export/exports";
+import { SETTING_CONFIRM } from "@/components/share/share";
 import { ApiError, api } from "@/lib/api";
 import { retentionText } from "@/lib/audit";
 import { localId } from "@/lib/id";
@@ -63,6 +66,8 @@ import {
   reportKey,
   rowPreviews,
   rowSecurityKey,
+  SHARE_LINKS_KEY,
+  SHARE_SETTINGS_KEY,
   SOURCES_KEY,
   schedulesKey,
   userAttributesKey,
@@ -1222,6 +1227,85 @@ define(
         "Delete older entries",
       );
       return choice === "cancel" ? { saved: false, retentionDays: expected } : save();
+    });
+  },
+  admin,
+);
+
+// Any script in the page can call commands, so none creates a share link or returns an address.
+const shareLinksResult = {
+  description:
+    "Links with name, group (null when you aren't in it), creator, expiry, last view and whether each works; never their addresses",
+  schema: z.array(ShareLinkSchema),
+  relatedCommands: ["reports.revokeShareLink", "shareLinks.settings"],
+};
+define(
+  "reports.shareLinks",
+  report,
+  "List a report's share links",
+  shareLinksResult,
+  "Reads the links of a report you can edit",
+  { reportId: exampleId },
+  async (_ctx, { reportId }) => (await api.reportShareLinks(reportId)).links,
+  editor,
+);
+define(
+  "reports.revokeShareLink",
+  z.strictObject({ shareLinkId: id }),
+  "Revoke a share link",
+  "No value",
+  "The link stops working at once, for everyone who has it",
+  { shareLinkId: exampleId },
+  async ({ qc }, { shareLinkId }) => {
+    try {
+      await api.revokeShareLink(shareLinkId);
+    } finally {
+      await qc.invalidateQueries({ queryKey: SHARE_LINKS_KEY });
+    }
+  },
+  editor,
+);
+define(
+  "shareLinks.list",
+  noInput,
+  "List all share links",
+  shareLinksResult,
+  "Reads every report's links",
+  {},
+  () => api.listShareLinks(),
+  admin,
+);
+define(
+  "shareLinks.settings",
+  noInput,
+  "Read whether share links are on",
+  { description: "Whether share links are on", schema: ShareSettingsSchema },
+  "Reads the setting",
+  {},
+  () => api.shareSettings(),
+);
+define(
+  "shareLinks.setSettings",
+  ShareSettingsSchema.strict(),
+  "Turn share links on or off",
+  "Whether it was saved and the setting, or a pending decision",
+  "Turning them off stops every link; turning them on lets editors show data to anyone with a link",
+  { enabled: false },
+  async ({ qc }, { enabled }) => {
+    const now = await api.shareSettings();
+    if (now.enabled === enabled) return { saved: false, ...now };
+    const { title, detail, label } = SETTING_CONFIRM[enabled ? "on" : "off"];
+    const { decisions } = requireWorkspace();
+    return decisions.run(async (prompt) => {
+      const choice = await askToDelete(prompt, "share-settings", title, detail, label);
+      if (choice === "cancel") return { saved: false, ...now };
+      try {
+        const saved = await api.saveShareSettings({ enabled });
+        qc.setQueryData(SHARE_SETTINGS_KEY, saved);
+        return { saved: true, ...saved };
+      } finally {
+        await qc.invalidateQueries({ queryKey: SHARE_LINKS_KEY });
+      }
     });
   },
   admin,

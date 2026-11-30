@@ -10,32 +10,43 @@ export const ipKey = (ip: string) => `ip:${ip}`;
 export type Attempt = { limited: boolean; ids: string[] };
 
 /**
- * Atomically check the email and IP limits and, unless one is reached, record an attempt against
- * both. Recording before the password is checked means concurrent attempts are all counted; a
- * successful login calls `forgiveAttempt` so only failures accumulate. A refused attempt records
- * nothing, so retrying cannot keep a limit going.
+ * Atomically check some keys' limits and, unless one is reached, record an attempt against each.
+ * Recording before the password is checked means concurrent attempts are all counted; a success
+ * calls `forgiveAttempt` so only failures accumulate. A refused attempt records nothing, so
+ * retrying cannot keep a limit going.
  */
-export async function beginAttempt(sql: SQL, email: string, ip: string): Promise<Attempt> {
-  const ek = emailKey(email);
-  const ik = ipKey(ip);
+export async function beginAttempts(
+  sql: SQL,
+  limits: { key: string; limit: number }[],
+): Promise<Attempt> {
   return sql.begin(async (tx) => {
     // Serialise attempts per key so concurrent requests cannot all slip under the limit. The count
     // is a later statement, so it sees what the previous lock holder committed.
-    for (const k of [ek, ik].sort()) await tx`SELECT pg_advisory_xact_lock(hashtext(${k}))`;
-    const [prior]: { email: number; ip: number }[] = await tx`
-      SELECT count(*) FILTER (WHERE key = ${ek})::int AS email,
-             count(*) FILTER (WHERE key = ${ik})::int AS ip
-      FROM login_attempts
-      WHERE key IN (${ek}, ${ik})
-        AND attempted_at > now() - make_interval(mins => ${RATE_WINDOW_MINUTES})`;
-    if (!prior || prior.email >= EMAIL_LIMIT || prior.ip >= IP_LIMIT) {
-      return { limited: true, ids: [] };
+    for (const k of limits.map((l) => l.key).sort())
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${k}))`;
+    for (const { key, limit } of limits) {
+      const [prior]: { n: number }[] = await tx`
+        SELECT count(*)::int AS n FROM login_attempts
+        WHERE key = ${key}
+          AND attempted_at > now() - make_interval(mins => ${RATE_WINDOW_MINUTES})`;
+      if (!prior || prior.n >= limit) return { limited: true, ids: [] };
     }
-    const rows: { id: string }[] = await tx`
-      INSERT INTO login_attempts (key) VALUES (${ek}), (${ik}) RETURNING id::text AS id`;
-    return { limited: false, ids: rows.map((r) => r.id) };
+    const ids: string[] = [];
+    for (const { key } of limits) {
+      const [row]: { id: string }[] = await tx`
+        INSERT INTO login_attempts (key) VALUES (${key}) RETURNING id::text AS id`;
+      if (row) ids.push(row.id);
+    }
+    return { limited: false, ids };
   });
 }
+
+/** An attempt to sign in with a password. */
+export const beginAttempt = (sql: SQL, email: string, ip: string): Promise<Attempt> =>
+  beginAttempts(sql, [
+    { key: emailKey(email), limit: EMAIL_LIMIT },
+    { key: ipKey(ip), limit: IP_LIMIT },
+  ]);
 
 export async function forgiveAttempt(sql: SQL, attempt: Attempt) {
   if (attempt.ids.length === 0) return;

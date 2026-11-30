@@ -159,6 +159,10 @@ const RECORDED = [
   "POST /api/deliveries/:id/retry",
   "POST /api/audit/export",
   "PUT /api/audit/settings",
+  "POST /api/share/view",
+  "POST /api/reports/:id/share-links",
+  "DELETE /api/share-links/:id",
+  "PUT /api/share-settings",
 ];
 
 /** Those that don't, and why. */

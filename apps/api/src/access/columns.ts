@@ -20,7 +20,7 @@ import type { SQL } from "bun";
 import { type AuditFn, changesOf } from "../audit/record.ts";
 import { errors, HttpError } from "../http.ts";
 import { catalogOf, parseJson, type SourceWithCatalogRow } from "../sources/repo.ts";
-import { type Actor, isAdmin, loadActor, userGroups } from "./index.ts";
+import { type Actor, actorGroups, isAdmin, loadActor } from "./index.ts";
 import { lockRowSecurity } from "./rowsecurity.ts";
 
 /** A protected column with a user's level on it: null is hidden. */
@@ -35,15 +35,15 @@ export type LevelRow = {
 /** A query of the protected columns of some sources, with the user's level on each. */
 export const levelsQuery = (
   sql: SQL,
-  userId: string,
-  sourceIds: ReturnType<typeof userGroups>,
+  user: Actor,
+  sourceIds: ReturnType<typeof actorGroups>,
 ) => sql`
   SELECT p.source_id, p.schema_name, p.table_name, p.column_name,
     (SELECT CASE WHEN bool_or(g.level = 'full') THEN 'full' WHEN count(*) > 0 THEN 'masked' END
      FROM column_grants g
      WHERE (g.source_id, g.schema_name, g.table_name, g.column_name)
          = (p.source_id, p.schema_name, p.table_name, p.column_name)
-       AND g.group_id IN (${userGroups(sql, userId)})) AS level
+       AND g.group_id IN (${actorGroups(sql, user)})) AS level
   FROM column_protections p WHERE p.source_id IN (${sourceIds})`;
 
 const sourceColumn = (r: Omit<LevelRow, "level" | "source_id">): SourceColumn => ({
@@ -59,7 +59,7 @@ export async function sourceColumnAccess(
   sourceId: string,
 ): Promise<{ hidden: SourceColumn[]; masked: SourceColumn[] }> {
   if (isAdmin(user)) return { hidden: [], masked: [] };
-  const rows: LevelRow[] = await levelsQuery(sql, user.id, sql`SELECT ${sourceId}::uuid`);
+  const rows: LevelRow[] = await levelsQuery(sql, user, sql`SELECT ${sourceId}::uuid`);
   return {
     hidden: rows.filter((r) => r.level === null).map(sourceColumn),
     masked: rows.filter((r) => r.level === "masked").map(sourceColumn),
@@ -292,7 +292,7 @@ export async function withheldColumns(
 ): Promise<Pick<SourceDetailResponse, "catalog" | "stats">> {
   if (isAdmin(user)) return { catalog, stats };
   // One statement: what is protected and what the user has of it can't come from two policies.
-  const levels: LevelRow[] = await levelsQuery(sql, user.id, sql`SELECT ${sourceId}::uuid`);
+  const levels: LevelRow[] = await levelsQuery(sql, user, sql`SELECT ${sourceId}::uuid`);
   const protections = levels.map(sourceColumn);
   const hidden = levels.filter((l) => l.level === null).map(sourceColumn);
   const masked = levels.filter((l) => l.level === "masked").map(sourceColumn);

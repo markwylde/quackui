@@ -26,6 +26,10 @@ export const columnSecurityKey = (sourceId: string) => ["column-security", sourc
 export const DESTINATIONS_KEY = ["destinations"] as const;
 export const AUDIT_KEY = ["audit"] as const;
 export const AUDIT_SETTINGS_KEY = ["audit-settings"] as const;
+export const SHARE_LINKS_KEY = ["share-links"] as const;
+export const ALL_SHARE_LINKS_KEY = ["share-links", "all"] as const;
+export const shareLinksKey = (reportId: string) => ["share-links", reportId] as const;
+export const SHARE_SETTINGS_KEY = ["share-settings"] as const;
 export const schedulesKey = (reportId: string) => ["schedules", reportId] as const;
 
 export const POLL_MS = 2000;

@@ -23,6 +23,7 @@ import {
   Copy,
   FolderInput,
   History,
+  Link2,
   PanelBottom,
   Pencil,
   Play,
@@ -61,13 +62,14 @@ import {
 } from "@/components/report/refresh";
 import { TabBar } from "@/components/report/TabBar";
 import { ModelRowScopeNotice } from "@/components/rows/notices";
+import { ShareDialog } from "@/components/share/ShareDialog";
 import { plural } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { canEditReport } from "@/lib/folders";
 import { timeAgo } from "@/lib/format";
-import { FOLDERS_KEY, RUNS_KEY, schedulesKey } from "@/lib/keys";
+import { FOLDERS_KEY, RUNS_KEY, schedulesKey, shareLinksKey } from "@/lib/keys";
 import { useShell } from "@/shell/context";
 import {
   DocBody,
@@ -133,6 +135,7 @@ export function ReportDocument() {
     [
       reportKey(doc.ref),
       schedulesKey(doc.ref),
+      shareLinksKey(doc.ref),
       [...RUNS_KEY, { reportId: doc.ref, limit: 10 }],
       ...(model.error ? [["model", report.data?.model.id]] : []),
     ],
@@ -235,6 +238,13 @@ export function ReportDocument() {
   );
 }
 
+/** The prompts that were answered. */
+function given(answers: Record<string, PromptAnswer | undefined>): Record<string, PromptAnswer> {
+  const out: Record<string, PromptAnswer> = {};
+  for (const [k, v] of Object.entries(answers)) if (v !== undefined) out[k] = v;
+  return out;
+}
+
 function ReportReading({
   report: r,
   model,
@@ -271,6 +281,7 @@ function ReportReading({
   const canEdit = canEditReport(shell.user, r);
   const canDuplicate = hasRole(shell.user, "editor");
   const [placing, setPlacing] = useState<"move" | "duplicate" | null>(null);
+  const [sharing, setSharing] = useState(false);
   const def = r.definition;
   const tab = tabOrFirst(def, tabId);
   const blocks = useMemo(() => tabBlocks(def, tab.id), [def, tab.id]);
@@ -323,9 +334,7 @@ function ReportReading({
 
   const runNow = useMutation({
     mutationFn: () => {
-      const given: Record<string, PromptAnswer> = {};
-      for (const [k, v] of Object.entries(answers)) if (v !== undefined) given[k] = v;
-      return api.startRun(r.id, given);
+      return api.startRun(r.id, given(answers));
     },
     onSuccess: (run) => {
       void qc.invalidateQueries({ queryKey: RUNS_KEY });
@@ -452,6 +461,13 @@ function ReportReading({
             ...(canEdit
               ? [
                   {
+                    id: "report.share",
+                    label: "Share",
+                    icon: Link2,
+                    run: () => setSharing(true),
+                    keywords: "link public",
+                  },
+                  {
                     id: "report.move",
                     label: "Move",
                     icon: FolderInput,
@@ -517,6 +533,13 @@ function ReportReading({
           recalculate={refresh.run}
         >
           <DocRibbon tabs={tabs} mode={mode} />
+          {sharing && canEdit && (
+            <ShareDialog
+              report={{ id: r.id, name: r.name }}
+              answers={given(answers)}
+              onClose={() => setSharing(false)}
+            />
+          )}
           <Status
             items={[
               { text: plural(def.blocks.length, "block") },

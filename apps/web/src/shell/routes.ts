@@ -18,6 +18,7 @@ export type FilePage =
   | "groups"
   | "attributes"
   | "destinations"
+  | "shareLinks"
   | "audit"
   | "account";
 
@@ -38,6 +39,7 @@ export const FILE_PATH: Record<FilePage, string> = {
   groups: "/admin/groups",
   attributes: "/admin/attributes",
   destinations: "/admin/destinations",
+  shareLinks: "/admin/share-links",
   audit: "/admin/audit",
   account: "/account",
 };
@@ -48,6 +50,7 @@ const FILE_MIN_ROLE: Partial<Record<FilePage, Role>> = {
   groups: "admin",
   attributes: "admin",
   destinations: "admin",
+  shareLinks: "admin",
   audit: "admin",
 };
 

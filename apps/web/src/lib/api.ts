@@ -16,6 +16,8 @@ import {
   type CreateFolderRequest,
   type CreateModelRequest,
   type CreateReportRequest,
+  type CreateShareLinkRequest,
+  CreateShareLinkResponseSchema,
   type CreateTokenRequest,
   CreateTokenResponseSchema,
   type CreateUserRequest,
@@ -65,6 +67,7 @@ import {
   ReportImageResponseSchema,
   ReportListResponseSchema,
   ReportResponseSchema,
+  ReportShareLinksResponseSchema,
   RowPreviewResponseSchema,
   RowSecurityResponseSchema,
   type RunAnswers,
@@ -78,6 +81,11 @@ import {
   type ScheduleRequest,
   ScheduleResponseSchema,
   type SendRunRequest,
+  ShareLinkListResponseSchema,
+  type ShareSettings,
+  ShareSettingsSchema,
+  type ShareViewRequest,
+  ShareViewSchema,
   SourceDetailResponseSchema,
   SourceListResponseSchema,
   SqlPreviewSchema,
@@ -243,6 +251,19 @@ export const api = {
   createToken: (body: CreateTokenRequest) =>
     request("/api/tokens", CreateTokenResponseSchema, { body }),
   revokeToken: (id: string) => request(`/api/tokens/${id}`, null, { method: "DELETE" }),
+  /** The share page's only request; it never signs anyone out. */
+  viewShareLink: (body: ShareViewRequest, signal?: AbortSignal) =>
+    request("/api/share/view", ShareViewSchema, { body, signal, silent401: true }),
+  reportShareLinks: (reportId: string) =>
+    request(`/api/reports/${reportId}/share-links`, ReportShareLinksResponseSchema),
+  createShareLink: (reportId: string, body: CreateShareLinkRequest) =>
+    request(`/api/reports/${reportId}/share-links`, CreateShareLinkResponseSchema, { body }),
+  listShareLinks: async () =>
+    (await request("/api/share-links", ShareLinkListResponseSchema)).links,
+  revokeShareLink: (id: string) => request(`/api/share-links/${id}`, null, { method: "DELETE" }),
+  shareSettings: () => request("/api/share-settings", ShareSettingsSchema),
+  saveShareSettings: (body: ShareSettings) =>
+    request("/api/share-settings", ShareSettingsSchema, { method: "PUT", body }),
   listUserTokens: async (userId: string) =>
     (await request(`/api/users/${userId}/tokens`, TokenListResponseSchema)).tokens,
   revokeUserToken: (userId: string, id: string) =>

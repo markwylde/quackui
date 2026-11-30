@@ -1,8 +1,10 @@
-import { Route, Routes } from "react-router";
+import { SHARE_PATH } from "@quackui/shared";
+import { Route, Routes, useLocation } from "react-router";
 import { RequireAuth, useUnauthorizedRedirect } from "./auth";
 import { useSessionCommands } from "./browser/session";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { LoginPage } from "./pages/LoginPage";
+import { SharePage } from "./pages/SharePage";
 import { Shell } from "./shell/Shell";
 
 /**
@@ -11,6 +13,12 @@ import { Shell } from "./shell/Shell";
  * fresh workspace. Until a required password change is made, the change page stands in for it.
  */
 export function App() {
+  const { pathname } = useLocation();
+  // Outside sign-in and everything that asks who is signed in.
+  return pathname.replace(/\/+$/, "") === SHARE_PATH ? <SharePage /> : <SignedIn />;
+}
+
+function SignedIn() {
   useUnauthorizedRedirect();
   useSessionCommands();
   return (
