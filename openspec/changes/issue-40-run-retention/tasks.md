@@ -7,4 +7,4 @@
 
 ## 2. Integration
 
-- [ ] 2.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh` and verify all pass
+- [x] 2.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh` and verify all pass

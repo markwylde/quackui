@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import {
   CHART_TEMPLATE_IDS,
@@ -1130,7 +1130,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       });
     });
 
-    test("retention keeps the newest finished runs per report and never active ones", async () => {
+    test("retention keeps the newest finished manual runs and never active ones", async () => {
       const [r] = await app.sql`
         INSERT INTO reports (name, model_id, folder_id, definition) SELECT 'Retention', model_id, folder_id, definition FROM reports WHERE id = ${reportId} RETURNING id`;
       for (let i = 0; i < 4; i++)
@@ -1155,10 +1155,18 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
 
     describe("retention groups", () => {
       const KEEP = { QUACKUI_RUN_RETENTION: "2" };
+      const copies: string[] = [];
+      afterEach(async () => {
+        for (const id of copies.splice(0)) {
+          const r = await app.req(`/api/reports/${id}`, { method: "DELETE", cookie: editor });
+          expect(r.ok).toBe(true);
+        }
+      });
       const copy = async () => {
         const [r] = await app.sql`
           INSERT INTO reports (name, model_id, folder_id, definition)
           SELECT 'Retention groups ' || gen_random_uuid(), model_id, folder_id, definition FROM reports WHERE id = ${reportId} RETURNING id`;
+        copies.push(r.id);
         return r.id as string;
       };
       const schedule = async (report: string, name: string, enabled = true) => {
