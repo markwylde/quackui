@@ -9,6 +9,7 @@ import type { Server, SQL } from "bun";
 import type { z } from "zod";
 import { type AuditFn, recordAudit } from "./audit/record.ts";
 import type { OidcService } from "./auth/oidc.ts";
+import type { PasswordResetService } from "./auth/password-reset.ts";
 import { readApiToken, type TokenAuth } from "./auth/tokens.ts";
 import type { Config } from "./config.ts";
 import type { DestinationService } from "./delivery/destinations.ts";
@@ -86,6 +87,7 @@ export type AppDeps = {
   exports: ExportService;
   destinations: DestinationService;
   deliveries: DeliveryService;
+  passwordResets: PasswordResetService;
   /** Single sign-on, when configured. */
   oidc?: OidcService | null;
 };

@@ -1,4 +1,5 @@
 import type { SourceListResponse } from "@quackui/shared";
+import type { QueryClient } from "@tanstack/react-query";
 
 /** TanStack Query keys shared by File pages and documents. */
 export { REPORTS_KEY, reportKey } from "@/components/report/hooks";
@@ -34,4 +35,10 @@ export const POLL_MS = 2000;
 export function sourcesPollInterval(data: SourceListResponse | undefined): number | false {
   if (!data) return false;
   return data.scanning || data.sources.some((s) => s.status === "pending") ? POLL_MS : false;
+}
+
+/** Refetch destinations, and whether the sign-in page offers password reset through one. */
+export function destinationsChanged(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ["auth-options"] });
+  return qc.invalidateQueries({ queryKey: DESTINATIONS_KEY });
 }

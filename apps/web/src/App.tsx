@@ -2,7 +2,9 @@ import { Route, Routes } from "react-router";
 import { RequireAuth, useUnauthorizedRedirect } from "./auth";
 import { useSessionCommands } from "./browser/session";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
+import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { LoginPage } from "./pages/LoginPage";
+import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { Shell } from "./shell/Shell";
 
 /**
@@ -16,6 +18,8 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route
         path="/*"
         element={

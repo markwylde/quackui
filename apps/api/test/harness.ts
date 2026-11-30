@@ -2,6 +2,7 @@ import { SQL } from "bun";
 import { createRoutes, notFound } from "../src/app.ts";
 import { ensureBootstrapAdmin } from "../src/auth/bootstrap.ts";
 import { type OidcFetch, OidcService } from "../src/auth/oidc.ts";
+import { PasswordResetService } from "../src/auth/password-reset.ts";
 import { purgeEndedSessions, sessionPolicy } from "../src/auth/session.ts";
 import { type Config, loadConfig } from "../src/config.ts";
 import { type Network, systemNetwork } from "../src/delivery/client.ts";
@@ -63,6 +64,7 @@ export type TestApp = {
   exports: ExportService;
   destinations: DestinationService;
   deliveries: DeliveryService;
+  passwordResets: PasswordResetService;
   /** pg-boss, when started with `jobs: true`. */
   boss: Awaited<ReturnType<typeof startJobs>> | null;
   /** fetch against the app with a same-origin Origin header on mutating requests. */
@@ -119,8 +121,9 @@ export async function startApp(
   const exports = new ExportService(db.sql, config.exports, queries, opts.renderer);
   const destinations = new DestinationService(db.sql, config, opts.network ?? systemNetwork);
   const deliveries = new DeliveryService(db.sql, config, destinations, exports);
+  const passwordResets = new PasswordResetService(db.sql, config, destinations);
   const boss = opts.jobs
-    ? await startJobs(db.sql, sources, queries, runs, schedules, deliveries)
+    ? await startJobs(db.sql, sources, queries, runs, schedules, deliveries, passwordResets)
     : null;
   server.reload({
     routes: createRoutes({
@@ -134,6 +137,7 @@ export async function startApp(
       exports,
       destinations,
       deliveries,
+      passwordResets,
       oidc,
     }),
     fetch: () => notFound(),
@@ -175,6 +179,7 @@ export async function startApp(
     exports,
     destinations,
     deliveries,
+    passwordResets,
     boss,
     req,
     login,

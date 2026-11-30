@@ -14,11 +14,12 @@ import type { SQL } from "bun";
 import type { z } from "zod";
 import { type AuditFn, changesOf, recordAuditQuietly } from "../audit/record.ts";
 import type { Config } from "../config.ts";
+import { LOCKS } from "../db.ts";
 import { errors, HttpError } from "../http.ts";
 import { log } from "../log.ts";
 import { parseJson } from "../sources/repo.ts";
 import { type Network, systemNetwork } from "./client.ts";
-import { sendEmail } from "./email.ts";
+import { type Mail, sendEmail, sendMail } from "./email.ts";
 import { DeliveryError } from "./errors.ts";
 import type { Message } from "./message.ts";
 import { SecretBox, secretKeyMissing } from "./secrets.ts";
@@ -30,6 +31,7 @@ export type DestinationRow = {
   type: DestinationType;
   name: string;
   enabled: boolean;
+  account_email: boolean;
   config: unknown;
   secrets: unknown;
   revision: number;
@@ -76,7 +78,8 @@ export const destinationSummary = (
 ): DestinationSummary => ({ id: r.id, type: r.type, name: r.name, enabled: r.enabled });
 
 const COLUMNS = (sql: SQL) =>
-  sql`d.id, d.type, d.name::text AS name, d.enabled, d.config, d.secrets, d.revision, d.created_at, d.updated_at`;
+  sql`d.id, d.type, d.name::text AS name, d.enabled, d.config, d.secrets, d.revision, d.created_at, d.updated_at,
+    EXISTS (SELECT 1 FROM account_email_destination a WHERE a.destination_id = d.id) AS account_email`;
 
 export class DestinationService {
   private readonly box: SecretBox;
@@ -105,6 +108,7 @@ export class DestinationService {
       ...(r.type === "webhook" ? { host: String(config.host ?? "") } : {}),
       secrets: Object.fromEntries(SECRET_FIELDS[r.type].map((f) => [f, !!secrets[f]])),
       scheduleCount: r.schedule_count ?? 0,
+      ...(r.type === "email" ? { accountEmail: r.account_email } : {}),
       createdAt: r.created_at.toISOString(),
       updatedAt: r.updated_at.toISOString(),
     };
@@ -303,6 +307,59 @@ export class DestinationService {
     });
   }
 
+  /**
+   * Chooses the email destination for account email, or stops using it. Not an edit: the revision
+   * and what is waiting to be sent stay as they are.
+   */
+  async setAccountEmail(id: string, enabled: boolean, audit: AuditFn): Promise<Destination> {
+    await this.sql.begin(async (tx) => {
+      // One choice at a time, so each audits the one it replaced.
+      await tx`SELECT pg_advisory_xact_lock(${LOCKS.accountEmail})`;
+      const [cur]: DestinationRow[] = await tx`
+        SELECT ${COLUMNS(tx)} FROM delivery_destinations d WHERE d.id = ${id} FOR KEY SHARE`;
+      if (!cur) throw errors.notFound("Destination not found");
+      if (cur.type !== "email") throw invalid("Account email needs an email destination");
+      if (cur.account_email === enabled) return;
+      const change = (r: Pick<DestinationRow, "id" | "name">, to: boolean) =>
+        audit(tx, {
+          action: "destination.update",
+          target: { type: "destination", id: r.id, name: r.name },
+          details: { type: "email", changes: { accountEmail: { from: !to, to } } },
+        });
+      if (enabled) {
+        const was: { id: string; name: string }[] = await tx`
+          SELECT d.id, d.name::text AS name FROM account_email_destination a
+          JOIN delivery_destinations d ON d.id = a.destination_id`;
+        for (const r of was) await change(r, false);
+        await tx`
+          INSERT INTO account_email_destination (destination_id) VALUES (${id})
+          ON CONFLICT (only_row) DO UPDATE SET destination_id = excluded.destination_id`;
+      } else await tx`DELETE FROM account_email_destination WHERE destination_id = ${id}`;
+      await change(cur, enabled);
+    });
+    return this.get(id);
+  }
+
+  /** The destination account email goes through now; null while there is none or a setting is missing. */
+  async accountEmail(): Promise<DestinationRow | null> {
+    if (this.missingSettings().length) return null;
+    const [r]: DestinationRow[] = await this.sql`
+      SELECT ${COLUMNS(this.sql)} FROM delivery_destinations d
+      WHERE d.enabled
+        AND d.id = (SELECT destination_id FROM account_email_destination)`;
+    return r ?? null;
+  }
+
+  /** Sends account email. Throws a DeliveryError, whose message is safe to show. */
+  async sendAccountEmail(r: DestinationRow, to: string, mail: Mail): Promise<void> {
+    await this.guarded(r, async () => {
+      const config = emailConfigOf(r);
+      const password = config.username ? await this.secret(r, "password") : null;
+      const { timeoutMs } = this.config.deliveries;
+      await sendMail(config, password, to, mail, { timeoutMs, ca: this.network.ca });
+    });
+  }
+
   private async secret(r: DestinationRow, field: string): Promise<string> {
     return this.box.open(r.id, field, sealedOf(r)[field] ?? "");
   }
@@ -315,8 +372,7 @@ export class DestinationService {
   ): Promise<{ omitted: string[] }> {
     const { timeoutMs, webhookMaxBytes, allowedHosts } = this.config.deliveries;
     const net = this.network;
-    try {
-      await this.secret(r, CHECK);
+    return this.guarded(r, async () => {
       if (r.type === "email") {
         const config = emailConfigOf(r);
         const password = config.username ? await this.secret(r, "password") : null;
@@ -337,6 +393,14 @@ export class DestinationService {
         maxBytes: webhookMaxBytes,
         allowedHosts,
       });
+    });
+  }
+
+  /** Runs a send with a key known to fit, turning every failure into a DeliveryError. */
+  private async guarded<T>(r: DestinationRow, send: () => Promise<T>): Promise<T> {
+    try {
+      await this.secret(r, CHECK);
+      return await send();
     } catch (err) {
       if (err instanceof DeliveryError) throw err;
       if (err instanceof HttpError && err.code.startsWith("secret_key_"))

@@ -163,7 +163,10 @@ test("browser commands expose sign-in options and SSO sign-in", async () => {
   renderApp("/login");
   await screen.findByRole("heading", { name: "Sign in to QuackUI" });
   await act(async () => {
-    expect(await invoke("auth.options")).toEqual({ ok: true, value: ssoOff.body });
+    expect(await invoke("auth.options")).toEqual({
+      ok: true,
+      value: { ...ssoOff.body, passwordReset: false },
+    });
     expect(await invoke("auth.signInWithSso")).toMatchObject({
       ok: false,
       error: { code: "sso_not_configured" },

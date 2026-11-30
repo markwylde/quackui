@@ -32,6 +32,7 @@ import {
   FolderGrantsResponseSchema,
   FolderListResponseSchema,
   FolderResponseSchema,
+  type ForgotPasswordRequest,
   GroupDetailResponseSchema,
   GroupListResponseSchema,
   type GroupRequest,
@@ -65,6 +66,7 @@ import {
   ReportImageResponseSchema,
   ReportListResponseSchema,
   ReportResponseSchema,
+  type ResetByLinkRequest,
   RowPreviewResponseSchema,
   RowSecurityResponseSchema,
   type RunAnswers,
@@ -224,6 +226,9 @@ export const api = {
   logout: () => request("/api/auth/logout", null, { method: "POST" }),
   authOptions: (): Promise<AuthOptionsResponse> =>
     request("/api/auth/options", AuthOptionsResponseSchema, { silent401: true }),
+  forgotPassword: (body: ForgotPasswordRequest) =>
+    request("/api/auth/forgot-password", null, { body }),
+  resetByLink: (body: ResetByLinkRequest) => request("/api/auth/reset-password", null, { body }),
   /** Start linking single sign-on; resolves to the provider URL to open. */
   linkSso: async (body: OidcLinkRequest): Promise<string> =>
     (await request("/api/auth/oidc/link", OidcLinkResponseSchema, { body })).url,
@@ -493,6 +498,13 @@ export const api = {
     (await request(`/api/destinations/${id}`, DestinationResponseSchema, { method: "PUT", body }))
       .destination,
   deleteDestination: (id: string) => request(`/api/destinations/${id}`, null, { method: "DELETE" }),
+  setAccountEmail: async (id: string, enabled: boolean) =>
+    (
+      await request(`/api/destinations/${id}/account-email`, DestinationResponseSchema, {
+        method: "PUT",
+        body: { enabled },
+      })
+    ).destination,
   testDestination: (id: string, body: TestDestinationRequest) =>
     request(`/api/destinations/${id}/test`, TestDestinationResponseSchema, { body }),
   listDeliveries: async (runId: string) =>
