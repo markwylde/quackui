@@ -315,6 +315,47 @@ describe.skipIf(!hasDb)("share links", () => {
     expect(content.body.definition.blocks[0].markdown).toBe("Hello");
   });
 
+  test("hidden, masked and filtered-by-hidden blocks; sections only of shown blocks", async () => {
+    await protect("people", "email", { [hr]: "full" });
+    await protect("pay", "days", { [hr]: "full", [everyone]: "masked" });
+    const id = await newReport({
+      filters: [],
+      tabs: [
+        { id: "a", name: "A" },
+        { id: "b", name: "B", section: { field: email } },
+      ],
+      blocks: [
+        { id: "hid", tabId: "a", type: "table", title: "Hid", columns: [email, days] },
+        { id: "mask", tabId: "a", type: "table", columns: [team, days] },
+        {
+          id: "filt",
+          tabId: "a",
+          type: "table",
+          columns: [team],
+          filters: [{ field: email, op: "eq", values: ["secret-a@x.io"] }],
+        },
+        { id: "plain", tabId: "a", type: "table", columns: [team, salary] },
+        { id: "sec", tabId: "b", type: "table", columns: [team, salary] },
+      ].map((b, i) => ({ ...b, layout: { x: 0, y: i * 300, w: 400, h: 280 } })),
+    });
+    const { body } = await view((await link({}, boss, id)).secret);
+    const status = (b: string) => body.blocks[b].status;
+    expect(["hid", "mask", "filt", "plain", "sec"].map(status)).toEqual([
+      "unavailable",
+      "ok",
+      "unavailable",
+      "ok",
+      "unavailable",
+    ]);
+    expect(body.columnsMasked).toBe(true);
+    expect(body.definition.tabs).toEqual([
+      { id: "a", name: "A" },
+      { id: "b", name: "B" },
+    ]);
+    expect(body.definition.blocks[0].title).toBe("Hid");
+    expect(JSON.stringify(body)).not.toMatch(/email|secret-a/);
+  });
+
   test("prompt answers are fixed, checked, and named only when the link has their field", async () => {
     const asked = await newReport({
       filters: [
