@@ -10,6 +10,8 @@ CREATE TABLE share_links (
   name text NOT NULL,
   password_hash text,
   answers jsonb NOT NULL DEFAULT '{}'::jsonb,
+  -- The field and operator each answered prompt had, so a changed prompt stops the link.
+  prompts jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
   last_viewed_at timestamptz

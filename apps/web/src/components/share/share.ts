@@ -1,5 +1,7 @@
 import { SHARE_PATH, type ShareGroup, type ShareLink, type ShareStopped } from "@quackui/shared";
 
+export const isSharePath = (path: string) => path.replace(/\/+$/, "") === SHARE_PATH;
+
 /** A link's address. The secret is in the fragment, which browsers don't send. */
 export const shareAddress = (secret: string) => `${window.location.origin}${SHARE_PATH}#${secret}`;
 

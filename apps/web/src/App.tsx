@@ -1,7 +1,7 @@
-import { SHARE_PATH } from "@quackui/shared";
 import { Route, Routes, useLocation } from "react-router";
 import { RequireAuth, useUnauthorizedRedirect } from "./auth";
 import { useSessionCommands } from "./browser/session";
+import { isSharePath } from "./components/share/share";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SharePage } from "./pages/SharePage";
@@ -15,7 +15,7 @@ import { Shell } from "./shell/Shell";
 export function App() {
   const { pathname } = useLocation();
   // Outside sign-in and everything that asks who is signed in.
-  return pathname.replace(/\/+$/, "") === SHARE_PATH ? <SharePage /> : <SignedIn />;
+  return isSharePath(pathname) ? <SharePage /> : <SignedIn />;
 }
 
 function SignedIn() {

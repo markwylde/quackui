@@ -12,6 +12,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
+import { useTheme } from "@/lib/theme";
 import logo from "@/logo.svg";
 
 type State =
@@ -76,6 +77,7 @@ function failed(err: unknown, hadPassword: boolean): State {
  * desktop window and its only request is the view. The password stays in this page's memory.
  */
 export function SharePage() {
+  useTheme();
   const { hash } = useLocation();
   // Another link opened in the same tab starts over.
   return <LinkView key={hash} secret={hash.slice(1)} />;

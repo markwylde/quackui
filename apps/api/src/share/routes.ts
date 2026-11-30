@@ -19,6 +19,7 @@ import { Limiter } from "../query/service.ts";
 import { UUID_RE } from "../sources/repo.ts";
 import {
   createLink,
+  LinkChecks,
   type LinkRow,
   linkAnswers,
   linkBySecret,
@@ -26,11 +27,11 @@ import {
   linkReport,
   listLinks,
   lockLink,
+  passwordChecks,
   revokeLink,
   setShareEnabled,
   shareEnabled,
   shareGroups,
-  stoppedBecause,
   viewerKey,
 } from "./links.ts";
 
@@ -40,8 +41,8 @@ export const VIEWS_PER_ADDRESS = 60;
 const MAX_VIEW_BODY_BYTES = 4 * 1024;
 const RETRY_AFTER_S = "10";
 
-/** argon2 work of all links together. */
-const passwordChecks = new Limiter(2, 16);
+/** Deciding whether links work, before any limit of one link's: all requests together. */
+export const admissions = new Limiter(4, 32);
 
 const CANT_SHARE = "Only people who can edit this report can share it";
 
@@ -102,11 +103,13 @@ async function checkPassword(ctx: Ctx, link: LinkRow, password: string | undefin
 }
 
 /** The view, once the link still works and may still read what was computed (D7). */
-async function release(ctx: Ctx, id: string, accessKey: string, view: ShareView) {
+async function release(ctx: Ctx, seen: LinkRow, accessKey: string, view: ShareView) {
+  const { id } = seen;
   await ctx.deps.sql.begin(async (tx) => {
     const link = await lockLink(tx, id);
-    if (!link || link.expired || (await stoppedBecause(tx, link))) throw noLink();
-    if ((await viewerKey(tx, link)) !== accessKey)
+    if (!link || link.expired || (await new LinkChecks(tx).stopped(link))) throw noLink();
+    // An edit meanwhile may have taken something off the report.
+    if (link.revision !== seen.revision || (await viewerKey(tx, link)) !== accessKey)
       throw busy("What this link may show has just changed; try again");
     await tx`UPDATE share_links SET last_viewed_at = now() WHERE id = ${id}`;
     await ctx.audit(tx, {
@@ -118,15 +121,35 @@ async function release(ctx: Ctx, id: string, accessKey: string, view: ShareView)
   return view;
 }
 
+/** The link, if it works. Bounded, as it comes before every limit that needs to know the link. */
+async function admit(ctx: Ctx, secret: string): Promise<LinkRow> {
+  const { sql } = ctx.deps;
+  let leave: () => void;
+  try {
+    leave = await admissions.acquire(ctx.req.signal, 10_000);
+  } catch (err) {
+    if (err instanceof HttpError && err.code === "cancelled") throw err;
+    throw busy("Too many people are opening links; try again shortly");
+  }
+  try {
+    const link = await linkBySecret(sql, secret);
+    if (!link || link.expired || (await new LinkChecks(sql).stopped(link))) throw noLink();
+    return link;
+  } finally {
+    leave();
+  }
+}
+
 async function view(ctx: Ctx, secret: string, password: string | undefined): Promise<ShareView> {
   const { sql, exports } = ctx.deps;
-  const link = await linkBySecret(sql, secret);
-  if (!link || link.expired || (await stoppedBecause(sql, link))) throw noLink();
+  const link = await admit(ctx, secret);
   await checkPassword(ctx, link, password);
   const views = await beginAttempts(sql, [
     { key: `share-view:${link.id}:${ctx.ip}`, limit: VIEWS_PER_ADDRESS },
   ]);
   if (views.limited) throw tooMany();
+  const definition = linkDefinition(link);
+  if (!definition) throw noLink();
   let made: Awaited<ReturnType<typeof exports.fromShare>>;
   try {
     made = await exports.fromShare(
@@ -135,7 +158,7 @@ async function view(ctx: Ctx, secret: string, password: string | undefined): Pro
         id: link.report_id,
         name: link.report_name,
         modelId: link.model_id,
-        definition: linkDefinition(link),
+        definition,
       },
       linkAnswers(link),
       ctx.req.signal,
@@ -144,9 +167,14 @@ async function view(ctx: Ctx, secret: string, password: string | undefined): Pro
     // Access lost since the first check looks like any link that doesn't work.
     if (err instanceof HttpError && (err.status === 404 || err.code === "invalid_answer"))
       throw noLink();
+    log.warn("share view failed", {
+      link: link.id,
+      report: link.report_id,
+      err: err instanceof HttpError ? err.code : String(err),
+    });
     throw publicFailure(err);
   }
-  return release(ctx, link.id, made.accessKey, made.view);
+  return release(ctx, link, made.accessKey, made.view);
 }
 
 /** Why a view failed, without what the API tells people with an account. */

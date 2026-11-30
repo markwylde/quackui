@@ -30,6 +30,7 @@ import type { AuditFn } from "../audit/record.ts";
 import { hashPassword } from "../auth/password.ts";
 import { hashToken, newToken } from "../auth/session.ts";
 import { errors, HttpError, type SessionUser } from "../http.ts";
+import { Limiter } from "../query/service.ts";
 import { answerProblem } from "../runs/service.ts";
 import { parseJson } from "../sources/repo.ts";
 
@@ -48,6 +49,8 @@ export type LinkRow = {
   creator_name: string;
   password_hash: string | null;
   answers: unknown;
+  prompts: unknown;
+  revision: number;
   created_at: Date;
   expires_at: Date;
   last_viewed_at: Date | null;
@@ -56,18 +59,19 @@ export type LinkRow = {
 };
 
 const selectLinks = (sql: SQL) => sql`
-  SELECT l.id, l.name, l.report_id, r.name::text AS report_name, r.model_id, r.definition,
+  SELECT l.id, l.name, l.report_id, r.name::text AS report_name, r.model_id, r.definition, r.revision,
     l.group_id, g.name::text AS group_name, l.created_by, u.display_name AS creator_name,
-    l.password_hash, l.answers, l.created_at, l.expires_at, l.last_viewed_at,
-    l.expires_at <= now() AS expired, (SELECT enabled FROM share_settings) AS enabled
+    l.password_hash, l.answers, l.prompts, l.created_at, l.expires_at, l.last_viewed_at,
+    l.expires_at <= clock_timestamp() AS expired, (SELECT enabled FROM share_settings) AS enabled
   FROM share_links l JOIN reports r ON r.id = l.report_id JOIN groups g ON g.id = l.group_id
   JOIN users u ON u.id = l.created_by`;
 
 export const linkAnswers = (row: Pick<LinkRow, "answers">) =>
   (parseJson<RunAnswers>(row.answers) ?? {}) as RunAnswers;
 
-export const linkDefinition = (row: Pick<LinkRow, "definition">): ReportDefinition =>
-  ReportDefinitionReadSchema.parse(parseJson(row.definition));
+/** The report as saved; null when this version can't read it. */
+export const linkDefinition = (row: Pick<LinkRow, "definition">): ReportDefinition | null =>
+  ReportDefinitionReadSchema.safeParse(parseJson(row.definition)).data ?? null;
 
 /** The setting as it is now. */
 export async function shareEnabled(sql: SQL): Promise<boolean> {
@@ -83,42 +87,88 @@ async function mayShareAs(sql: SQL, a: Actor, groupId: string): Promise<boolean>
   return !!g;
 }
 
-/** The report's answers problem under the fields a link's viewers have. */
-async function answersProblem(
-  sql: SQL,
-  groupId: string,
-  modelId: string,
-  def: ReportDefinition,
-  answers: RunAnswers,
-) {
-  const snapshot = await modelSnapshot(sql, modelId);
-  if (!snapshot) return { code: "invalid_answer" as const, message: "The model is missing" };
-  const access = await rowAccessFor(sql, linkViewer(groupId), modelId, snapshot);
-  const model: ModelDefinition = visibleModel(snapshot.definition, access.columns).definition;
-  return answerProblem(def, model, answers);
-}
+/** What an answered prompt filtered by when the link was made. */
+type Prompts = Record<string, { field: string; op: string }>;
+
+const promptsOf = (def: ReportDefinition, answers: RunAnswers): Prompts =>
+  Object.fromEntries(
+    def.filters
+      .filter((f) => f.prompt && Object.hasOwn(answers, f.id))
+      .map((f) => [f.id, { field: f.field, op: f.op }]),
+  );
 
 /**
- * Why a link doesn't work, or null when it does (expiry is the caller's). Evaluated on every view
- * and again before one is released: nothing of the creator's access is copied into the link.
+ * Evaluates links, each question once. One is made per request or transaction, so a list of many
+ * links of few creators, groups and models stays cheap.
  */
-export async function stoppedBecause(sql: SQL, row: LinkRow): Promise<ShareStopped | null> {
-  if (!row.enabled) return "disabled";
-  if (!(await canEditSchedules(sql, row.created_by, row.report_id))) return "creator";
-  const creator = await loadActor(sql, row.created_by);
-  if (!creator || !(await mayShareAs(sql, creator, row.group_id))) return "group";
-  if (!(await canUseModel(sql, linkViewer(row.group_id), row.model_id))) return "model";
-  const problem = await answersProblem(
-    sql,
-    row.group_id,
-    row.model_id,
-    linkDefinition(row),
-    linkAnswers(row),
-  );
-  return problem ? "answers" : null;
+export class LinkChecks {
+  private readonly asked = new Map<string, Promise<unknown>>();
+  constructor(private readonly sql: SQL) {}
+
+  private once<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const had = this.asked.get(key) as Promise<T> | undefined;
+    if (had) return had;
+    const made = fn();
+    this.asked.set(key, made);
+    return made;
+  }
+
+  private canEdit = (user: string, report: string) =>
+    this.once(`edit ${user} ${report}`, () => canEditSchedules(this.sql, user, report));
+
+  mayShareAs = (a: Actor, group: string) =>
+    this.once(`as ${a.id} ${group}`, () => mayShareAs(this.sql, a, group));
+
+  private creator = (user: string) => this.once(`user ${user}`, () => loadActor(this.sql, user));
+
+  private canUse = (group: string, model: string) =>
+    this.once(`use ${group} ${model}`, () => canUseModel(this.sql, linkViewer(group), model));
+
+  /** The fields of a model that a link's viewers have; null without the model. */
+  private visible = (group: string, model: string) =>
+    this.once(`visible ${group} ${model}`, async (): Promise<ModelDefinition | null> => {
+      const snapshot = await this.once(`model ${model}`, () => modelSnapshot(this.sql, model));
+      if (!snapshot) return null;
+      const access = await rowAccessFor(this.sql, linkViewer(group), model, snapshot);
+      return visibleModel(snapshot.definition, access.columns).definition;
+    });
+
+  /** The problem with answers under the fields a link's viewers have. */
+  async answersProblem(
+    group: string,
+    modelId: string,
+    def: ReportDefinition,
+    answers: RunAnswers,
+  ): Promise<{ code: string; message: string } | null> {
+    const model = await this.visible(group, modelId);
+    if (!model) return { code: "invalid_answer", message: "The model is missing" };
+    return answerProblem(def, model, answers);
+  }
+
+  /**
+   * Why a link doesn't work, or null when it does (expiry is the caller's). Evaluated on every
+   * view and again before one is released: nothing of the creator's access is copied into the link.
+   */
+  async stopped(row: LinkRow): Promise<ShareStopped | null> {
+    if (!row.enabled) return "disabled";
+    if (!(await this.canEdit(row.created_by, row.report_id))) return "creator";
+    const creator = await this.creator(row.created_by);
+    if (!creator || !(await this.mayShareAs(creator, row.group_id))) return "group";
+    if (!(await this.canUse(row.group_id, row.model_id))) return "model";
+    const def = linkDefinition(row);
+    // A report this version can't read can't be shown to accept them.
+    if (!def) return "answers";
+    const answers = linkAnswers(row);
+    // A prompt that filters by something else now could show more than was shared.
+    const was = parseJson<Prompts>(row.prompts) ?? {};
+    const now = promptsOf(def, answers);
+    for (const id of Object.keys(answers))
+      if (was[id]?.field !== now[id]?.field || was[id]?.op !== now[id]?.op) return "answers";
+    return (await this.answersProblem(row.group_id, row.model_id, def, answers)) ? "answers" : null;
+  }
 }
 
-/** A link by its secret, locked when `lock`; null when unknown. */
+/** A link by its secret; null when unknown. */
 export async function linkBySecret(sql: SQL, secret: string): Promise<LinkRow | null> {
   const [row]: LinkRow[] =
     await sql`${selectLinks(sql)} WHERE l.secret_hash = ${hashToken(secret)}`;
@@ -142,10 +192,10 @@ export async function viewerKey(sql: SQL, row: LinkRow): Promise<string | null> 
 
 const iso = (d: Date) => new Date(d).toISOString();
 
-async function toLink(sql: SQL, row: LinkRow, a: Actor): Promise<ShareLink> {
-  const stopped = row.expired ? null : await stoppedBecause(sql, row);
+async function toLink(checks: LinkChecks, row: LinkRow, a: Actor): Promise<ShareLink> {
+  const stopped = row.expired ? null : await checks.stopped(row);
   const admin = isAdmin(a);
-  const named = admin || (await mayShareAs(sql, a, row.group_id));
+  const named = admin || (await checks.mayShareAs(a, row.group_id));
   return {
     id: row.id,
     name: row.name,
@@ -167,8 +217,9 @@ export async function listLinks(sql: SQL, a: Actor, reportId?: string): Promise<
     WHERE ${reportId ? sql`l.report_id = ${reportId}` : sql`true`}
       AND l.expires_at > now() - make_interval(days => ${KEEP_EXPIRED_DAYS})
     ORDER BY l.created_at DESC, l.id`;
+  const checks = new LinkChecks(sql);
   const out: ShareLink[] = [];
-  for (const row of rows) out.push(await toLink(sql, row, a));
+  for (const row of rows) out.push(await toLink(checks, row, a));
   return out;
 }
 
@@ -194,6 +245,18 @@ export async function shareGroups(sql: SQL, a: Actor, modelId: string): Promise<
   return out;
 }
 
+/** argon2 work of all links together, making and opening them. */
+export const passwordChecks = new Limiter(2, 16);
+
+async function hashed(password: string): Promise<string> {
+  const release = await passwordChecks.acquire(undefined, 10_000);
+  try {
+    return await hashPassword(password);
+  } finally {
+    release();
+  }
+}
+
 const notAllowed = () =>
   new HttpError(
     400,
@@ -211,24 +274,27 @@ export async function createLink(
 ): Promise<{ link: ShareLink; secret: string }> {
   const groupId = req.groupId.toLowerCase();
   const secret = newToken();
-  const password = req.password ? await hashPassword(req.password) : null;
+  const off = () => new HttpError(403, SHARE_LINKS_DISABLED, "Share links are turned off");
+  // Before any password is hashed; the transaction asks again.
+  if (!(await shareEnabled(sql))) throw off();
+  const password = req.password ? await hashed(req.password) : null;
   const link = await sql.begin(async (tx) => {
     // Held, so the report can't change or go while its answers are checked and links counted.
     const [held]: { definition: unknown; name: string }[] = await tx`
       SELECT definition, name::text AS name FROM reports WHERE id = ${report.id} FOR UPDATE`;
     if (!held) throw errors.notFound("Report not found");
-    if (!(await shareEnabled(tx)))
-      throw new HttpError(403, SHARE_LINKS_DISABLED, "Share links are turned off");
+    if (!(await shareEnabled(tx))) throw off();
     if (
       !(await mayShareAs(tx, me, groupId)) ||
       !(await canUseModel(tx, linkViewer(groupId), report.modelId))
     )
       throw notAllowed();
-    const problem = await answersProblem(
-      tx,
+    const def = linkDefinition(held);
+    if (!def) throw errors.badRequest("This report can't be read by this version of QuackUI");
+    const problem = await new LinkChecks(tx).answersProblem(
       groupId,
       report.modelId,
-      linkDefinition(held),
+      def,
       req.answers,
     );
     if (problem) throw new HttpError(400, problem.code, problem.message);
@@ -243,9 +309,10 @@ export async function createLink(
       );
     const [made]: { id: string }[] = await tx`
       INSERT INTO share_links (secret_hash, report_id, group_id, created_by, name, password_hash,
-        answers, expires_at)
+        answers, prompts, expires_at)
       VALUES (${hashToken(secret)}, ${report.id}, ${groupId}, ${me.id}, ${req.name}, ${password},
-        ${JSON.stringify(req.answers)}::jsonb, now() + make_interval(days => ${req.expiresInDays}))
+        ${JSON.stringify(req.answers)}::jsonb, ${JSON.stringify(promptsOf(def, req.answers))}::jsonb,
+        now() + make_interval(days => ${req.expiresInDays}))
       RETURNING id`;
     const row = await lockLink(tx, made?.id ?? "");
     if (!row) throw new Error("share link not stored");
@@ -260,7 +327,7 @@ export async function createLink(
         password: password !== null,
       },
     });
-    return toLink(tx, row, me);
+    return toLink(new LinkChecks(tx), row, me);
   });
   return { link, secret };
 }

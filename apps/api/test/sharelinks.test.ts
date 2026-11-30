@@ -8,6 +8,7 @@ import { beginAttempts, forgiveAttempt } from "../src/auth/ratelimit.ts";
 import { hashToken } from "../src/auth/session.ts";
 import { cleanupShareLinks } from "../src/share/links.ts";
 import {
+  admissions,
   PASSWORD_FAILURES_PER_ADDRESS,
   PASSWORD_FAILURES_PER_LINK,
   VIEWS_PER_ADDRESS,
@@ -340,6 +341,42 @@ describe.skipIf(!hasDb)("share links", () => {
     });
   });
 
+  test("an answered prompt that filters by something else stops the link", async () => {
+    const prompt = {
+      id: "p1",
+      field: team,
+      op: "in",
+      values: [],
+      prompt: { label: "Team", required: false },
+    };
+    const id = await newReport({
+      filters: [prompt],
+      blocks: [{ id: "s", type: "table", columns: [team, days] }],
+    });
+    const made = await link({ answers: { p1: ["Ops"] } }, boss, id);
+    const cleared = await link({ answers: { p1: null } }, boss, id);
+    const [{ definition }] = await app.sql`SELECT definition FROM reports WHERE id = ${id}`;
+    const base = typeof definition === "string" ? JSON.parse(definition) : definition;
+    const save = (over: object) =>
+      app.sql`UPDATE reports SET definition = ${JSON.stringify({ ...base, filters: [{ ...base.filters[0], ...over }] })}::jsonb
+        WHERE id = ${id}`;
+    for (const over of [{ op: "not_in" }, { field: email }]) {
+      await save(over);
+      expect((await view(made.secret)).status).toBe(404);
+      expect((await view(cleared.secret)).status).toBe(404);
+      expect((await list(boss, id)).links.map((l: Any) => l.stopped)).toEqual([
+        "answers",
+        "answers",
+      ]);
+    }
+    await save({ prompt: { required: false, label: "Renamed" } });
+    expect((await view(made.secret)).status).toBe(200);
+    // A report this version can't read: the same 404, and lists still work.
+    await app.sql`UPDATE reports SET definition = '{"blocks":[{"type":"future"}]}'::jsonb WHERE id = ${id}`;
+    expect((await view(made.secret)).status).toBe(404);
+    expect((await call("GET", "/api/share-links", admin())).status).toBe(200);
+  });
+
   test("every link that doesn't work answers the same, and works again when the cause is undone", async () => {
     const made = await link({ groupId: hr, password: "long-password" });
     const unknown = await view("nothing-here");
@@ -465,6 +502,12 @@ describe.skipIf(!hasDb)("share links", () => {
     expect(changed.res.headers.get("retry-after")).toBe("10");
     expect(JSON.stringify(changed.body)).not.toContain("111111");
     await protect("pay", "salary", null);
+    const edited = await during(
+      () => app.sql`UPDATE reports SET revision = revision + 1 WHERE id = ${report}`,
+    );
+    expect([edited.status, edited.body.error.code]).toEqual([503, "share_busy"]);
+    expect((await view(made.secret)).status).toBe(200);
+    await app.sql`DELETE FROM audit_log WHERE target_id = ${made.id}`;
     const revoked = await during(() => call("DELETE", `/api/share-links/${made.id}`, boss.cookie));
     expect(revoked.status).toBe(404);
     expect((await audits("share.view")).filter((e) => e.target_id === made.id)).toEqual([]);
@@ -502,6 +545,21 @@ describe.skipIf(!hasDb)("share links", () => {
       cookie: admin(),
     });
     expect(exported.status).toBe(200);
+    stop.abort();
+    await Promise.all(waiting);
+    for (const release of held) release();
+    expect((await view(made.secret)).status).toBe(200);
+  });
+
+  test("at most a few links are looked up at once", async () => {
+    const made = await link();
+    const stop = new AbortController();
+    const held = await Promise.all(Array.from({ length: 4 }, () => admissions.acquire()));
+    const waiting = Array.from({ length: 32 }, () =>
+      admissions.acquire(stop.signal).catch(() => {}),
+    );
+    expect((await view(made.secret)).status).toBe(503);
+    expect((await view("unknown")).status).toBe(503);
     stop.abort();
     await Promise.all(waiting);
     for (const release of held) release();

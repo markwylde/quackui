@@ -462,6 +462,8 @@ export class ExportService {
         maxRows: this.config.pdfMaxRows,
         assets: await loadImages(this.sql, report.id, def),
       });
+      if (remainingMs() <= 0 || signal.aborted)
+        throw new HttpError(504, "export_timeout", "The report took too long");
       if (Buffer.byteLength(JSON.stringify(view)) > MAX_RENDER_PAYLOAD_BYTES)
         throw new HttpError(413, "share_too_large", "The report is too large to show");
       return { view, accessKey: loaded.rows.accessKey };

@@ -126,9 +126,11 @@ export function ShareLinksPage() {
     <FilePage
       title="Share links"
       sub={
-        enabled
-          ? "On: people who can edit a report can share it with anyone, for a limited time."
-          : "Off: no link works, and none can be created."
+        enabled === undefined
+          ? "Show reports to people without an account, for a limited time."
+          : enabled
+            ? "On: people who can edit a report can share it with anyone, for a limited time."
+            : "Off: no link works, and none can be created."
       }
       actions={
         <Button

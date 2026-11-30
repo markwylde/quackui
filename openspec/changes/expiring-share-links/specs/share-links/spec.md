@@ -148,7 +148,7 @@ Opening a working link SHALL show the report's name, data time, tabs and blocks 
 - **THEN** the view is still returned
 
 ### Requirement: Release of a view
-Before a computed view is returned, the link SHALL be checked again: if it no longer works the answer SHALL be the 404, and if the rows or columns it may read have changed the answer SHALL be 503 with `Retry-After` and no data. The check, the audit entry and the last-view time SHALL be one transaction that a revocation waits for or precedes.
+Before a computed view is returned, the link SHALL be checked again: if it no longer works the answer SHALL be the 404, and if the rows or columns it may read, or the saved report, have changed the answer SHALL be 503 with `Retry-After` and no data. The check, the audit entry and the last-view time SHALL be one transaction that a revocation waits for or precedes.
 
 #### Scenario: Stopped during a view
 - **WHEN** a link is revoked or expires, the feature is turned off, or its creator loses edit while its queries run
@@ -157,6 +157,10 @@ Before a computed view is returned, the link SHALL be checked again: if it no lo
 #### Scenario: Policy tightened during a view
 - **WHEN** a row rule or column grant of the group changes while its queries run
 - **THEN** the answer is 503 without data, and the next view follows the change
+
+#### Scenario: Report edited during a view
+- **WHEN** an editor saves the report while its queries run
+- **THEN** the answer is 503 without data, and the next view shows the saved report
 
 #### Scenario: Entry can't be written
 - **WHEN** the audit entry can't be stored
@@ -187,6 +191,10 @@ A link SHALL keep the prompt answers given when it was created, including prompt
 #### Scenario: Cleared prompt
 - **WHEN** a link is created with an optional prompt cleared that has a default
 - **THEN** its views are not filtered by the default
+
+#### Scenario: Prompt changed
+- **WHEN** an editor changes the field or operator of an answered prompt, such as from is to is not
+- **THEN** the link answers 404, and its list entry says the report's prompts changed
 
 #### Scenario: Prompt removed
 - **WHEN** an editor removes an answered prompt and saves
