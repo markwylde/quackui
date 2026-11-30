@@ -1,5 +1,6 @@
 /** DuckDB value → JSON value, per the query-engine result format. */
 import { DuckDBTypeId } from "@duckdb/node-api";
+import { MAX_NUMBER_DIGITS, significantDigits } from "@quackui/shared";
 
 export type JsonValue = string | number | boolean | null;
 
@@ -10,14 +11,8 @@ function integer(v: bigint | number): JsonValue {
   return v <= SAFE && v >= -SAFE ? Number(v) : v.toString();
 }
 
-/** Significant digits of a canonical decimal string. */
-function significantDigits(s: string): number {
-  const digits = s.replace(/^-/, "").replace(".", "").replace(/^0+/, "");
-  return digits.length;
-}
-
 export function decimal(text: string): JsonValue {
-  return significantDigits(text) <= 15 ? Number(text) : text;
+  return significantDigits(text) <= MAX_NUMBER_DIGITS ? Number(text) : text;
 }
 
 function float(v: number): JsonValue {

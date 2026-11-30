@@ -248,4 +248,4 @@ export function validate(def: ModelDefinition, sources: SourceCatalogs): Problem
   return problems;
 }
 
-export { isSupportedType, joinCompatible, kindOfType } from "./types.ts";
+export { isIntegerType, isSupportedType, joinCompatible, kindOfType } from "./types.ts";

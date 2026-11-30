@@ -10,6 +10,7 @@ import {
   type Filter,
   type FilterOp,
   type FilterValue,
+  isNumberText,
   type ModelDefinition,
   OP_ARITY,
   PROMPT_OPS,
@@ -108,11 +109,18 @@ export function useDimensionValues(modelId: string, field: string, enabled: bool
   });
 }
 
-const parseOne = (kind: FieldInfo["kind"], s: string): FilterValue | undefined => {
+export const parseOne = (kind: FieldInfo["kind"], s: string): FilterValue | undefined => {
   const t = s.trim();
   if (t === "") return undefined;
   if (kind === "number") {
     const n = Number(t);
+    // Decided on the text: converting it first could round it to a safe integer.
+    const text = t
+      .replace(/^\+(?=[\d.])/, "")
+      .replace(/^(-?)0+(?=\d)/, "$1")
+      .replace(/^(-?)\./, "$10.")
+      .replace(/\.$/, "");
+    if (isNumberText(text) && !(/^-?\d+$/.test(text) && Number.isSafeInteger(n))) return text;
     return Number.isFinite(n) ? n : t;
   }
   if (kind === "boolean") return t === "true" ? true : t === "false" ? false : t;
@@ -142,6 +150,8 @@ export function ValuesInput({
     field.role === "dimension" && (field.kind === "text" || field.kind === "boolean") && listOps;
   const opts = useDimensionValues(modelId, field.id, fromList);
   const [search, setSearch] = useState("");
+  /** What was typed in each input, shown while it still means the input's value. */
+  const [typed, setTyped] = useState<Record<number, string>>({});
   if (max === 0) return null;
   if (op === "in_period")
     return (
@@ -249,12 +259,19 @@ export function ValuesInput({
         <Input
           // biome-ignore lint/suspicious/noArrayIndexKey: value slots are positional
           key={i}
-          type={type}
+          // A number input can't show NaN or an infinity.
+          type={type === "number" && !Number.isFinite(Number(values[i] ?? 0)) ? "text" : type}
           aria-label={
             max === 2 ? `${field.label} ${i === 0 ? "from" : "to"}` : `${field.label} value`
           }
-          value={values[i] === undefined ? "" : String(values[i])}
+          // "1.0" isn't rewritten as "1" while more digits are typed.
+          value={
+            typed[i] !== undefined && parseOne(field.kind, typed[i]) === values[i]
+              ? typed[i]
+              : String(values[i] ?? "")
+          }
           onChange={(e) => {
+            setTyped({ ...typed, [i]: e.target.value });
             const next = [...values];
             const v = parseOne(field.kind, e.target.value);
             if (v === undefined) next.splice(i, 1);

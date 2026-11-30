@@ -158,6 +158,9 @@ test("prompt answers are checked against the field kind and arity", () => {
   const p = { id: "p", field: "d:year", op: "eq" as const, prompt: { label: "Y", required: true } };
   expect(validateAnswer(p, [2024], model)).toBeNull();
   expect(validateAnswer(p, ["2024"], model)).toContain("isn't a valid number");
+  expect(validateAnswer(p, ["9007199254740993"], model)).toBeNull();
+  expect(validateAnswer({ ...p, op: "between" }, [1, "12345678901234.5678"], model)).toBeNull();
+  expect(validateAnswer(p, ["1e20"], model)).toContain("isn't a valid number");
   expect(validateAnswer(p, [2023, 2024], model)).toContain("needs 1 value");
   expect(validateAnswer({ ...p, field: "d:gone" }, [1], model)).toContain("no longer");
 });

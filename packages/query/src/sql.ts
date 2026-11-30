@@ -1,7 +1,15 @@
 /** Render a plan to DuckDB SQL. Identifiers are quoted; every value is a parameter. */
 import { kindOfType } from "@quackui/catalog/validate";
 import type { Expr } from "@quackui/formula";
-import { columnKey, type Dimension, type FilterValue, MASK, refKey } from "@quackui/shared";
+import {
+  columnKey,
+  type Dimension,
+  type FilterValue,
+  isNumberText,
+  MASK,
+  refKey,
+} from "@quackui/shared";
+import { exactFilterSql } from "./exact.ts";
 import type { Pass, Plan } from "./plan.ts";
 import {
   columnType,
@@ -78,14 +86,20 @@ export class Params {
   }
 }
 
-/** SQL for one filter on an expression of the given kind; `dateCast` compares calendar days. */
+/**
+ * SQL for one filter on an expression of the given kind; `dateCast` compares calendar days. `type`
+ * is its DuckDB type, for exact numbers; null when unknown or floating point.
+ */
 function filterSql(
   expr: string,
   kind: Kind,
   dateCast: boolean,
+  type: string | null,
   f: NormalisedSpec["filters"][number],
   p: Params,
 ): string {
+  if (kind === "number" && f.values.some(isNumberText))
+    return exactFilterSql(expr, type, f.op, f.values, (v) => p.add(v));
   const x = dateCast ? `CAST(${expr} AS DATE)` : expr;
   const v = (value: FilterValue) =>
     kind === "date" ? `CAST(${p.add(value)} AS DATE)` : p.add(value);
@@ -356,6 +370,7 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
       !dim.expr &&
         dim.kind === "date" &&
         isTimestamp(columnType(plan.catalogs, dim.table, dim.column)),
+      dim.expr ? null : columnType(plan.catalogs, dim.table, dim.column),
       filter,
       p,
     );
@@ -475,8 +490,8 @@ export function render(plan: Plan): Compiled {
     ...outputSql.map((sql, k) => `${sql} AS c${dims.length + k}`),
   ];
 
-  const where = plan.resolved.measureFilters.map(({ index, kind, timestamp, filter }) =>
-    filterSql(`c${dims.length + index}`, kind, timestamp, filter, p),
+  const where = plan.resolved.measureFilters.map(({ index, kind, timestamp, type, filter }) =>
+    filterSql(`c${dims.length + index}`, kind, timestamp, type, filter, p),
   );
   // No applicable rule: an ungrouped aggregate would still return one row (D3).
   if (plan.row.kind === "none") where.unshift("FALSE");

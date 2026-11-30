@@ -76,7 +76,7 @@ export async function runSql(
     const stmt = await con.prepare(sql);
     params.forEach((p, i) => {
       if (typeof p === "number")
-        Number.isInteger(p) ? stmt.bindBigInt(i + 1, BigInt(p)) : stmt.bindDouble(i + 1, p);
+        Number.isSafeInteger(p) ? stmt.bindBigInt(i + 1, BigInt(p)) : stmt.bindDouble(i + 1, p);
       else if (typeof p === "boolean") stmt.bindBoolean(i + 1, p);
       else stmt.bindVarchar(i + 1, String(p));
     });
