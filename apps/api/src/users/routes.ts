@@ -108,6 +108,8 @@ export function userRoutes(handler: Handler) {
           // a later promotion doesn't revive them.
           else if (nextRole !== cur.role) {
             await purgeEndedSessions(tx, sessionPolicy(ctx.deps.config), id);
+            // Nor may a reset link sent under the old role come back.
+            await tx`DELETE FROM password_resets WHERE user_id = ${id}`;
           }
           const changes = changesOf(
             { role: cur.role, disabled: cur.disabled_at !== null },

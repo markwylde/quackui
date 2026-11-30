@@ -15,9 +15,25 @@ export type Attempt = { limited: boolean; ids: string[] };
  * successful login calls `forgiveAttempt` so only failures accumulate. A refused attempt records
  * nothing, so retrying cannot keep a limit going.
  */
-export async function beginAttempt(sql: SQL, email: string, ip: string): Promise<Attempt> {
-  const ek = emailKey(email);
-  const ik = ipKey(ip);
+export function beginAttempt(sql: SQL, email: string, ip: string): Promise<Attempt> {
+  return admit(sql, [emailKey(email), EMAIL_LIMIT], [ipKey(ip), IP_LIMIT]);
+}
+
+export const RESET_EMAIL_LIMIT = 3;
+export const RESET_IP_LIMIT = 20;
+
+/** The same for password reset requests, counted apart from sign-ins. */
+export function beginResetRequest(sql: SQL, email: string, ip: string): Promise<Attempt> {
+  return admit(
+    sql,
+    [`reset-${emailKey(email)}`, RESET_EMAIL_LIMIT],
+    [`reset-${ipKey(ip)}`, RESET_IP_LIMIT],
+  );
+}
+
+type Limit = [key: string, limit: number];
+
+function admit(sql: SQL, [ek, emailLimit]: Limit, [ik, ipLimit]: Limit): Promise<Attempt> {
   return sql.begin(async (tx) => {
     // Serialise attempts per key so concurrent requests cannot all slip under the limit. The count
     // is a later statement, so it sees what the previous lock holder committed.
@@ -28,13 +44,18 @@ export async function beginAttempt(sql: SQL, email: string, ip: string): Promise
       FROM login_attempts
       WHERE key IN (${ek}, ${ik})
         AND attempted_at > now() - make_interval(mins => ${RATE_WINDOW_MINUTES})`;
-    if (!prior || prior.email >= EMAIL_LIMIT || prior.ip >= IP_LIMIT) {
+    if (!prior || prior.email >= emailLimit || prior.ip >= ipLimit) {
       return { limited: true, ids: [] };
     }
     const rows: { id: string }[] = await tx`
       INSERT INTO login_attempts (key) VALUES (${ek}), (${ik}) RETURNING id::text AS id`;
     return { limited: false, ids: rows.map((r) => r.id) };
   });
+}
+
+/** Forget an email's failed sign-ins; the IP's stay. */
+export async function forgiveEmail(sql: SQL, email: string) {
+  await sql`DELETE FROM login_attempts WHERE key = ${emailKey(email)}`;
 }
 
 export async function forgiveAttempt(sql: SQL, attempt: Attempt) {

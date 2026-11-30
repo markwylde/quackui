@@ -1,8 +1,10 @@
 import {
   ChangePasswordRequestSchema,
   CreateUserRequestSchema,
+  ForgotPasswordRequestSchema,
   LoginRequestSchema,
   OidcLinkRequestSchema,
+  ResetByLinkRequestSchema,
   ResetPasswordRequestSchema,
   UpdateUserRequestSchema,
   type User,
@@ -27,6 +29,25 @@ export async function signIn(qc: QueryClient, input: z.output<typeof LoginReques
   const user = await api.login(input);
   qc.setQueryData(ME_KEY, user);
   return user;
+}
+
+/** The page to return to after signing in, kept across the signed-out pages. */
+export function nextSearch(params: URLSearchParams) {
+  const next = params.get("next");
+  return next ? `?${new URLSearchParams({ next })}` : "";
+}
+
+/** Set a new password with a link's token. Every session of that account ends, maybe this one. */
+export async function resetByLink(
+  qc: QueryClient,
+  input: z.output<typeof ResetByLinkRequestSchema>,
+) {
+  const before = qc.getQueryData<User | null>(ME_KEY);
+  await api.resetByLink(input);
+  await qc.invalidateQueries({ queryKey: ME_KEY, refetchType: "all" });
+  // It was this session's account: nothing it read stays for the next person.
+  if (before && !qc.getQueryData(ME_KEY))
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== ME_KEY[0] });
 }
 
 /** Leave the app for the provider; the callback brings the browser back to `next`. */
@@ -170,6 +191,24 @@ define(
   { currentPassword: "old-example", newPassword: "new-example" },
   ({ qc }, input) => credentials(() => changePassword(qc, input)),
   { ...viewer, ...restricted },
+);
+define(
+  "auth.requestPasswordReset",
+  ForgotPasswordRequestSchema,
+  "Request a password reset link",
+  "No value, whether or not the account exists",
+  "Emails a link if the address belongs to an account that can be reset",
+  { email: "user@example.com" },
+  (_, input) => credentials(() => api.forgotPassword(input)),
+);
+define(
+  "auth.resetPassword",
+  ResetByLinkRequestSchema,
+  "Reset a forgotten password with an emailed link's token",
+  "No value",
+  "Sets the password, ends the account's sessions and revokes its API tokens",
+  { token: "token-from-the-link", newPassword: "new-example" },
+  ({ qc }, input) => credentials(() => resetByLink(qc, input)),
 );
 define(
   "auth.signOut",

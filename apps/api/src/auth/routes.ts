@@ -1,8 +1,13 @@
-import { ChangePasswordRequestSchema, LoginRequestSchema } from "@quackui/shared";
+import {
+  ChangePasswordRequestSchema,
+  ForgotPasswordRequestSchema,
+  LoginRequestSchema,
+  ResetByLinkRequestSchema,
+} from "@quackui/shared";
 import { recordAudit, recordAuditQuietly } from "../audit/record.ts";
 import { errors, type Handler } from "../http.ts";
 import { dummyVerify, hashPassword, verifyPassword } from "./password.ts";
-import { beginAttempt, forgiveAttempt } from "./ratelimit.ts";
+import { beginAttempt, beginResetRequest, forgiveAttempt } from "./ratelimit.ts";
 import {
   clearSessionCookie,
   createSession,
@@ -14,6 +19,9 @@ import {
 import { toUser, type UserRow, withSsoLinks } from "./users-repo.ts";
 
 const INVALID = "Invalid email or password";
+
+/** Anyone may call these, so little is read before anything is checked. */
+const RESET_BODY_BYTES = 8 * 1024;
 
 export function authRoutes(handler: Handler) {
   return {
@@ -85,6 +93,34 @@ export function authRoutes(handler: Handler) {
         const [linked] = await withSsoLinks(sql, [user], ctx.deps.config.oidc?.issuer ?? null);
         return { user: toUser(linked ?? user) };
       }),
+    },
+
+    "/api/auth/forgot-password": {
+      POST: handler(
+        { access: "public", body: ForgotPasswordRequestSchema, maxBodyBytes: RESET_BODY_BYTES },
+        async (ctx, body) => {
+          const { sql, passwordResets } = ctx.deps;
+          if (!(await passwordResets.available()))
+            throw errors.notFound("Password reset isn't available");
+          const attempt = await beginResetRequest(sql, body.email, ctx.ip);
+          if (attempt.limited) throw errors.tooMany("Too many reset requests. Try again later.");
+          try {
+            await passwordResets.request({ email: body.email, ip: ctx.ip });
+          } catch (err) {
+            await forgiveAttempt(sql, attempt);
+            throw err;
+          }
+        },
+      ),
+    },
+
+    "/api/auth/reset-password": {
+      POST: handler(
+        { access: "public", body: ResetByLinkRequestSchema, maxBodyBytes: RESET_BODY_BYTES },
+        async (ctx, body) => {
+          await ctx.deps.passwordResets.reset(body, ctx.ip);
+        },
+      ),
     },
 
     "/api/auth/logout": {

@@ -155,6 +155,7 @@ export async function cleanupSessions(sql: SQL, now = new Date()) {
                    OR s.auth_epoch <> u.auth_epoch)`;
   await sql`DELETE FROM login_attempts WHERE attempted_at <= ${now}::timestamptz - interval '24 hours'`;
   await sql`DELETE FROM oidc_flows WHERE expires_at <= ${now}`;
+  await sql`DELETE FROM password_resets WHERE expires_at <= ${now}`;
 }
 
 /**

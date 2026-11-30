@@ -51,11 +51,26 @@ export const ChangePasswordRequestSchema = z
   });
 export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
 
+export const ForgotPasswordRequestSchema = z.object({ email: EmailSchema });
+export type ForgotPasswordRequest = z.infer<typeof ForgotPasswordRequestSchema>;
+
+/** Reset a forgotten password with the token of an emailed link. */
+export const ResetByLinkRequestSchema = z.object({
+  token: z.string().min(1).max(200),
+  newPassword: PasswordSchema,
+});
+export type ResetByLinkRequest = z.infer<typeof ResetByLinkRequestSchema>;
+
+/** Error code (400) for a link that is unknown, used, expired or overtaken. */
+export const INVALID_RESET_LINK = "invalid_reset_link";
+
 /** Sign-in methods the login page offers. */
 export const AuthOptionsResponseSchema = z.object({
   /** "admins" when password sign-in is limited to admins. */
   password: z.enum(["all", "admins"]),
   sso: z.object({ label: z.string() }).nullable(),
+  /** Whether a forgotten password can be reset by email. */
+  passwordReset: z.boolean().default(false),
 });
 export type AuthOptionsResponse = z.infer<typeof AuthOptionsResponseSchema>;
 

@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { reconcileAttributeValues } from "./access/attributes.ts";
 import { createRoutes, notFound } from "./app.ts";
 import { ensureBootstrapAdmin } from "./auth/bootstrap.ts";
+import { PasswordResetService } from "./auth/password-reset.ts";
 import { purgeEndedSessions, sessionPolicy } from "./auth/session.ts";
 import { reconcileManagedMemberships, warnIfNoPasswordAdmin } from "./auth/sso.ts";
 import { ConfigError, loadConfig } from "./config.ts";
@@ -58,7 +59,8 @@ async function main() {
   const exports = new ExportService(sql, config.exports, queries);
   const destinations = new DestinationService(sql, config);
   const deliveries = new DeliveryService(sql, config, destinations, exports);
-  const boss = await startJobs(sql, sources, queries, runs, schedules, deliveries);
+  const passwordResets = new PasswordResetService(sql, config, destinations);
+  const boss = await startJobs(sql, sources, queries, runs, schedules, deliveries, passwordResets);
 
   let samples = { state: () => ({ status: "pending" as const }) } as ReturnType<
     typeof startSamples
@@ -78,6 +80,7 @@ async function main() {
       exports,
       destinations,
       deliveries,
+      passwordResets,
     }),
     fetch: () => notFound(),
     error: (err) => {

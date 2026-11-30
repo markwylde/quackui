@@ -14,6 +14,8 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   "auth.sign_in": "Signed in",
   "auth.sign_out": "Signed out",
   "auth.password_change": "Changed own password",
+  "auth.password_reset_request": "Sent password reset email",
+  "auth.password_reset": "Reset own password by email",
   "auth.sso_link": "Linked single sign-on",
   "user.create": "Created user",
   "user.update": "Changed user",
@@ -67,6 +69,7 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
 /** What was tried, for entries that failed. */
 const FAILED_LABEL: Partial<Record<AuditAction, string>> = {
   "auth.sign_in": "Sign-in refused",
+  "auth.password_reset_request": "Password reset email not sent",
   "auth.sso_link": "Single sign-on link refused",
   "delivery.result": "Delivery failed",
   "destination.test": "Destination test failed",
@@ -85,6 +88,7 @@ export function actorLabel(e: AuditEntry): string {
 }
 
 const FIELD_LABEL: Record<string, string> = {
+  accountEmail: "Sends account email",
   acknowledgedOverlaps: "Acknowledged overlaps",
   alertChanged: "Alert changed",
   answersChanged: "Answers changed",

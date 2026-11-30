@@ -110,7 +110,7 @@ export function messageParts(m: Message): MessagePart[] {
   return out;
 }
 
-const escapeHtml = (s: string) =>
+export const escapeHtml = (s: string) =>
   s
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")

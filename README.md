@@ -292,7 +292,7 @@ curl -H "Authorization: Bearer $QUACKUI_TOKEN" https://bi.example.com/api/report
 
 - No token can manage tokens, passwords, single sign-on links or user accounts. `GET /api/auth/me`
   works with any token.
-- Disabling a user or resetting their password revokes their tokens. Admins see and revoke a user's
+- Disabling a user or resetting their password, also by emailed link, revokes their tokens. Admins see and revoke a user's
   tokens in **File › Users**. Changing your own password keeps yours.
 - Runs, reports and schedules made with a token stay after it is revoked. After a leak, check the
   owner's schedules too.
@@ -384,6 +384,22 @@ is incomplete, the alert isn't evaluated, and recipients who asked for failure n
 
 A failed send is retried for about two and a half hours; the run's **Deliveries** tab shows every
 attempt and has Retry. Limits are set with `QUACKUI_DELIVERY_*` in [`.env.example`](.env.example).
+
+## Forgotten passwords
+
+With mail set up, people who forget their password can get a reset link from the sign-in page.
+
+1. Set `QUACKUI_PUBLIC_URL` and `QUACKUI_SECRET_KEY` and add an email destination, as for
+   [delivery](#delivery-and-alerts). Use HTTPS and a mail server with TLS: whoever reads the link can
+   use it.
+2. In **File › Destinations**, select it and choose **Use for password resets**. Only one
+   destination can be chosen; disabling it, or choosing **Stop using**, stops offering resets.
+
+A link works once, for one hour, and only for an active account that has a password and may sign in
+with it; people who only use single sign-on get none. The answer is the same for every address.
+Requests are limited to 3 per address and 20 per client IP in 15 minutes. A reset signs the account
+out everywhere, revokes its API tokens and lifts its failed sign-in limit. Requests and resets are in
+the audit log.
 
 ## Audit log
 

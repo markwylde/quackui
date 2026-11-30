@@ -149,6 +149,7 @@ export async function startDeliveryApp(
     };
     app.runs.boss = boss as Any;
     app.deliveries.boss = boss as Any;
+    app.passwordResets.boss = boss as Any;
   }
   const real = app.queries;
   const runner: QueryRunner = {

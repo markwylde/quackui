@@ -175,6 +175,7 @@ export function ssoRoutes(handler: Handler) {
         return {
           password: config.passwordLogin,
           sso: config.oidc ? { label: config.oidc.label } : null,
+          passwordReset: await ctx.deps.passwordResets.available(),
         };
       }),
     },

@@ -1,9 +1,9 @@
 import { isSsoErrorCode, SSO_ERROR_MESSAGES } from "@quackui/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useMe } from "@/auth";
-import { safeNext, signIn } from "@/browser/session";
+import { nextSearch, safeNext, signIn } from "@/browser/session";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -15,6 +15,8 @@ export function LoginPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const passwordChanged =
+    (useLocation().state as { passwordChanged?: boolean } | null)?.passwordChanged === true;
   const from = safeNext(params.get("next"));
   const options = useQuery({
     queryKey: ["auth-options"],
@@ -29,7 +31,8 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (me.data) return <Navigate to={from} replace />;
+  // After a reset the notice shows first, even to someone signed in to another account.
+  if (me.data && !passwordChanged) return <Navigate to={from} replace />;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -55,6 +58,11 @@ export function LoginPage() {
         </div>
         {isSsoErrorCode(ssoError) && (
           <Alert className="mb-3.5">{SSO_ERROR_MESSAGES[ssoError]}</Alert>
+        )}
+        {passwordChanged && (
+          <Alert tone="info" className="mb-3.5">
+            Your password was changed. Sign in with the new one.
+          </Alert>
         )}
         {sso && (
           <div className="mb-3.5 border border-line bg-surface px-6 py-[22px]">
@@ -104,6 +112,15 @@ export function LoginPage() {
           <Button type="submit" className="w-full" disabled={busy}>
             {busy ? "Signing in…" : "Sign in"}
           </Button>
+          {options.data?.passwordReset && (
+            <div className="text-center">
+              <Button asChild variant="link">
+                <Link to={{ pathname: "/forgot-password", search: nextSearch(params) }}>
+                  Forgot password?
+                </Link>
+              </Button>
+            </div>
+          )}
         </form>
       </div>
     </div>

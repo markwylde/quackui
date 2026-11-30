@@ -1,4 +1,5 @@
 import {
+  AccountEmailRequestSchema,
   AttributeResponseSchema,
   AUDIT_PAGE_MAX,
   AuditFilterSchema,
@@ -52,6 +53,7 @@ import {
   AUDIT_SETTINGS_KEY,
   columnSecurityKey,
   DESTINATIONS_KEY,
+  destinationsChanged,
   FOLDERS_KEY,
   folderGrantsKey,
   GROUPS_KEY,
@@ -117,7 +119,9 @@ function confirmDeletion(
 
 async function changed<T>(qc: QueryClient, key: readonly unknown[], action: Promise<T>) {
   const value = await action;
-  await qc.invalidateQueries({ queryKey: key });
+  await (key === DESTINATIONS_KEY
+    ? destinationsChanged(qc)
+    : qc.invalidateQueries({ queryKey: key }));
   return value;
 }
 
@@ -1108,6 +1112,21 @@ define(
     keepingSecrets(body, () =>
       changed(qc, DESTINATIONS_KEY, api.updateDestination(destinationId, body)),
     ),
+  admin,
+);
+define(
+  "destinations.setAccountEmail",
+  destination.extend(AccountEmailRequestSchema.shape),
+  "Choose the destination for account email",
+  {
+    ...destinationResult,
+    schema: DestinationSchema,
+    notes: ["Only one email destination can be chosen; choosing another replaces it."],
+  },
+  "Password reset links are sent through it, or no longer offered if enabled is false",
+  { destinationId: exampleId, enabled: true },
+  ({ qc }, { destinationId, enabled }) =>
+    changed(qc, DESTINATIONS_KEY, api.setAccountEmail(destinationId, enabled)),
   admin,
 );
 define(

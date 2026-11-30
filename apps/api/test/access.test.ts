@@ -1096,6 +1096,8 @@ describe.skipIf(!hasDb)("access control", () => {
     const ROUTES: Record<string, Entry> = {
       "GET /api/health": { kind: "open" },
       "POST /api/auth/login": { kind: "open" },
+      "POST /api/auth/forgot-password": { kind: "open" },
+      "POST /api/auth/reset-password": { kind: "open" },
       "POST /api/auth/logout": { kind: "open" },
       "GET /api/auth/me": { kind: "open" },
       "POST /api/auth/password": { kind: "open" },
@@ -1197,6 +1199,11 @@ describe.skipIf(!hasDb)("access control", () => {
         body: { type: "slack", name: "x" },
       },
       "DELETE /api/destinations/:id": { kind: "item", role: "admin" },
+      "PUT /api/destinations/:id/account-email": {
+        kind: "item",
+        role: "admin",
+        body: { enabled: false },
+      },
       "POST /api/destinations/:id/test": { kind: "item", role: "admin", body: {} },
       "POST /api/schedules/preview": { kind: "open" },
       "PUT /api/schedules/:id": { kind: "item", role: "editor", body: sched },
