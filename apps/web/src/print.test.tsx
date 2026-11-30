@@ -233,7 +233,7 @@ describe("Print layout", () => {
     expect(rows).toHaveLength(2000);
     expect(rows[1999]?.textContent).toContain("Item 2000");
     expect(container.textContent).toContain(
-      "500 rows left out: printouts show the first 2,000 rows of a table.",
+      "500 rows left out: only the first 2,000 rows of a table are shown.",
     );
   });
 

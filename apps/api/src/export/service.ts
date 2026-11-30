@@ -47,6 +47,7 @@ import {
   type RunLabels,
   type RunPart,
   type RunStatus,
+  type ShareView,
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import type { z } from "zod";
@@ -61,6 +62,7 @@ import { imageProblems, loadImages } from "../reports/images.ts";
 import { measureKindsOf, reportProblems } from "../reports/routes.ts";
 import { stillReadable } from "../runs/routes.ts";
 import { answerProblem, runLabels } from "../runs/service.ts";
+import { shareView } from "../share/view.ts";
 import { parseJson } from "../sources/repo.ts";
 import { httpRenderer, type PdfRenderer, tooLarge } from "./renderer.ts";
 
@@ -80,6 +82,9 @@ export type NamedExport = ExportFile & {
 
 /** Payloads larger than this are refused before they reach the renderer. */
 const MAX_RENDER_PAYLOAD_BYTES = RENDER_PAYLOAD_MB * 1024 * 1024;
+
+const SHARE_CONCURRENCY = 2;
+const SHARE_QUEUE = 8;
 
 /** The section of a block's tab, and the tab's name when the report has more than one. */
 function tabOf(def: ReportDefinition, block: DataBlock) {
@@ -114,7 +119,7 @@ async function cancellable<T>(query: PromiseLike<T> & { cancel(): unknown }, sig
   }
 }
 
-type Planned = {
+export type Planned = {
   block: DataBlock;
   /** The block as drawn (after drill). */
   effective: DataBlock;
@@ -197,6 +202,8 @@ function notRunnable(q: Exclude<BlockQueries, { kind: "ready" }>, labels: RunLab
 
 export class ExportService {
   readonly limiter: Limiter;
+  /** Views of share links, apart from exports. */
+  readonly shares = new Limiter(SHARE_CONCURRENCY, SHARE_QUEUE);
   private readonly render: PdfRenderer;
 
   constructor(
@@ -211,6 +218,7 @@ export class ExportService {
 
   /** Holds an export slot for `fn`, under the export time limit and the client's signal. */
   private async slot<T>(
+    limiter: Limiter,
     client: AbortSignal | undefined,
     fn: (signal: AbortSignal, remainingMs: () => number) => Promise<T>,
   ): Promise<T> {
@@ -218,7 +226,7 @@ export class ExportService {
     const remainingMs = () => this.config.timeoutMs - (performance.now() - started);
     let release: () => void;
     try {
-      release = await this.limiter.acquire(client, this.config.timeoutMs);
+      release = await limiter.acquire(client, this.config.timeoutMs);
     } catch (err) {
       if (err instanceof HttpError && err.code === "busy")
         throw new HttpError(503, "export_busy", "Too many exports are running; try again shortly");
@@ -276,14 +284,14 @@ export class ExportService {
     const answers = request.answers as RunAnswers;
     const drill = request.drill as Record<string, DrillState | null>;
 
-    const file = await this.slot(client, async (signal, remainingMs) => {
-      const planned: Planned[] = [];
-      /** Each ready block's parts and their positions in the batch. */
-      const positions = new Map<string, [RunPart, number][]>();
-      let labels: RunLabels = { fields: {}, prompts: {} };
+    const file = await this.slot(this.limiter, client, async (signal, remainingMs) => {
       const badImages = draft ? await imageProblems(this.sql, reportId, def) : [];
-      const plan = (loaded: Loaded): QuerySpec[] => {
-        if (draft) {
+      const { loaded, planned, labels, completedAt } = await this.compute(
+        actor,
+        { modelId: row.model_id, def, target, answers, drill },
+        { signal, remainingMs },
+        (loaded) => {
+          if (!draft) return;
           // Fields hidden from the caller that the saved report has are their own blocks' errors.
           const hidden = hiddenFieldProblems(def, saved, loaded.full, loaded.rows.columns);
           if (hidden.length)
@@ -300,60 +308,8 @@ export class ExportService {
             throw new HttpError(400, "invalid_report", "The report doesn't fit its model", {
               problems,
             });
-        }
-        const problem = answerProblem(def, loaded.definition, answers);
-        if (problem?.code === "invalid_answer")
-          throw new HttpError(400, problem.code, problem.message);
-        labels = runLabels(def, loaded.definition);
-        const specs: QuerySpec[] = [];
-        for (const block of orderedBlocks(def)) {
-          if (!isDataBlock(block)) continue;
-          if (target && block.id !== target.id) continue;
-          const index = def.blocks.indexOf(block);
-          const q = blockQueries(block, def, loaded.definition, {
-            answers,
-            drill: drill[block.id] ?? null,
-          });
-          if (q.kind !== "ready") {
-            planned.push({
-              block,
-              effective: q.block,
-              index,
-              input: { status: "unavailable", message: notRunnable(q, labels) },
-            });
-            continue;
-          }
-          const parts: [RunPart, number][] = [];
-          for (const part of RUN_PARTS) {
-            const spec = q.specs[part];
-            if (!spec) continue;
-            parts.push([part, specs.length]);
-            specs.push(spec);
-          }
-          positions.set(block.id, parts);
-          planned.push({ block, effective: q.block, index, input: { status: "ok", results: {} } });
-        }
-        return specs;
-      };
-      const { loaded, outcomes, completedAt } = await this.queries.pinnedBatch(
-        actor,
-        row.model_id,
-        plan,
-        { client: signal, timeoutMs: Math.max(1, remainingMs()) },
+        },
       );
-      for (const p of planned) {
-        const parts = positions.get(p.block.id);
-        if (!parts) continue;
-        const results: Partial<Record<RunPart, QueryResult>> = {};
-        let failure: string | null = null;
-        for (const [part, i] of parts) {
-          const outcome = outcomes[i];
-          if (!outcome) continue;
-          if ("error" in outcome) failure ??= outcome.error.message;
-          else results[part] = outcome.result;
-        }
-        p.input = failure ? { status: "error", message: failure } : { status: "ok", results };
-      }
       const blocks = planned.map((p) =>
         buildBlock(p.effective, p.index, p.input, tabOf(def, p.block)),
       );
@@ -401,6 +357,119 @@ export class ExportService {
     return { ...file, report: { id: reportId, name: row.name }, draft };
   }
 
+  /** A live report's blocks with data, all from one batch. `check` refuses a bad definition. */
+  private async compute(
+    actor: Actor,
+    what: {
+      modelId: string;
+      def: ReportDefinition;
+      target: DataBlock | null | undefined;
+      answers: RunAnswers;
+      drill: Record<string, DrillState | null>;
+    },
+    time: { signal: AbortSignal; remainingMs: () => number },
+    check?: (loaded: Loaded) => void,
+  ): Promise<{ loaded: Loaded; planned: Planned[]; labels: RunLabels; completedAt: string }> {
+    const { def, target, answers, drill } = what;
+    const planned: Planned[] = [];
+    /** Each ready block's parts and their positions in the batch. */
+    const positions = new Map<string, [RunPart, number][]>();
+    let labels: RunLabels = { fields: {}, prompts: {} };
+    const plan = (loaded: Loaded): QuerySpec[] => {
+      check?.(loaded);
+      const problem = answerProblem(def, loaded.definition, answers);
+      if (problem?.code === "invalid_answer")
+        throw new HttpError(400, problem.code, problem.message);
+      labels = runLabels(def, loaded.definition);
+      const specs: QuerySpec[] = [];
+      for (const block of orderedBlocks(def)) {
+        if (!isDataBlock(block)) continue;
+        if (target && block.id !== target.id) continue;
+        const index = def.blocks.indexOf(block);
+        const q = blockQueries(block, def, loaded.definition, {
+          answers,
+          drill: drill[block.id] ?? null,
+        });
+        if (q.kind !== "ready") {
+          planned.push({
+            block,
+            effective: q.block,
+            index,
+            input: { status: "unavailable", message: notRunnable(q, labels) },
+          });
+          continue;
+        }
+        const parts: [RunPart, number][] = [];
+        for (const part of RUN_PARTS) {
+          const spec = q.specs[part];
+          if (!spec) continue;
+          parts.push([part, specs.length]);
+          specs.push(spec);
+        }
+        positions.set(block.id, parts);
+        planned.push({ block, effective: q.block, index, input: { status: "ok", results: {} } });
+      }
+      return specs;
+    };
+    const { loaded, outcomes, completedAt } = await this.queries.pinnedBatch(
+      actor,
+      what.modelId,
+      plan,
+      { client: time.signal, timeoutMs: Math.max(1, time.remainingMs()) },
+    );
+    for (const p of planned) {
+      const parts = positions.get(p.block.id);
+      if (!parts) continue;
+      const results: Partial<Record<RunPart, QueryResult>> = {};
+      let failure: string | null = null;
+      for (const [part, i] of parts) {
+        const outcome = outcomes[i];
+        if (!outcome) continue;
+        if ("error" in outcome) failure ??= outcome.error.message;
+        else results[part] = outcome.result;
+      }
+      p.input = failure ? { status: "error", message: failure } : { status: "ok", results };
+    }
+    return { loaded, planned, labels, completedAt };
+  }
+
+  /**
+   * What a share link's viewer sees of a report (expiring-share-links D6). The caller has checked
+   * that the link works; `viewer` limits rows, columns and model use. It has its own slots, so
+   * links can't take those of exports.
+   */
+  async fromShare(
+    viewer: Actor,
+    report: { id: string; name: string; modelId: string; definition: ReportDefinition },
+    answers: RunAnswers,
+    client?: AbortSignal,
+  ): Promise<{ view: ShareView; accessKey: string }> {
+    return this.slot(this.shares, client, async (signal, remainingMs) => {
+      const def = report.definition;
+      const { loaded, planned, labels, completedAt } = await this.compute(
+        viewer,
+        { modelId: report.modelId, def, target: null, answers, drill: {} },
+        { signal, remainingMs },
+      );
+      const view = shareView({
+        title: report.name,
+        def,
+        loaded,
+        planned,
+        labels,
+        answers,
+        producedAt: completedAt,
+        maxRows: this.config.pdfMaxRows,
+        assets: await loadImages(this.sql, report.id, def),
+      });
+      if (remainingMs() <= 0 || signal.aborted)
+        throw new HttpError(504, "export_timeout", "The report took too long");
+      if (Buffer.byteLength(JSON.stringify(view)) > MAX_RENDER_PAYLOAD_BYTES)
+        throw new HttpError(413, "share_too_large", "The report is too large to show");
+      return { view, accessKey: loaded.rows.accessKey };
+    });
+  }
+
   /**
    * Export a finished run from its stored results, without running a query (design D5). The
    * principal is explicit so delivery can call this without a request.
@@ -443,7 +512,7 @@ export class ExportService {
         "Text and image blocks have no data to export",
       );
 
-    const file = await this.slot(client, async (signal, remainingMs) => {
+    const file = await this.slot(this.limiter, client, async (signal, remainingMs) => {
       // Access may have changed while this export waited for a slot.
       if (!(await runDataChecker(this.sql, principal)(run)))
         throw errors.forbidden("You can't read this run's results");

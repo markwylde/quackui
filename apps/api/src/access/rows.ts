@@ -22,7 +22,7 @@ import {
 import type { SQL } from "bun";
 import { parseJson } from "../sources/repo.ts";
 import { type LevelRow, levelsQuery } from "./columns.ts";
-import { type Actor, isAdmin, loadActor, reportLevel, VIEW } from "./index.ts";
+import { type Actor, actorGroups, isAdmin, loadActor, reportLevel, VIEW } from "./index.ts";
 
 export type RowAccess = {
   /** Row security is on for the model, however many rules it has. */
@@ -199,9 +199,8 @@ export async function rowAccessFor(
          'unrestricted', r.unrestricted, 'conditions', r.conditions)), '[]'::json)
        FROM model_row_rules r WHERE r.model_id = ${modelId}) AS rules,
       (SELECT coalesce(json_agg(g.id), '[]'::json) FROM (
-         SELECT id FROM groups WHERE builtin
-         UNION SELECT group_id FROM group_members WHERE user_id = ${user.id}) g) AS groups,
-      (SELECT coalesce(json_agg(l), '[]'::json) FROM (${levelsQuery(sql, user.id, everBound)}) l)
+         ${actorGroups(sql, user)}) g) AS groups,
+      (SELECT coalesce(json_agg(l), '[]'::json) FROM (${levelsQuery(sql, user, everBound)}) l)
         AS levels,
       (SELECT coalesce(json_agg(json_build_array(s.id, s.column_policy_revision) ORDER BY s.id),
          '[]'::json)

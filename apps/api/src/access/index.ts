@@ -10,7 +10,21 @@ import { FOLDER_MAX_DEPTH, MY_REPORTS, type Permission, type Role } from "@quack
 import type { SQL } from "bun";
 import { errors, HttpError } from "../http.ts";
 
-export type Actor = { id: string; role: Role };
+/**
+ * Who reads or changes something. `group` marks a share link's viewer, who is in that group and
+ * Everyone and nothing else, whatever `id` is: see `linkViewer`.
+ */
+export type Actor = { id: string; role: Role; group?: string };
+
+/** The nil id belongs to no user, so it matches no membership, attribute value or private folder. */
+const NO_USER = "00000000-0000-0000-0000-000000000000";
+
+/** The principal of a share link's viewers (expiring-share-links D1). */
+export const linkViewer = (groupId: string): Actor => ({
+  id: NO_USER,
+  role: "viewer",
+  group: groupId,
+});
 
 export const NONE = 0;
 export const VIEW = 1;
@@ -22,10 +36,12 @@ const roleCap = (a: Actor): Level => (a.role === "viewer" ? VIEW : EDIT);
 
 export const permissionOf = (lvl: number): Permission => (lvl >= EDIT ? "edit" : "view");
 
-/** The ids of the groups a user belongs to: their memberships plus Everyone. */
-export function userGroups(sql: SQL, userId: string) {
-  return sql`SELECT id FROM groups WHERE builtin
-             UNION SELECT group_id FROM group_members WHERE user_id = ${userId}`;
+/** The ids of the groups an actor is in: their memberships (a link's one group) plus Everyone. */
+export function actorGroups(sql: SQL, a: Actor) {
+  return a.group === undefined
+    ? sql`SELECT id FROM groups WHERE builtin
+          UNION SELECT group_id FROM group_members WHERE user_id = ${a.id}`
+    : sql`SELECT id FROM groups WHERE builtin OR id = ${a.group}`;
 }
 
 /**
@@ -39,7 +55,7 @@ export function folderLevels(sql: SQL, a: Actor) {
   return sql`(
     WITH RECURSIVE direct AS (
       SELECT folder_id, max(CASE level WHEN 'edit' THEN 2 ELSE 1 END) AS lvl FROM folder_grants
-      WHERE group_id IN (${userGroups(sql, a.id)}) GROUP BY folder_id
+      WHERE group_id IN (${actorGroups(sql, a)}) GROUP BY folder_id
     ), tree AS (
       SELECT f.id, coalesce(d.lvl, 0) AS lvl, 1 AS depth FROM folders f
       LEFT JOIN direct d ON d.folder_id = f.id
@@ -58,7 +74,7 @@ export function folderLevels(sql: SQL, a: Actor) {
 /** Ids of the models the actor may use. */
 export function usableModels(sql: SQL, a: Actor) {
   if (isAdmin(a)) return sql`SELECT id FROM models`;
-  return sql`SELECT model_id FROM model_grants WHERE group_id IN (${userGroups(sql, a.id)})`;
+  return sql`SELECT model_id FROM model_grants WHERE group_id IN (${actorGroups(sql, a)})`;
 }
 
 /**

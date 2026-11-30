@@ -38,7 +38,7 @@ const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n ==
 
 /** "1,000 rows left out: …" for rows cut by the print row limit. */
 export function leftOutText(leftOut: number, maxRows: number) {
-  return `${plural(leftOut, "row")} left out: printouts show the first ${maxRows.toLocaleString()} rows of a table.`;
+  return `${plural(leftOut, "row")} left out: only the first ${maxRows.toLocaleString()} rows of a table are shown.`;
 }
 
 /** Notes under a printed table or crosstab: what it doesn't show, never silently. */

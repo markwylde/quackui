@@ -1,10 +1,12 @@
-import { Route, Routes } from "react-router";
+import { Route, Routes, useLocation } from "react-router";
 import { RequireAuth, useUnauthorizedRedirect } from "./auth";
 import { useSessionCommands } from "./browser/session";
+import { isSharePath } from "./components/share/share";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
+import { SharePage } from "./pages/SharePage";
 import { Shell } from "./shell/Shell";
 
 /**
@@ -13,6 +15,12 @@ import { Shell } from "./shell/Shell";
  * fresh workspace. Until a required password change is made, the change page stands in for it.
  */
 export function App() {
+  const { pathname } = useLocation();
+  // Outside sign-in and everything that asks who is signed in.
+  return isSharePath(pathname) ? <SharePage /> : <SignedIn />;
+}
+
+function SignedIn() {
   useUnauthorizedRedirect();
   useSessionCommands();
   return (

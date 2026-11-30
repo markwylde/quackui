@@ -45,10 +45,10 @@ export type WebServerOptions = {
 export const PROXY_TIMEOUT_MARGIN_S = 10;
 
 const BATCH_ROUTE = /^\/api\/models\/[^/]+\/query\/batch\/?$/;
-const EXPORT_ROUTE = /^\/api\/(?:(?:reports|runs)\/[^/]+|audit)\/export\/?$/;
+const EXPORT_ROUTE = /^\/api\/(?:(?:(?:reports|runs)\/[^/]+|audit)\/export|share\/view)\/?$/;
 
 /**
- * How long the proxy waits for a long-running API route (batch queries and exports), in ms, or
+ * How long the proxy waits for a long-running API route (batch queries, exports and share views), in ms, or
  * null for an ordinary request.
  */
 export function longRouteTimeout(

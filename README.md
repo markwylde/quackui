@@ -302,6 +302,29 @@ curl -H "Authorization: Bearer $QUACKUI_TOKEN" https://bi.example.com/api/report
 - Only a hash is stored. An `Authorization` header without a QuackUI token (as some reverse proxies
   add) is ignored.
 
+## Share links
+
+A report can be shown, read-only and for a limited time, to people without an account. This is off
+until an admin turns it on in **File › Share links**, which also lists every link.
+
+People who can edit a report then use **Share** in Reading. A link has a name, an expiry (1 to 365
+days), a group and optionally a password, and keeps the prompt answers applied when it was made.
+
+- **What viewers see.** The saved report with current data, as a non-admin in the chosen group and
+  Everyone, with no user attributes. Row and column security apply on that basis, whoever opens it.
+  Editors choose Everyone or a group they are in; admins any group. The group or Everyone needs use
+  of the model, but not of the folder.
+- **Anyone with the address can open it.** The address is shown once; only a hash of it is stored.
+  Set a password, sent separately, for data that shouldn't travel with the address.
+- **When it stops.** When it expires or is revoked, when links are turned off, and while its creator
+  couldn't create it (disabled, no edit on the report, not in the group), the group lost the model,
+  or the report's prompts no longer accept its answers. All look the same to viewers.
+- **What isn't sent.** SQL, filters, formulas, unused fields and error details. A block that fails
+  or uses a field hidden from the group only says it can't be shown.
+- **Limits.** Per link and 15 minutes: 60 views and 10 wrong passwords from one address, and 100
+  wrong passwords in all. Behind a proxy, set `QUACKUI_TRUSTED_PROXIES` so addresses are told apart.
+- **Audit log.** Creating, revoking, the setting, every view and every wrong password are recorded.
+
 ## Export and print
 
 Every table, crosstab and chart can be downloaded as **CSV** or **Excel** from its menu, and a
@@ -405,14 +428,14 @@ the audit log.
 
 **File › Audit log** shows admins who did what and when: sign-ins (refused ones too), changes to
 users, API tokens, groups, grants, row and column security, edits to reports, folders, models, sources, schedules and
-destinations, exports, and deliveries. Entries can be filtered and exported as CSV, and the export
+destinations, exports, deliveries, and share links and their views. Entries can be filtered and exported as CSV, and the export
 is recorded too.
 
 - **What an entry holds.** The time, the person (and the API token, if one was used), the action, the item, the client's IP address and
   what changed, such as a role from viewer to editor or the values of a row rule. It never holds
   passwords, tokens, secrets, report or model definitions, query results or prompt answers.
 - **What isn't recorded.** Looking at reports, running them (see **File › Runs**), refused requests
-  other than sign-ins, and anything before the upgrade that added the log.
+  other than sign-ins and share link passwords, and anything before the upgrade that added the log.
 - **If an entry can't be stored**, the change it describes isn't made. A message already sent and a
   refused sign-in stand, and the problem is in the API's log.
 - **Retention.** Entries are kept for 365 days unless an admin chooses otherwise, from 30 to 3650

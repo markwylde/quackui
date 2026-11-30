@@ -393,6 +393,8 @@ function PrintTab({
   );
 }
 
+const NO_ASSETS: RenderPayload["assets"] = {};
+
 const bytesOf = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
 /** The payload's images as object URLs, released with the layout. Null until they are made. */
@@ -423,10 +425,22 @@ export function PrintLayout({ payload, className }: { payload: PrintPayload; cla
   const labels = payload.labels;
   const label = useMemo(() => (id: string) => labels[id] ?? id, [labels]);
   const def = payload.definition;
-  const urls = useAssetUrls(payload.assets);
-  const mode: PrintMode = useMemo(() => ({ assets: urls ?? {} }), [urls]);
+  const urls = useAssetUrls(payload.inlineImages ? NO_ASSETS : payload.assets);
+  const inlined = useMemo(
+    () =>
+      payload.inlineImages
+        ? Object.fromEntries(
+            Object.entries(payload.assets).map(([id, a]) => [
+              id,
+              `data:${a.type};base64,${a.data}`,
+            ]),
+          )
+        : null,
+    [payload.inlineImages, payload.assets],
+  );
+  const mode: PrintMode = useMemo(() => ({ assets: inlined ?? urls ?? {} }), [inlined, urls]);
   const named = def.tabs.length > 1 || def.tabs[0]?.name !== DEFAULT_TAB.name;
-  const waiting = !urls && Object.keys(payload.assets).length > 0;
+  const waiting = !urls && !inlined && Object.keys(payload.assets).length > 0;
 
   return (
     <PrintContext.Provider value={mode}>

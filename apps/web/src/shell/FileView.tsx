@@ -11,6 +11,7 @@ import { ModelsPage } from "@/file/ModelsPage";
 import { NewPage } from "@/file/NewPage";
 import { ReportsPage } from "@/file/ReportsPage";
 import { RunsPage } from "@/file/RunsPage";
+import { ShareLinksPage } from "@/file/ShareLinksPage";
 import { SourcesPage } from "@/file/SourcesPage";
 import { UsersPage } from "@/file/UsersPage";
 import { useShell } from "./context";
@@ -28,6 +29,7 @@ const PAGES: Record<FilePage, () => ReactNode> = {
   groups: () => <GroupsPage />,
   attributes: () => <AttributesPage />,
   destinations: () => <DestinationsPage />,
+  shareLinks: () => <ShareLinksPage />,
   audit: () => <AuditPage />,
   account: () => <AccountPage />,
 };

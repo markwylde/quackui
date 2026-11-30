@@ -5,10 +5,12 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { App } from "./App";
 import { installBrowserCommands } from "./browser/commands";
+import { isSharePath } from "./components/share/share";
 import "@fontsource-variable/inter";
 import "./styles.css";
 
-installBrowserCommands();
+// Share pages have no commands.
+if (!isSharePath(window.location.pathname)) installBrowserCommands();
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },

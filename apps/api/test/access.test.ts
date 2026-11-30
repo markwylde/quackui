@@ -1123,6 +1123,18 @@ describe.skipIf(!hasDb)("access control", () => {
       "GET /api/tokens": { kind: "open" },
       "POST /api/tokens": { kind: "open" },
       "DELETE /api/tokens/:id": { kind: "item", role: "viewer" },
+      // Public, or admin only; covered in sharelinks.test.ts.
+      "POST /api/share/view": { kind: "open" },
+      "GET /api/share-links": { kind: "open" },
+      "GET /api/share-settings": { kind: "open" },
+      "PUT /api/share-settings": { kind: "open" },
+      "GET /api/reports/:id/share-links": { kind: "item", role: "viewer" },
+      "POST /api/reports/:id/share-links": {
+        kind: "item",
+        role: "viewer",
+        body: { name: "L", expiresInDays: 1, groupId: crypto.randomUUID() },
+      },
+      "DELETE /api/share-links/:id": { kind: "item", role: "viewer" },
       "GET /api/sources": { kind: "open" },
       "POST /api/sources/scan": { kind: "open" },
       "POST /api/sources/upload": { kind: "open" },
@@ -1261,11 +1273,15 @@ describe.skipIf(!hasDb)("access control", () => {
           destination_type, content, status)
         VALUES (${run.id}, 'manual', 1, 'Hook', 'webhook', '{}'::jsonb, 'failed') RETURNING id`;
       const g = await group("Hidden group");
+      const [shareLink] = await app.sql`
+        INSERT INTO share_links (secret_hash, report_id, group_id, created_by, name, expires_at)
+        VALUES ('hidden', ${hr}, ${g}, ${ed.id}, 'L', now() + interval '1 day') RETURNING id`;
       const visibleFolder = (await folderList(ed.cookie)).find((x) => x.kind === "private")?.id;
       const hidden: Record<string, string> = {
         "/api/reports/": hr,
         "/api/runs/": run.id,
         "/api/deliveries/": delivery.id,
+        "/api/share-links/": shareLink.id,
         "/api/destinations/": crypto.randomUUID(),
         "/api/schedules/": s.id,
         "/api/models/": hiddenModel,
