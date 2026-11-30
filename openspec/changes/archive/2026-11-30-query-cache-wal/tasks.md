@@ -9,5 +9,5 @@
 
 ## 2. Checks
 
-- [ ] 2.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh` and confirm they pass
+- [x] 2.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh` and confirm they pass
 - [x] 2.2 Run `openspec validate --all` and confirm it passes
