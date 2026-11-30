@@ -481,6 +481,13 @@ describe("Block errors", () => {
     });
     expect(e("busy")).toMatchObject({ retry: true });
     expect(e("query_too_large").message).toContain("top N");
+    // The server's message names the limit; the same query would fail again, so no retry.
+    expect(
+      describeError(
+        new ApiError(422, "query_out_of_memory", "It needs more than its limit of 512 MB"),
+        label,
+      ),
+    ).toEqual({ message: "It needs more than its limit of 512 MB." });
     expect(describeError(new Error("net"), label).retry).toBe(true);
   });
 });

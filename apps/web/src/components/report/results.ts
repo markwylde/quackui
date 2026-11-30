@@ -135,6 +135,7 @@ export function describeError(err: unknown, label: (id: string) => string): Bloc
       return { message: "The server is busy. Try again in a moment.", retry: true };
     case "query_too_large":
       return { message: "The result is too large. Add filters or a top N." };
+    case "query_out_of_memory":
     case "column_masked":
       return { message: `${err.message}.` };
     case "row_security_unreachable":

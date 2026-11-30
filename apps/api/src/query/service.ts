@@ -223,6 +223,7 @@ async function batchSourceState(loaded: Loaded): Promise<string> {
 const BLOCK_ERRORS = new Set([
   "invalid_query",
   "query_too_large",
+  "query_out_of_memory",
   "row_security_unreachable",
   "row_security_invalid",
   "column_masked",
@@ -704,6 +705,17 @@ export class QueryService {
           422,
           "query_too_large",
           "The result is too large; add filters or a limit",
+        );
+      case "out_of_memory":
+        log.warn("query reached its memory limit", {
+          model: loaded.modelId,
+          memoryMb: this.config.memoryMb,
+          err: reply.error,
+        });
+        return new HttpError(
+          422,
+          "query_out_of_memory",
+          `The query needs more memory than its limit of ${this.config.memoryMb} MB; add filters or use fewer fields`,
         );
       case "containment":
         log.warn("query refused a source outside its folder", {
