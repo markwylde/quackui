@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import {
   CHART_TEMPLATE_IDS,
@@ -1130,7 +1130,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       });
     });
 
-    test("retention keeps the newest finished runs per report and never active ones", async () => {
+    test("retention keeps the newest finished manual runs and never active ones", async () => {
       const [r] = await app.sql`
         INSERT INTO reports (name, model_id, folder_id, definition) SELECT 'Retention', model_id, folder_id, definition FROM reports WHERE id = ${reportId} RETURNING id`;
       for (let i = 0; i < 4; i++)
@@ -1151,6 +1151,114 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
         "succeeded",
         "queued",
       ]);
+    });
+
+    describe("retention groups", () => {
+      const KEEP = { QUACKUI_RUN_RETENTION: "2" };
+      const copies: string[] = [];
+      afterEach(async () => {
+        for (const id of copies.splice(0)) {
+          const r = await app.req(`/api/reports/${id}`, { method: "DELETE", cookie: editor });
+          expect(r.ok).toBe(true);
+        }
+      });
+      const copy = async () => {
+        const [r] = await app.sql`
+          INSERT INTO reports (name, model_id, folder_id, definition)
+          SELECT 'Retention groups ' || gen_random_uuid(), model_id, folder_id, definition FROM reports WHERE id = ${reportId} RETURNING id`;
+        copies.push(r.id);
+        return r.id as string;
+      };
+      const schedule = async (report: string, name: string, enabled = true) => {
+        const r = await app.req(`/api/reports/${report}/schedules`, {
+          json: { name, cron: "0 7 1 1 *", timezone: "UTC", answers: {}, enabled },
+          cookie: editor,
+        });
+        expect(r.status).toBe(201);
+        return (await readJson(r)).schedule.id as string;
+      };
+      const add = async (
+        report: string,
+        minutesAgo: number,
+        scheduleId: string | null = null,
+        status = "succeeded",
+      ) => {
+        const [r] = await app.sql`
+          INSERT INTO report_runs (report_id, report_name, trigger, schedule_id, schedule_name, status, definition, report_revision, model_id, queued_at)
+          SELECT id, name, ${scheduleId ? "schedule" : "manual"}, ${scheduleId}::uuid,
+            (SELECT name FROM report_schedules WHERE id = ${scheduleId}::uuid), ${status}, definition, revision, model_id,
+            now() - ${`${minutesAgo} minutes`}::interval
+          FROM reports WHERE id = ${report} RETURNING id`;
+        return r.id as string;
+      };
+      const left = async (report: string) =>
+        (await app.sql`SELECT id FROM report_runs WHERE report_id = ${report}`)
+          .map((x: { id: string }) => x.id)
+          .sort();
+      const purge = () => service(stub({}), KEEP).purge();
+
+      test("manual runs push out no scheduled run, and other reports don't count", async () => {
+        const report = await copy();
+        const other = await copy();
+        const s = await schedule(report, "Monthly");
+        const scheduled = [await add(report, 500, s), await add(report, 400, s)];
+        const manual = [await add(report, 2), await add(report, 1)];
+        for (let i = 10; i < 15; i++) await add(report, i);
+        const elsewhere = await add(other, 900);
+        await purge();
+        expect(await left(report)).toEqual([...scheduled, ...manual].sort());
+        expect(await left(other)).toEqual([elsewhere]);
+      });
+
+      test("each schedule keeps its own, disabled ones and skipped turns included", async () => {
+        const report = await copy();
+        const often = await schedule(report, "Often");
+        const rare = await schedule(report, "Rare");
+        const off = await schedule(report, "Off", false);
+        const keep = [
+          await add(report, 1, often, "skipped"),
+          await add(report, 2, often),
+          await add(report, 600, rare),
+          await add(report, 700, off),
+          await add(report, 800, off, "failed"),
+          // Newest, so counting them would push out a finished one; recent, so reconcile leaves them.
+          await add(report, 0, often, "running"),
+          await add(report, 0, rare, "queued"),
+          await add(report, 650, rare),
+          await add(report, 900),
+        ];
+        await add(report, 3, often);
+        await add(report, 4, often, "skipped");
+        await add(report, 850, off);
+        await purge();
+        expect(await left(report)).toEqual(keep.sort());
+        const active = await app.sql`
+          SELECT status FROM report_runs WHERE report_id = ${report}
+            AND status IN ('queued', 'running') ORDER BY status`;
+        expect(active.map((x: { status: string }) => x.status)).toEqual(["queued", "running"]);
+      });
+
+      test("deleted schedules share one limit, apart from manual runs and live schedules", async () => {
+        const report = await copy();
+        const a = await schedule(report, "A");
+        const b = await schedule(report, "B");
+        const live = await schedule(report, "Live");
+        const keep = [
+          await add(report, 1, a),
+          await add(report, 2, b),
+          await add(report, 500, live),
+          await add(report, 600),
+          await add(report, 700),
+        ];
+        await add(report, 3, a);
+        await add(report, 4, b);
+        for (const id of [a, b]) {
+          const r = await app.req(`/api/schedules/${id}`, { method: "DELETE", cookie: editor });
+          expect(r.ok).toBe(true);
+        }
+        await purge();
+        expect(await left(report)).toEqual(keep.sort());
+      });
     });
   });
 
