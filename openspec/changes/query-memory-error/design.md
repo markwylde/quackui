@@ -8,7 +8,7 @@ The query worker maps any DuckDB message matching `/out of memory|memory limit/i
 
 **Goals:** one accurate, precise classification of memory failures, carried to every place query errors are shown.
 
-**Non-Goals:** spilling. It needs a writable directory shared fairly between concurrent queries, clean-up after a killed worker, and an exception to the sandbox's external access rule, so it deserves its own change. Memory failures while a source is opened also stay as they are: opening a DuckDB or Parquet file works with a limit of 1 MB, and the smallest configurable limit is 64 MB.
+**Non-Goals:** spilling. It needs a writable directory shared fairly between concurrent queries, clean-up after a killed worker, and an exception to the sandbox's external access rule, so it deserves its own change. Memory failures while a source is opened also stay as they are: opening a DuckDB or Parquet file works with a limit of 1 MB, and the smallest configurable limit is 64 MB. A large WAL to replay was not tried.
 
 ## Decisions
 
@@ -24,4 +24,5 @@ The query worker maps any DuckDB message matching `/out of memory|memory limit/i
 
 - [DuckDB could change the prefix] → A test runs real queries out of memory, so an upgrade that changes it fails CI.
 - [A web tab loaded before an upgrade rejects a batch containing the unknown code] → Accepted: it clears on reload, as with earlier added codes.
+- [DuckDB may use the same error when the machine, not the limit, runs out; the message then blames the limit] → Accepted: such failures were not reproduced, so nothing reliable is known to tell them apart by, and they were misreported before too.
 - [The `reports` delta adds a requirement rather than changing `Block problems and freshness`] → The open change `refresh-report-data` rewrites that one; a separate requirement doesn't depend on which is archived first.
