@@ -752,14 +752,16 @@ export class RunService {
   }
 
   /**
-   * Keeps the newest finished runs of each report, deleting the rest once nothing of theirs is
-   * still being delivered.
+   * Keeps the newest finished runs of each report's manual runs, of each of its schedules, and of
+   * its deleted schedules together (null schedule_id), so none pushes out another's. Deletes the
+   * rest once nothing of theirs is still being delivered.
    */
   async purge(): Promise<number> {
     const rows = await this.sql`
       DELETE FROM report_runs WHERE id IN (
         SELECT id FROM (
-          SELECT id, row_number() OVER (PARTITION BY report_id ORDER BY queued_at DESC, id DESC) AS n
+          SELECT id, row_number() OVER (
+            PARTITION BY report_id, trigger, schedule_id ORDER BY queued_at DESC, id DESC) AS n
           FROM report_runs WHERE status NOT IN ('queued', 'running')
         ) ranked WHERE n > ${this.config.retention}
       ) AND NOT EXISTS (
