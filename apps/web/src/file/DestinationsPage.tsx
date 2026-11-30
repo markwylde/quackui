@@ -19,7 +19,7 @@ import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
-import { DESTINATIONS_KEY } from "@/lib/keys";
+import { DESTINATIONS_KEY, destinationsChanged } from "@/lib/keys";
 import {
   Cell,
   type Column,
@@ -178,7 +178,7 @@ function DestinationPreview({ destination: d }: { destination: Destination }) {
   const qc = useQueryClient();
   const decisions = useDecisions();
   const [dialog, setDialog] = useState<"edit" | "test" | null>(null);
-  const changed = () => qc.invalidateQueries({ queryKey: DESTINATIONS_KEY });
+  const changed = () => destinationsChanged(qc);
   const toggle = useMutation({
     mutationFn: () => api.updateDestination(d.id, asRequest(d, !d.enabled)),
     onSuccess: changed,
@@ -198,7 +198,11 @@ function DestinationPreview({ destination: d }: { destination: Destination }) {
       () => del.mutateAsync(),
     ).catch(() => {});
   };
-  const error = toggle.error ?? del.error;
+  const accountEmail = useMutation({
+    mutationFn: () => api.setAccountEmail(d.id, !d.accountEmail),
+    onSuccess: changed,
+  });
+  const error = toggle.error ?? accountEmail.error ?? del.error;
   return (
     <>
       <PreviewHeader
@@ -228,6 +232,27 @@ function DestinationPreview({ destination: d }: { destination: Destination }) {
         </Button>
       </PreviewActions>
       {error && <Alert>{message(error)}</Alert>}
+      {d.type === "email" && (
+        <PreviewSection title="Password reset email">
+          <p className="text-xs text-fg-3">
+            {d.accountEmail
+              ? d.enabled
+                ? "Password reset links are sent through this destination."
+                : "Chosen for password reset links, which aren’t offered while it’s disabled."
+              : "Let people who forget their password get a reset link through this destination. Only one can be chosen."}
+          </p>
+          <div className="mt-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={accountEmail.isPending}
+              onClick={() => accountEmail.mutate()}
+            >
+              {d.accountEmail ? "Stop using" : "Use for password resets"}
+            </Button>
+          </div>
+        </PreviewSection>
+      )}
       <PreviewSection title="Settings">
         {d.email ? (
           <>
@@ -433,7 +458,7 @@ function DestinationDialog({
       return cur ? api.updateDestination(cur.id, body) : api.createDestination(body);
     },
     onSuccess: async (d) => {
-      await qc.invalidateQueries({ queryKey: DESTINATIONS_KEY });
+      await destinationsChanged(qc);
       onDone?.(d);
       onClose();
     },

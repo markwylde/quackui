@@ -2,7 +2,7 @@
 
 ## 1. Access and storage
 
-- [x] 1.1 Add migration `0019_share_links.sql` (`share_links`, `share_settings`) and `packages/shared/src/share.ts` schemas with audit actions; verify with typecheck and migration tests
+- [x] 1.1 Add migration `0020_share_links.sql` (`share_links`, `share_settings`) and `packages/shared/src/share.ts` schemas with audit actions; verify with typecheck and migration tests
 - [x] 1.2 Add the link principal (`Actor.group`, `actorGroups(actor)`, `levelsQuery`, `rowAccessFor` and other group lookups using it); verify with tests that rows, columns (a grant of the group only), attributes and model use follow the group plus Everyone only, and that existing access tests pass
 - [x] 1.3 Add `share/links.ts`: create, list, revoke, `LinkChecks.stopped`, cleanup in `auth.cleanup`; verify with tests for hash-only storage, expiry bounds, the 50 limit under concurrency, group rules (own, Everyone, unknown, without model use, admin any) answers, each way a link stops and resumes, removal with its report, group or creator, the 30-day cleanup, and audit entries that roll back with the change
 

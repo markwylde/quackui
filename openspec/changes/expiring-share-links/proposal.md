@@ -27,6 +27,6 @@ A report can't be shown to someone who has no account (issue #58). People export
 
 ## Impact
 
-- New migration `0019_share_links.sql`; new `apps/api/src/share/`; a group-only principal in `apps/api/src/access`; the live part of `apps/api/src/export/service.ts` is shared with link views; rate limiting in `auth/ratelimit.ts`; the `auth.cleanup` job.
+- New migration `0020_share_links.sql`; new `apps/api/src/share/`; a group-only principal in `apps/api/src/access`; the live part of `apps/api/src/export/service.ts` is shared with link views; rate limiting in `auth/ratelimit.ts`; the `auth.cleanup` job.
 - `packages/shared` (schemas, audit actions); `apps/web` share page, Share dialog, File › Share links, browser commands, proxy timeout; README.
 - Out of scope: interactive link views, embedding in other sites (#57), links to runs, rows chosen per link.

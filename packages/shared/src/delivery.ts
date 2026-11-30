@@ -118,6 +118,8 @@ export const DestinationSchema = DestinationSummarySchema.extend({
   /** Which secrets are set, never their values. */
   secrets: z.record(z.string(), z.boolean()).optional(),
   scheduleCount: z.number().int().optional(),
+  /** The email destination that sends account email, such as password reset links. */
+  accountEmail: z.boolean().optional(),
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
 });
@@ -129,6 +131,8 @@ export const DestinationListResponseSchema = z.object({
   missingSettings: z.array(z.string()),
 });
 export type DestinationListResponse = z.infer<typeof DestinationListResponseSchema>;
+export const AccountEmailRequestSchema = z.object({ enabled: z.boolean() });
+export type AccountEmailRequest = z.infer<typeof AccountEmailRequestSchema>;
 export const DestinationResponseSchema = z.object({ destination: DestinationSchema });
 
 const Channel = z

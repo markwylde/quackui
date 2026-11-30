@@ -48,6 +48,21 @@ export const beginAttempt = (sql: SQL, email: string, ip: string): Promise<Attem
     { key: ipKey(ip), limit: IP_LIMIT },
   ]);
 
+export const RESET_EMAIL_LIMIT = 3;
+export const RESET_IP_LIMIT = 20;
+
+/** The same for password reset requests, counted apart from sign-ins. */
+export const beginResetRequest = (sql: SQL, email: string, ip: string): Promise<Attempt> =>
+  beginAttempts(sql, [
+    { key: `reset-${emailKey(email)}`, limit: RESET_EMAIL_LIMIT },
+    { key: `reset-${ipKey(ip)}`, limit: RESET_IP_LIMIT },
+  ]);
+
+/** Forget an email's failed sign-ins; the IP's stay. */
+export async function forgiveEmail(sql: SQL, email: string) {
+  await sql`DELETE FROM login_attempts WHERE key = ${emailKey(email)}`;
+}
+
 export async function forgiveAttempt(sql: SQL, attempt: Attempt) {
   if (attempt.ids.length === 0) return;
   await sql`DELETE FROM login_attempts WHERE id IN ${sql(attempt.ids.map(Number))}`;

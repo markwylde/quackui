@@ -6,6 +6,8 @@
     "auth.signInWithSso",
     "auth.signOut",
     "auth.changePassword",
+    "auth.requestPasswordReset",
+    "auth.resetPassword",
     "auth.linkSso",
     "tokens.list",
     "tokens.revoke"
@@ -213,6 +215,7 @@
     "destinations.list",
     "destinations.create",
     "destinations.update",
+    "destinations.setAccountEmail",
     "destinations.test",
     "destinations.delete",
     "workspace.openFile"

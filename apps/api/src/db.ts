@@ -34,6 +34,8 @@ export const LOCKS = {
   folders: 7_231_006,
   /** Serialises row security enable, model grants and model saves for overlap checks. */
   rowSecurity: 7_231_007,
+  /** Serialises choosing the account email destination. */
+  accountEmail: 7_231_008,
 } as const;
 
 /** Like holdAdvisoryLock, but non-blocking: resolves null when another session holds it. */

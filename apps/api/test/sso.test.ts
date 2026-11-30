@@ -99,7 +99,11 @@ describe.skipIf(!hasDb)("single sign-on", () => {
 
   test("options name the offered methods and the button label", async () => {
     const res = await app.req("/api/auth/options");
-    expect(await readJson(res)).toEqual({ password: "all", sso: { label: "Sign in with SSO" } });
+    expect(await readJson(res)).toEqual({
+      password: "all",
+      sso: { label: "Sign in with SSO" },
+      passwordReset: false,
+    });
   });
 
   test("first sign-in creates a viewer and returns to the deep link; the next reuses it", async () => {
@@ -854,6 +858,7 @@ describe.skipIf(!hasDb)("single sign-on", () => {
         expect(await readJson(await limited.req("/api/auth/options"))).toEqual({
           password: "admins",
           sso: { label: "Sign in with SSO" },
+          passwordReset: false,
         });
         expect((await me(limited, editorSession)).status).toBe(401);
         const verify = spyOn(Bun.password, "verify");

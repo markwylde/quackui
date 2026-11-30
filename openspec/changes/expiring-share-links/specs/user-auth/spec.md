@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Authenticated API
-All API endpoints except `GET /api/health`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/auth/options`, `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback` and `POST /api/share/view` SHALL require a valid session or, where the endpoint accepts one, a valid API token, and return 401 otherwise. `GET /api/auth/me` SHALL return the current user or 401. Linking single sign-on to an account SHALL require a session and be CSRF-protected. `GET /api/auth/options` SHALL return only the offered sign-in methods and the SSO button label.
+All API endpoints except `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `GET /api/auth/me`, `GET /api/auth/options`, `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback` and `POST /api/share/view` SHALL require a valid session or, where the endpoint accepts one, a valid API token, and return 401 otherwise. `GET /api/auth/me` SHALL return the current user or 401. Linking single sign-on to an account SHALL require a session and be CSRF-protected. `GET /api/auth/options` SHALL return only the offered sign-in methods, the SSO button label and whether password reset is offered.
 
 #### Scenario: Anonymous request
 - **WHEN** a request without a session or API token calls a protected endpoint
@@ -18,7 +18,7 @@ All API endpoints except `GET /api/health`, `POST /api/auth/login`, `GET /api/au
 - **THEN** it is answered from the link alone, and a session sent with it changes nothing
 
 ### Requirement: Required password change
-An account SHALL be required to change its password when that password is the default bootstrap password, or was set by an admin creating the account or resetting its password since this requirement applied, until the account's own password change succeeds. While required, a session created by password sign-in SHALL only be able to read its own user, change its password and sign out, besides endpoints that need no session; every other request SHALL return 403 with code `password_change_required` and have no effect, whatever the role. A bootstrap password other than the default SHALL NOT be required to change. Sessions created by single sign-on SHALL NOT be restricted.
+An account SHALL be required to change its password when that password is the default bootstrap password, or was set by an admin creating the account or resetting its password since this requirement applied, until the account's own password change or a reset by link succeeds. While required, a session created by password sign-in SHALL only be able to read its own user, change its password and sign out, besides endpoints that need no session; every other request SHALL return 403 with code `password_change_required` and have no effect, whatever the role. A bootstrap password other than the default SHALL NOT be required to change. Sessions created by single sign-on SHALL NOT be restricted.
 
 The web app SHALL show a change-password page instead of any other page except the share page, offering sign-out, and SHALL continue to the page first requested once the password is changed. Admins SHALL see in File › Users which accounts must change their password.
 

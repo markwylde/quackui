@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Sign-in gate
-The web app SHALL show the login page to anyone without a valid session, except on the share page, and SHALL return a signed-in user to the page they originally requested. A signed-in user who requested no particular page SHALL land on File › Home. While a password change is required the change-password page SHALL show instead, at the same address, except on the share page.
+Except on the share page and on the forgotten-password and reset pages, which SHALL open whatever the session, the web app SHALL show the login page to anyone without a valid session and SHALL return a signed-in user to the page they originally requested. A signed-in user who requested no particular page SHALL land on File › Home. While a password change is required the change-password page SHALL show instead, at the same address, except on the share page.
 
 #### Scenario: Anonymous visit
 - **WHEN** a visitor without a session opens `/reports`
@@ -16,6 +16,10 @@ The web app SHALL show the login page to anyone without a valid session, except 
 #### Scenario: Plain sign-in
 - **WHEN** a user signs in from `/login` with no page requested
 - **THEN** they land on File › Home
+
+#### Scenario: Reset pages
+- **WHEN** a visitor, a signed-in user or one who must change their password opens the forgotten-password or reset page
+- **THEN** that page shows
 
 ### Requirement: Primary navigation
 After sign-in, and any required password change, the app SHALL be one desktop window. Navigation SHALL be the File view, whose menu lists Home, New, Reports, Models, Sources, Runs and Account. Users, Groups, Destinations, Share links and Audit log SHALL appear only for admins, and New only for editors and admins. Every File page and document SHALL have its own address, so links, reloads and browser back and forward work. An unknown address SHALL show a not-found message.

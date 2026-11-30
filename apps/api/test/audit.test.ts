@@ -108,6 +108,8 @@ describe("entry details", () => {
 
 /** Mutating routes, and the sign-in callback, that record. Their entries are asserted below. */
 const RECORDED = [
+  "POST /api/auth/forgot-password",
+  "POST /api/auth/reset-password",
   "POST /api/auth/login",
   "POST /api/auth/logout",
   "POST /api/auth/password",
@@ -155,6 +157,7 @@ const RECORDED = [
   "PUT /api/destinations/:id",
   "DELETE /api/destinations/:id",
   "POST /api/destinations/:id/test",
+  "PUT /api/destinations/:id/account-email",
   "POST /api/runs/:id/deliveries",
   "POST /api/deliveries/:id/retry",
   "POST /api/audit/export",

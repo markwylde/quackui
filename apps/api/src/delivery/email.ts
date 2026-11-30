@@ -48,12 +48,45 @@ export function smtpError(err: unknown): DeliveryError {
   });
 }
 
-/** Sends one message to one recipient. */
-export async function sendEmail(
+/** A message ready to send. */
+export type Mail = {
+  id: string;
+  subject: string;
+  text: string;
+  html: string;
+  headers?: Record<string, string>;
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
+};
+
+/** Sends one report message to one recipient. */
+export function sendEmail(
   config: EmailConfig,
   password: string | null,
   to: string,
   message: Message,
+  opts: { timeoutMs: number; ca?: string },
+): Promise<void> {
+  const mail: Mail = {
+    id: message.deliveryId,
+    subject: messageTitle(message),
+    text: messageText(message),
+    html: messageHtml(message),
+    headers: { "X-QuackUI-Delivery": message.deliveryId },
+    attachments: (message.data?.files ?? []).map((f) => ({
+      filename: oneLine(f.fileName),
+      content: Buffer.from(f.bytes),
+      contentType: f.mediaType,
+    })),
+  };
+  return sendMail(config, password, to, mail, opts);
+}
+
+/** Sends one ready message to one recipient. */
+export async function sendMail(
+  config: EmailConfig,
+  password: string | null,
+  to: string,
+  mail: Mail,
   opts: { timeoutMs: number; ca?: string },
 ): Promise<void> {
   const transport = nodemailer.createTransport({
@@ -91,16 +124,12 @@ export async function sendEmail(
     from: { name: oneLine(config.fromName), address: config.from },
     to: { name: "", address: to },
     envelope: { from: config.from, to: [to] },
-    subject: messageTitle(message),
-    text: messageText(message),
-    html: messageHtml(message),
-    messageId: `<${message.deliveryId}@${config.from.split("@")[1]}>`,
-    headers: { "Auto-Submitted": "auto-generated", "X-QuackUI-Delivery": message.deliveryId },
-    attachments: (message.data?.files ?? []).map((f) => ({
-      filename: oneLine(f.fileName),
-      content: Buffer.from(f.bytes),
-      contentType: f.mediaType,
-    })),
+    subject: mail.subject,
+    text: mail.text,
+    html: mail.html,
+    messageId: `<${mail.id}@${config.from.split("@")[1]}>`,
+    headers: { "Auto-Submitted": "auto-generated", ...mail.headers },
+    attachments: mail.attachments ?? [],
   });
   try {
     await Promise.race([sending, late]);

@@ -9,6 +9,8 @@ const NEW_PASSWORD = "a-password-of-my-own";
 const ALLOWED = new Set([
   "GET /api/health",
   "POST /api/auth/login",
+  "POST /api/auth/forgot-password",
+  "POST /api/auth/reset-password",
   "POST /api/auth/logout",
   "GET /api/auth/me",
   "POST /api/auth/password",

@@ -2,7 +2,14 @@ import { z } from "zod";
 
 /** Every recorded action, by the kind it is filtered under (add-audit-log D3). */
 export const AUDIT_ACTIONS = {
-  sign_in: ["auth.sign_in", "auth.sign_out", "auth.password_change", "auth.sso_link"],
+  sign_in: [
+    "auth.sign_in",
+    "auth.sign_out",
+    "auth.password_change",
+    "auth.password_reset_request",
+    "auth.password_reset",
+    "auth.sso_link",
+  ],
   access: [
     "user.create",
     "user.update",

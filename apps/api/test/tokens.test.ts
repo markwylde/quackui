@@ -73,6 +73,7 @@ describe("token routes table", () => {
       "POST /api/users",
       "POST /api/users/:id/password",
       "PUT /api/audit/settings",
+      "PUT /api/destinations/:id/account-email",
       "PUT /api/share-settings",
     ]);
   });

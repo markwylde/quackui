@@ -1,6 +1,12 @@
 import type { SQL } from "bun";
 import { fromBunSql, PgBoss } from "pg-boss";
 import { purgeAudit } from "./audit/routes.ts";
+import {
+  PASSWORD_RESET_QUEUE,
+  PASSWORD_RESET_QUEUE_OPTIONS,
+  type PasswordResetService,
+  type ResetJob,
+} from "./auth/password-reset.ts";
 import { cleanupSessions } from "./auth/session.ts";
 import { cleanupTokens } from "./auth/tokens.ts";
 import { DELIVER_QUEUE, DELIVERIES_RECONCILE_QUEUE } from "./delivery/outbox.ts";
@@ -33,6 +39,7 @@ export async function startJobs(
   runs: RunService,
   schedules: ScheduleService,
   deliveries: DeliveryService,
+  passwordResets: PasswordResetService,
 ): Promise<PgBoss> {
   const boss = new PgBoss({ db: fromBunSql(sql), schema: "pgboss" });
   boss.on("error", (err) => log.error("pg-boss error", { err: String(err) }));
@@ -44,6 +51,20 @@ export async function startJobs(
     await cleanupShareLinks(sql);
   });
   await boss.schedule(CLEANUP_QUEUE, "0 * * * *");
+
+  await boss.createQueue(PASSWORD_RESET_QUEUE, PASSWORD_RESET_QUEUE_OPTIONS);
+  await boss.work<ResetJob>(
+    PASSWORD_RESET_QUEUE,
+    { includeMetadata: true, localConcurrency: 2 },
+    async ([job]) => {
+      if (job)
+        await passwordResets.process(
+          job.data,
+          job.retryCount >= PASSWORD_RESET_QUEUE_OPTIONS.retryLimit,
+        );
+    },
+  );
+  passwordResets.boss = boss;
 
   // At most one scan queued and one running.
   await boss.createQueue(SCAN_QUEUE, { policy: "stately" });

@@ -1,4 +1,5 @@
 import {
+  AccountEmailRequestSchema,
   DestinationRequestSchema,
   SendRunRequestSchema,
   scopeAllows,
@@ -64,6 +65,16 @@ export function deliveryRoutes(handler: Handler) {
       POST: handler({ access: "admin", body: TestDestinationRequestSchema }, async (ctx, body) =>
         ctx.deps.destinations.test(idParam(ctx.params, "Destination"), body, ctx.audit),
       ),
+    },
+
+    "/api/destinations/:id/account-email": {
+      PUT: handler({ access: "admin", body: AccountEmailRequestSchema }, async (ctx, body) => ({
+        destination: await ctx.deps.destinations.setAccountEmail(
+          idParam(ctx.params, "Destination"),
+          body.enabled,
+          ctx.audit,
+        ),
+      })),
     },
 
     "/api/runs/:id/deliveries": {

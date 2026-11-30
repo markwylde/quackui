@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { SQL } from "bun";
 import { createRoutes, notFound } from "../src/app.ts";
+import { PasswordResetService } from "../src/auth/password-reset.ts";
 import { cleanupSessions } from "../src/auth/session.ts";
 import { loadConfig } from "../src/config.ts";
 import { holdAdvisoryLock, LOCKS } from "../src/db.ts";
@@ -49,7 +50,17 @@ function depsFor(sql: SQL) {
   const destinations = new DestinationService(sql, config);
   const deliveries = new DeliveryService(sql, config, destinations, exports);
   const schedules = new ScheduleService(sql, runs);
-  return { sources, queries, runs, schedules, exports, destinations, deliveries };
+  const passwordResets = new PasswordResetService(sql, config, destinations);
+  return {
+    sources,
+    queries,
+    runs,
+    schedules,
+    exports,
+    destinations,
+    deliveries,
+    passwordResets,
+  };
 }
 
 test("health is 503 when the database is unreachable", async () => {
@@ -189,6 +200,7 @@ describe.skipIf(!hasDb)("jobs", () => {
       app.runs,
       app.schedules,
       app.deliveries,
+      app.passwordResets,
     );
     try {
       const schedules = await boss.getSchedules();
