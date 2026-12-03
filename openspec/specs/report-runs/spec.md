@@ -271,3 +271,10 @@ Every minute, without a restart, the API SHALL end the runs that have been `runn
 #### Scenario: Unfinished query
 - **WHEN** a left-behind run with a query still marked running is failed
 - **THEN** that query is an error with `interrupted`
+
+### Requirement: Runs keep their formats
+A run SHALL show and export its values in the report formats it was run with and the model defaults recorded with its results, even after the report or model changes.
+
+#### Scenario: Model default changed later
+- **WHEN** Net amount's model default changes from Currency GBP to Number after a run
+- **THEN** that run still shows `£` values, and a new run shows plain numbers

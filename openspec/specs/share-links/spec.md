@@ -267,3 +267,10 @@ Reports SHALL offer **Share** in Reading to people who can edit them. The dialog
 #### Scenario: Applied answers
 - **WHEN** an editor has answered prompts and creates a link
 - **THEN** the form says those answers are kept with the link
+
+### Requirement: Formats through a link
+A shared link's views SHALL show values in the same effective formats as the report, including model default formats.
+
+#### Scenario: Model default through a link
+- **WHEN** a report showing Net amount with the model default Currency GBP is viewed through a share link
+- **THEN** the link shows `£` values
