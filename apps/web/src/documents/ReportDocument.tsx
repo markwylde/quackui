@@ -29,7 +29,7 @@ import {
   Play,
   Trash2,
 } from "lucide-react";
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { hasRole } from "@/auth";
 import { CommandError } from "@/browser/commands";
 import { askToDelete, useDecisions } from "@/browser/decisions";
@@ -143,11 +143,15 @@ export function ReportDocument() {
       reportKey(doc.ref),
       schedulesKey(doc.ref),
       shareLinksKey(doc.ref),
-      revisionsKey(doc.ref),
       [...RUNS_KEY, { reportId: doc.ref, limit: 10 }],
       ...(model.error ? [["model", report.data?.model.id]] : []),
     ],
   );
+  // Its history is cached under several keys: forget them all.
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (gone) qc.removeQueries({ queryKey: revisionsKey(doc.ref) });
+  }, [gone, qc, doc.ref]);
   useDocTitle(report.data?.name);
   const canEdit = !!report.data && canEditReport(shell.user, report.data);
   const dirty = useWorkspaceState((s) => !!s.dirty[doc.id]);

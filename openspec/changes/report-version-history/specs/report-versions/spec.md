@@ -107,11 +107,15 @@ Restoring revision N SHALL save its name, description and definition as a new re
 - **THEN** the API answers 409 `already_current` and nothing changes
 
 ### Requirement: Restore and editor compatibility
-A restore SHALL NOT be subject to the chart write version or write feature checks that guard saves from an editor, because the server copies a definition it stored and the replaced revision stays in history. A stored revision the server cannot read SHALL be refused with 409 `unsupported_chart`, not saved partially.
+A restore SHALL NOT be subject to the chart write version or write feature checks that guard saves from an editor, because the server copies a definition it stored. A revision with chart settings the server doesn't support SHALL be refused with 409 `unsupported_chart`; one it cannot read whole SHALL be refused with 409 `unreadable_revision`, as reading it is. Neither is saved partially.
 
 #### Scenario: Revision from a newer version
 - **WHEN** an editor restores a revision whose chart settings this server doesn't support
 - **THEN** the API answers 409 `unsupported_chart` and nothing changes
+
+#### Scenario: Revision with settings this version doesn't know
+- **WHEN** an editor restores a revision with a setting this server's read schema would drop
+- **THEN** the API answers 409 `unreadable_revision` and nothing changes
 
 ### Requirement: Restore audit
 A restore SHALL be audited as `report.restore` with the restored and the new revision numbers.

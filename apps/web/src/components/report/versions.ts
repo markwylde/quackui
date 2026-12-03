@@ -1,5 +1,6 @@
 /** Shared by the Versions tab and browser commands (report-version-history). */
-import type { ReportDetail } from "@quackui/shared";
+import { reportFieldIndex } from "@quackui/report";
+import type { ModelDefinition, ReportDefinition, ReportDetail } from "@quackui/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { REPORTS_KEY, reportKey, restoredKey, revisionsKey } from "@/lib/keys";
@@ -13,7 +14,19 @@ export function hasUnsavedEdits(
   reportId: string,
 ): boolean {
   const { docs, dirty } = ws.get();
-  return docs.some((d) => d.kind === "report" && d.ref === reportId && dirty[d.id]);
+  const id = reportId.toLowerCase();
+  return docs.some((d) => d.kind === "report" && d.ref.toLowerCase() === id && dirty[d.id]);
+}
+
+/** Field labels for a comparison: the current definition's, then the past one's own calculations. */
+export function revisionFieldLabel(
+  model: ModelDefinition,
+  past: ReportDefinition,
+  current: ReportDefinition,
+): (field: string) => string {
+  const now = reportFieldIndex(model, current);
+  const then = reportFieldIndex(model, past);
+  return (f) => now.get(f)?.label ?? then.get(f)?.label ?? f;
 }
 
 /**
@@ -26,6 +39,7 @@ export async function restoreRevision(
   revision: number,
   baseRevision: number,
 ): Promise<ReportDetail> {
+  reportId = reportId.toLowerCase();
   const report = await api.restoreReportRevision(reportId, revision, baseRevision);
   qc.setQueryData(reportKey(reportId), report);
   qc.setQueryData(restoredKey(reportId), (n: number | undefined) => (n ?? 0) + 1);

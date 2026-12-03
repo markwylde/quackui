@@ -81,6 +81,45 @@ async function current(sql: SQL, id: string): Promise<CurrentRow> {
 
 const notKept = () => errors.notFound("Revision not found");
 
+const unreadable = () =>
+  new HttpError(
+    409,
+    "unreadable_revision",
+    "This revision was saved by a version of QuackUI that this one can't read whole",
+  );
+
+/** A stored definition read as the report would be; 409 when this version can't read it. */
+function readable(stored: unknown): ReportDefinition {
+  const parsed = ReportDefinitionReadSchema.safeParse(stored);
+  if (!parsed.success) throw unreadable();
+  return parsed.data;
+}
+
+/** Legacy keys reading upgrades away on purpose. */
+const LEGACY_BLOCK_KEYS = new Set(["width"]);
+
+/**
+ * Keys of the stored definition, or of its blocks, that reading dropped: settings from a newer
+ * version, which a restore would lose.
+ */
+export function droppedKeys(stored: unknown, parsed: ReportDefinition): string[] {
+  const record = (v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  const top = record(stored);
+  if (!top) return [];
+  const read = parsed as unknown as Record<string, unknown>;
+  const out = Object.keys(top).filter((k) => !(k in read));
+  const blocks = new Map(parsed.blocks.map((b) => [b.id, b as unknown as Record<string, unknown>]));
+  for (const raw of Array.isArray(top.blocks) ? top.blocks : []) {
+    const block = record(raw);
+    const kept = block && typeof block.id === "string" ? blocks.get(block.id) : undefined;
+    if (!block || !kept) continue;
+    for (const k of Object.keys(block))
+      if (!(k in kept) && !LEGACY_BLOCK_KEYS.has(k)) out.push(`blocks.${block.id}.${k}`);
+  }
+  return out;
+}
+
 export function revisionRoutes(handler: Handler) {
   return {
     "/api/reports/:id/revisions": {
@@ -88,30 +127,30 @@ export function revisionRoutes(handler: Handler) {
         const id = reportId(ctx.params);
         const { sql, config } = ctx.deps;
         await requireReport(sql, actor(ctx), id, "edit");
-        const now = await current(sql, id);
-        // The current revision always comes from the report, even when no snapshot of it was kept.
-        const older: Omit<KeptRow, "description" | "definition">[] = await sql`
-          SELECT k.revision, k.name, k.created_by, u.display_name AS created_by_name, k.created_at
-          FROM report_revisions k LEFT JOIN users u ON u.id = k.created_by
-          WHERE k.report_id = ${id} AND k.revision < ${now.revision}
-          ORDER BY k.revision DESC`;
+        // One statement, one snapshot. The current revision always comes from the report, even
+        // when no snapshot of it was kept.
+        const rows: (Omit<KeptRow, "description" | "definition"> & { current: boolean })[] =
+          await sql`
+          WITH cur AS (SELECT revision, name::text AS name, updated_by, updated_at
+                       FROM reports WHERE id = ${id})
+          SELECT c.revision, c.name, c.updated_by AS created_by, u.display_name AS created_by_name,
+                 c.updated_at AS created_at, true AS current
+          FROM cur c LEFT JOIN users u ON u.id = c.updated_by
+          UNION ALL
+          SELECT k.revision, k.name, k.created_by, u.display_name, k.created_at, false
+          FROM report_revisions k JOIN cur c ON k.revision < c.revision
+          LEFT JOIN users u ON u.id = k.created_by
+          WHERE k.report_id = ${id}
+          ORDER BY revision DESC`;
+        if (!rows.length) throw errors.notFound("Report not found");
         return {
-          revisions: [
-            {
-              revision: now.revision,
-              name: now.name,
-              createdBy: person(now.updated_by, now.updated_by_name),
-              createdAt: now.updated_at.toISOString(),
-              current: true,
-            },
-            ...older.map((k) => ({
-              revision: k.revision,
-              name: k.name,
-              createdBy: person(k.created_by, k.created_by_name),
-              createdAt: k.created_at.toISOString(),
-              current: false,
-            })),
-          ],
+          revisions: rows.map((k) => ({
+            revision: k.revision,
+            name: k.name,
+            createdBy: person(k.created_by, k.created_by_name),
+            createdAt: k.created_at.toISOString(),
+            current: k.current,
+          })),
           limit: config.reportRevisions,
         };
       }),
@@ -146,7 +185,7 @@ export function revisionRoutes(handler: Handler) {
             name: row.name,
             description: row.description,
             // Read as the report itself is: legacy shapes upgraded, unknown charts marked.
-            definition: ReportDefinitionReadSchema.parse(parseJson(row.definition)),
+            definition: readable(parseJson(row.definition)),
             createdBy: person(row.created_by, row.created_by_name),
             createdAt: row.created_at.toISOString(),
             current: row.revision === now.revision,
@@ -195,19 +234,17 @@ export function revisionRoutes(handler: Handler) {
                   : [];
               if (!old) throw notKept();
               const stored = parseJson<{ blocks?: unknown[] }>(old.definition);
-              const parsed = ReportDefinitionReadSchema.safeParse(stored);
-              // A revision this server can't read whole is refused, never saved partially.
-              if (
-                !parsed.success ||
-                (Array.isArray(stored?.blocks) && stored.blocks.some(unsupportedChart))
-              ) {
+              if (Array.isArray(stored?.blocks) && stored.blocks.some(unsupportedChart)) {
                 throw new HttpError(
                   409,
                   "unsupported_chart",
                   "This revision has chart settings this version can't restore",
                 );
               }
-              const definition: ReportDefinition = parsed.data;
+              // A revision this server can't read whole is refused, never saved partially.
+              const parsed = readable(stored);
+              if (droppedKeys(stored, parsed).length) throw unreadable();
+              const definition: ReportDefinition = parsed;
               const previous = parseJson(r.definition);
               await checkAgainstModel(
                 tx,

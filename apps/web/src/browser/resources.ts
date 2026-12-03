@@ -1,4 +1,4 @@
-import { compareRevisions, reportFieldIndex } from "@quackui/report";
+import { compareRevisions } from "@quackui/report";
 import {
   AccountEmailRequestSchema,
   AttributeResponseSchema,
@@ -48,7 +48,12 @@ import {
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { saveFile } from "@/components/export/exports";
-import { hasUnsavedEdits, restoreRevision, UNSAVED_RESTORE } from "@/components/report/versions";
+import {
+  hasUnsavedEdits,
+  restoreRevision,
+  revisionFieldLabel,
+  UNSAVED_RESTORE,
+} from "@/components/report/versions";
 import { SETTING_CONFIRM } from "@/components/share/share";
 import { ApiError, api } from "@/lib/api";
 import { retentionText } from "@/lib/audit";
@@ -1299,11 +1304,14 @@ define(
       api.getReport(reportId),
     ]);
     const model = await api.getModel(current.model.id);
-    const fields = reportFieldIndex(model.version.definition, current.definition);
     return {
       revision: n,
       currentRevision: current.revision,
-      changes: compareRevisions(past, current, (f) => fields.get(f)?.label ?? f),
+      changes: compareRevisions(
+        past,
+        current,
+        revisionFieldLabel(model.version.definition, past.definition, current.definition),
+      ),
     };
   },
   editor,

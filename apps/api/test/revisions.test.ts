@@ -249,6 +249,21 @@ describe.skipIf(!hasDb)("report revisions API", () => {
     })}::jsonb WHERE report_id = ${r.id} AND revision = 1`;
     expect(await errorOf(await restore(r.id, 1, 2))).toEqual([409, "unsupported_chart"]);
 
+    // A setting from a newer version, which this one would drop.
+    await app.sql`UPDATE report_revisions SET definition = ${JSON.stringify({ ...table([category]), theme: "neon" })}::jsonb
+      WHERE report_id = ${r.id} AND revision = 1`;
+    expect(await errorOf(await restore(r.id, 1, 2))).toEqual([409, "unreadable_revision"]);
+    await app.sql`UPDATE report_revisions SET definition = ${JSON.stringify({
+      filters: [],
+      blocks: [{ id: "t", type: "table", columns: [category], glow: true }],
+    })}::jsonb WHERE report_id = ${r.id} AND revision = 1`;
+    expect(await errorOf(await restore(r.id, 1, 2))).toEqual([409, "unreadable_revision"]);
+    // One this version can't read at all: refused, and reading it says why.
+    await app.sql`UPDATE report_revisions SET definition = '{"filters": 5, "blocks": []}'::jsonb
+      WHERE report_id = ${r.id} AND revision = 1`;
+    expect(await errorOf(await restore(r.id, 1, 2))).toEqual([409, "unreadable_revision"]);
+    expect(await errorOf(await read(r.id, 1))).toEqual([409, "unreadable_revision"]);
+
     // Its name taken by another report on the same model in the folder.
     await app.sql`UPDATE report_revisions SET definition = ${JSON.stringify(table([category]))}::jsonb,
       name = 'Taken' WHERE report_id = ${r.id} AND revision = 1`;
@@ -260,6 +275,27 @@ describe.skipIf(!hasDb)("report revisions API", () => {
     expect(after.map((k: { revision: number }) => k.revision)).toEqual(
       kept.map((k: { revision: number }) => k.revision),
     );
+  });
+
+  test("a revision saved in an older shape restores upgraded", async () => {
+    const r = await create("Legacy");
+    await save(r.id, 1, table([year]), "Legacy");
+    const legacy = {
+      filters: [],
+      blocks: [
+        { id: "t", type: "table", columns: [category, qty], width: "full" },
+        { id: "c", type: "chart", chart: "column", category: year, measures: [qty], width: "half" },
+      ],
+    };
+    await app.sql`UPDATE report_revisions SET definition = ${JSON.stringify(legacy)}::jsonb
+      WHERE report_id = ${r.id} AND revision = 1`;
+    const read1 = (await readJson(await read(r.id, 1))).revision.definition;
+    expect(read1.tabs).toHaveLength(1);
+    const res = await restore(r.id, 1, 2);
+    expect(res.status).toBe(200);
+    const def = (await readJson(res)).report.definition;
+    expect(def.blocks.map((b: { id: string }) => b.id)).toEqual(["t", "c"]);
+    expect(def.blocks[0].layout).toEqual({ x: 0, y: 0, w: 1120, h: 360 });
   });
 
   test("a save and a restore at once: one wins, the other is stale", async () => {

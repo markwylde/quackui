@@ -237,6 +237,67 @@ describe("Versions tab", () => {
     expect(restoreCall(calls)).toBeUndefined();
   });
 
+  test("a restore is sent from the revision the user confirmed, and waits for edits made meanwhile", async () => {
+    const calls = api(editor);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (revision: number, dirty: boolean) => (
+      <QueryClientProvider client={qc}>
+        <DecisionProvider>
+          <VersionsList report={report(revision)} model={model} dirty={dirty} />
+        </DecisionProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(3, false));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Compare revision 2" }));
+    await screen.findByRole("list", { name: "Changes since revision 2" });
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    let confirm = await screen.findByRole("dialog", { name: "Restore revision 2?" });
+    // Edited while the confirmation is open: refused, nothing sent.
+    rerender(view(3, true));
+    await user.click(within(confirm).getByRole("button", { name: "Restore" }));
+    expect(
+      await screen.findByText(/^Save or discard your changes before restoring a revision$/),
+    ).toBeTruthy();
+    expect(restoreCall(calls)).toBeUndefined();
+    // Saved elsewhere while the confirmation is open: sent from the revision it named.
+    rerender(view(3, false));
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    confirm = await screen.findByRole("dialog", { name: "Restore revision 2?" });
+    rerender(view(4, false));
+    await user.click(within(confirm).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(restoreCall(calls)?.body).toEqual({ baseRevision: 3 }));
+  });
+
+  test("a field only the past revision has is named by its own calculation", async () => {
+    const withCalc = ReportDefinitionSchema.parse({
+      ...older,
+      calculations: [
+        { id: "rc:margin", label: "Margin", role: "dimension", formula: "upper([d:cat])" },
+      ],
+      filters: [{ id: "f", field: "rc:margin", op: "eq", values: ["x"] }],
+    });
+    api(editor, {
+      [`GET /api/reports/${REPORT}/revisions/2`]: {
+        body: { revision: { ...revision2.revision, definition: withCalc } },
+      },
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <DecisionProvider>
+          <VersionsList report={report(3)} model={model} dirty={false} />
+        </DecisionProvider>
+      </QueryClientProvider>,
+    );
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Compare revision 2" }));
+    const changes = await screen.findByRole("list", { name: "Changes since revision 2" });
+    expect(changes.textContent).toContain("Margin");
+    expect(changes.textContent).not.toContain("rc:margin");
+  });
+
   test("a revision with the current content has no differences", async () => {
     api(editor, {
       [`GET /api/reports/${REPORT}/revisions/2`]: {
@@ -296,6 +357,16 @@ describe("version commands", () => {
       ok: false,
       error: { code: "unsaved_changes" },
     });
+    expect(restoreCall(calls)).toBeUndefined();
+  });
+
+  test("an id in capitals still finds the open builder's unsaved changes", async () => {
+    const calls = api(editor);
+    renderApp(`/reports/${REPORT}/edit`);
+    await userEvent.setup().type(await screen.findByLabelText("Report name"), "!");
+    expect(
+      await run("reports.restoreRevision", { reportId: REPORT.toUpperCase(), revision: 2 }),
+    ).toMatchObject({ ok: false, error: { code: "unsaved_changes" } });
     expect(restoreCall(calls)).toBeUndefined();
   });
 

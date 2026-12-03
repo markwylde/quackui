@@ -1,8 +1,8 @@
-import { compareRevisions, type RevisionChange, reportFieldIndex } from "@quackui/report";
+import { compareRevisions, type RevisionChange } from "@quackui/report";
 import type { ModelDefinition, ReportDetail, ReportRevisionSummary } from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
-import { useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { useDecisions } from "@/browser/decisions";
 import { dateTime } from "@/components/runs/RunBits";
 import { plural, when } from "@/components/status";
@@ -12,7 +12,8 @@ import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { revisionsKey } from "@/lib/keys";
 import { PaneEmpty } from "@/shell/Pane";
-import { restoreRevision, UNSAVED_RESTORE } from "./versions";
+import { WorkspaceContext } from "@/shell/workspace";
+import { hasUnsavedEdits, restoreRevision, revisionFieldLabel, UNSAVED_RESTORE } from "./versions";
 
 const KIND: Record<RevisionChange["kind"], string> = {
   added: "Added",
@@ -147,12 +148,23 @@ function RevisionDetail({
     queryFn: () => api.reportRevision(report.id, revision),
     staleTime: Number.POSITIVE_INFINITY,
   });
+  const ws = useContext(WorkspaceContext);
+  // Edits made while the confirmation was open count: checked again when restoring.
+  const dirtyNow = useRef(dirty);
+  dirtyNow.current = dirty;
+  // The revision the user was told about when confirming: a save they never saw stays a conflict.
+  const base = useRef(report.revision);
   const restore = useMutation({
-    mutationFn: () => restoreRevision(qc, report.id, revision, report.revision),
+    mutationFn: () => {
+      if (dirtyNow.current || (ws && hasUnsavedEdits(ws, report.id)))
+        throw new Error(UNSAVED_RESTORE);
+      return restoreRevision(qc, report.id, revision, base.current);
+    },
     onSuccess: onBack,
   });
   const ask = () => {
     restore.reset();
+    base.current = report.revision;
     void decisions
       .ask({
         target: `report-revision:${report.id}`,
@@ -166,7 +178,6 @@ function RevisionDetail({
       .then((choice) => choice === "restore" && restore.mutate())
       .catch(() => {});
   };
-  const fields = reportFieldIndex(model, report.definition);
   const changes = past.data
     ? compareRevisions(
         {
@@ -175,7 +186,7 @@ function RevisionDetail({
           definition: past.data.definition,
         },
         { name: report.name, description: report.description, definition: report.definition },
-        (f) => fields.get(f)?.label ?? f,
+        revisionFieldLabel(model, past.data.definition, report.definition),
       )
     : [];
   return (
@@ -205,7 +216,7 @@ function RevisionDetail({
       {dirty && <p className="px-3 pt-2 text-fg-3">{UNSAVED_RESTORE}.</p>}
       {restore.error && (
         <Alert className="m-2">
-          {restore.error instanceof ApiError
+          {restore.error instanceof ApiError || restore.error.message === UNSAVED_RESTORE
             ? restore.error.message
             : "Couldn’t restore this revision"}
         </Alert>
