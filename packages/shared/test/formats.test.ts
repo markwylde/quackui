@@ -150,3 +150,11 @@ test("model items, crosstab and chart blocks and result columns hold value forma
     }).format,
   ).toEqual(currency);
 });
+
+test("a pattern pads to at most 21 digits, as Intl allows", () => {
+  expect(parsePattern("0".repeat(21)).ok).toBe(true);
+  expect(parsePattern("0".repeat(22))).toEqual({
+    ok: false,
+    problem: "Use at most 21 zeros before the decimal point",
+  });
+});

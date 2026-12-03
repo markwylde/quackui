@@ -1575,7 +1575,8 @@ function ItemProperties({
               ))}
             </Select>
           </Field>
-          {formatKindsFor(d.kind).length > 0 && (
+          {/* Shown for a saved default that doesn't fit, so it can be cleared. */}
+          {(formatKindsFor(d.kind).length > 0 || d.format) && (
             <FormatControl
               id={`${id}-format`}
               label="Default format"
@@ -1594,6 +1595,15 @@ function ItemProperties({
   } else if (item.kind === "measures") {
     const m = def.measures.find((x) => x.id === item.id);
     if (m) {
+      /** A Min or Max of a date column is a date; every other measure is a number. */
+      const measureValueKind = (x: Measure) => {
+        if (x.column === null || (x.aggregation !== "min" && x.aggregation !== "max"))
+          return "number" as const;
+        const column = catalogColumns(catalogs, x.table).find((c) => c.name === x.column);
+        return column && kindOfType(column.type) === "date"
+          ? ("date" as const)
+          : ("number" as const);
+      };
       const makeDimension = () => {
         if (m.column === null) return;
         const did = dimensionId(m.table, m.column);
@@ -1675,8 +1685,7 @@ function ItemProperties({
             id={`${id}-format`}
             label="Default format"
             value={m.format}
-            // Number formats; a saved date default (for a Min or Max of dates) still shows.
-            valueKind="number"
+            valueKind={measureValueKind(m)}
             onChange={(format) =>
               set(
                 "measures",

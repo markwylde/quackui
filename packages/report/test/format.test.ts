@@ -76,3 +76,15 @@ test("a field's effective format is the block's, else its model default", () => 
   expect(effectiveFormat(compact, { format: gbp })).toEqual(compact);
   expect(effectiveFormat(undefined, undefined)).toBeUndefined();
 });
+
+test("a format that doesn't fit the values shows them as usual", () => {
+  const gbp = { kind: "currency", currency: "GBP", decimals: 2 } as const;
+  expect(formatValue("00123", "text", "dimension", gbp)).toBe("00123");
+  expect(formatValue("2024-03-04", "date", "measure", gbp)).toBe("2024-03-04");
+  expect(formatValue(5, "number", "measure", gbp)).toBe("£5.00");
+  // A minus is kept unless the value rounds to zero in the pattern.
+  expect(formatValue(-1234, "number", "measure", { kind: "custom", pattern: "#,##0" })).toBe(
+    "-1,234",
+  );
+  expect(formatValue(-0.4, "number", "measure", { kind: "custom", pattern: "0" })).toBe("0");
+});

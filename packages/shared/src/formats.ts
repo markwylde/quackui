@@ -4,6 +4,8 @@ import { z } from "zod";
 
 export const MAX_COLUMN_DECIMALS = 6;
 export const MAX_PATTERN_LENGTH = 64;
+/** The most digits a pattern may pad to: Intl allows 21. */
+export const MAX_PATTERN_INT_ZEROS = 21;
 const Decimals = z.number().int().min(0).max(MAX_COLUMN_DECIMALS);
 
 /** A piece of literal text around a pattern's number, or its percent sign. */
@@ -99,6 +101,8 @@ function parseSection(text: string): PatternSection | string {
     return "Put grouping commas between digits, or at the end to divide by 1,000";
   const intDigits = int.replaceAll(",", "");
   if (!/^#*0+$/.test(intDigits)) return "A pattern needs a 0 before and after the decimal point";
+  if ([...intDigits].filter((c) => c === "0").length > MAX_PATTERN_INT_ZEROS)
+    return `Use at most ${MAX_PATTERN_INT_ZEROS} zeros before the decimal point`;
   if (frac !== undefined) {
     if (frac.includes(",")) return "Commas can't go among the decimals";
     if (!/^0+#*$/.test(frac)) return "A pattern needs a 0 before and after the decimal point";

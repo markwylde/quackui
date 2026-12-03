@@ -1,6 +1,7 @@
 import {
   type ColumnFormat,
   type DataBlock,
+  formatFits,
   type PatternSection,
   parsePattern,
   type ResultColumn,
@@ -101,8 +102,10 @@ function withPattern(n: number, pattern: string): string | null {
   const text = (pieces: PatternSection["prefix"]) =>
     pieces.map((p) => ("percent" in p ? "%" : p.text)).join("");
   const body = `${text(section.prefix)}${digits}${text(section.suffix)}`;
-  // Without a negative section the sign goes before everything, as in a spreadsheet.
-  return n < 0 && !negative && /[1-9]/.test(digits) ? `-${body}` : body;
+  // Without a negative section the sign goes before everything, as in a spreadsheet, unless
+  // the value rounds to zero in this pattern (judged on the number, not on locale digits).
+  const shown = Math.round(value * 10 ** section.maxFrac);
+  return n < 0 && !negative && shown !== 0 ? `-${body}` : body;
 }
 
 /** A value axis label: compact for Number and Currency, else the format itself. */
@@ -137,7 +140,8 @@ export function formatValue(
 ): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "boolean") return v ? "Yes" : "No";
-  if (format) {
+  // A format that doesn't fit the values (Currency on a text code, say) shows them as usual.
+  if (format && (kind === undefined || formatFits(format, kind))) {
     const t = withFormat(v, format);
     if (t !== null) return t;
   }
