@@ -108,6 +108,14 @@ test("filters: kind, operator, arity, value types; report filters on dimensions 
   const flag = f.get("d:flag")!;
   expect(checkFilter({ op: "contains", values: ["x"] }, year)?.code).toBe("filter_op");
   expect(checkFilter({ op: "gt", values: [true] }, flag)?.code).toBe("filter_op");
+  const category = f.get("d:category")!;
+  expect(checkFilter({ op: "contains", values: ["x"], ignoreCase: true }, category)).toBeNull();
+  expect(checkFilter({ op: "starts_with", values: ["x"], ignoreCase: true }, category)).toBeNull();
+  expect(checkFilter({ op: "eq", values: ["x"], ignoreCase: false }, category)).toBeNull();
+  expect(checkFilter({ op: "eq", values: ["x"], ignoreCase: true }, category)).toEqual({
+    code: "filter_op",
+    message: 'Category: ignoring case only works with "contains" and "starts_with", not "eq"',
+  });
   expect(checkFilter({ op: "between", values: [1] }, year)?.code).toBe("filter_values");
   expect(checkFilter({ op: "eq", values: ["2024"] }, year)?.message).toBe(
     'Year: "2024" isn\'t a valid number',
@@ -187,4 +195,19 @@ test("a block's zones together stay within one query's field limit", () => {
     ],
   });
   expect(validateReport(over, wide).map((p) => p.code)).toEqual(["too_many_fields"]);
+});
+
+test("ignoring case on another operator is a problem of that report or block filter", () => {
+  const eq = { field: "d:category", op: "eq" as const, values: ["a"], ignoreCase: true };
+  const table = { id: "t", type: "table" as const, columns: ["d:category"] };
+  expect(codes(report({ filters: [{ id: "f", ...eq }], blocks: [table] }))).toEqual(["filter_op"]);
+  expect(codes(report({ blocks: [{ ...table, filters: [eq] }] }))).toEqual(["filter_op"]);
+  expect(
+    codes(
+      report({
+        filters: [{ id: "f", ...eq, op: "contains" }],
+        blocks: [{ ...table, filters: [{ ...eq, op: "starts_with" }] }],
+      }),
+    ),
+  ).toEqual([]);
 });

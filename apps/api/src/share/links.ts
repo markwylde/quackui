@@ -88,13 +88,16 @@ async function mayShareAs(sql: SQL, a: Actor, groupId: string): Promise<boolean>
 }
 
 /** What an answered prompt filtered by when the link was made. */
-type Prompts = Record<string, { field: string; op: string }>;
+type Prompts = Record<string, { field: string; op: string; ignoreCase?: true }>;
 
 const promptsOf = (def: ReportDefinition, answers: RunAnswers): Prompts =>
   Object.fromEntries(
     def.filters
       .filter((f) => f.prompt && Object.hasOwn(answers, f.id))
-      .map((f) => [f.id, { field: f.field, op: f.op }]),
+      .map((f) => [
+        f.id,
+        { field: f.field, op: f.op, ...(f.ignoreCase ? { ignoreCase: true as const } : {}) },
+      ]),
   );
 
 /**
@@ -163,7 +166,13 @@ export class LinkChecks {
     const was = parseJson<Prompts>(row.prompts) ?? {};
     const now = promptsOf(def, answers);
     for (const id of Object.keys(answers))
-      if (was[id]?.field !== now[id]?.field || was[id]?.op !== now[id]?.op) return "answers";
+      if (
+        was[id]?.field !== now[id]?.field ||
+        was[id]?.op !== now[id]?.op ||
+        // A link made before case settings recorded none: case-sensitive.
+        !!was[id]?.ignoreCase !== !!now[id]?.ignoreCase
+      )
+        return "answers";
     return (await this.answersProblem(row.group_id, row.model_id, def, answers)) ? "answers" : null;
   }
 }

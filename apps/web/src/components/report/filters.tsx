@@ -1,4 +1,5 @@
 import {
+  ANY_CASE,
   checkFilter,
   type FieldInfo,
   reportFieldIndex,
@@ -6,6 +7,7 @@ import {
   withCalculations,
 } from "@quackui/report";
 import {
+  CASE_OPS,
   FILTER_OPS,
   type Filter,
   type FilterOp,
@@ -74,7 +76,7 @@ export function describeFilter(f: Filter, label: (id: string) => string): string
     vals.length > 3
       ? `${vals.slice(0, 3).join(", ")} +${vals.length - 3}`
       : vals.join(f.op === "between" ? " and " : ", ");
-  return `${label(f.field)} ${OP_LABEL[f.op]}${shown ? ` ${shown}` : ""}`;
+  return `${label(f.field)} ${OP_LABEL[f.op]}${shown ? ` ${shown}` : ""}${f.ignoreCase ? ANY_CASE : ""}`;
 }
 
 /** Distinct values of a dimension, for checklists and pickers. */
@@ -338,7 +340,17 @@ export function FilterDialog({
               const keep = (op === "in_period") === (f.op === "in_period");
               // A new period filter starts as the picker's default, Last 30 days.
               const fresh = op === "in_period" ? ["last:30:day"] : [];
-              setF({ ...f, op, values: keep ? (f.values ?? []).slice(0, max) : fresh });
+              // A condition newly made a text search ignores case; between the two the choice
+              // stays, and no other condition carries one.
+              const { ignoreCase: was, ...rest } = f;
+              const ignoreCase =
+                CASE_OPS.includes(op) && (CASE_OPS.includes(f.op) ? was === true : true);
+              setF({
+                ...rest,
+                op,
+                values: keep ? (f.values ?? []).slice(0, max) : fresh,
+                ...(ignoreCase ? { ignoreCase: true } : {}),
+              });
             }}
           >
             {ops.map((op) => (
@@ -360,6 +372,19 @@ export function FilterDialog({
             onChange={(values) => setF({ ...f, values })}
             timeZone={timeZone}
           />
+          {CASE_OPS.includes(f.op) && (
+            <label className="mt-2 flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={!f.ignoreCase}
+                onChange={(e) => {
+                  const { ignoreCase: _drop, ...rest } = f;
+                  setF(e.target.checked ? rest : { ...rest, ignoreCase: true });
+                }}
+              />
+              Match case
+            </label>
+          )}
           {f.op === "in_period" && (
             <p className="mt-1 text-[11px] text-fg-3">
               Dates use the report’s time zone ({timeZone ?? "UTC"}). Timestamps are compared by

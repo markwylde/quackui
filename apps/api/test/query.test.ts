@@ -481,6 +481,43 @@ describe.skipIf(!hasDb)("query engine API", () => {
     values: [token],
   });
 
+  test("a text filter ignores case when asked, with its own cache entry", async () => {
+    await app.sql`DELETE FROM query_cache`;
+    const ask = async (filter: object) => {
+      const r = await run(retailModel, {
+        spec: {
+          dimensions: [category],
+          filters: [{ field: category, op: "contains", values: ["TOY"], ...filter }],
+        },
+      });
+      expect(r.status).toBe(200);
+      return (await readJson(r)) as QueryResult;
+    };
+    const sensitive = await ask({});
+    expect(sensitive.rows).toEqual([]);
+    expect(sensitive.cached).toBe(false);
+    const any = await ask({ ignoreCase: true });
+    expect(any.cached).toBe(false);
+    expect(any.rows).toEqual([["Toys"]]);
+    expect(any.params).toEqual(["TOY"]);
+    // False means the same as leaving it out, so it reads the first entry.
+    const off = await ask({ ignoreCase: false });
+    expect(off.cached).toBe(true);
+    expect(off.rows).toEqual([]);
+    expect((await ask({ ignoreCase: true })).cached).toBe(true);
+
+    const bad = await run(retailModel, {
+      spec: {
+        dimensions: [category],
+        filters: [{ field: category, op: "eq", values: ["Toys"], ignoreCase: true }],
+      },
+    });
+    expect(bad.status).toBe(400);
+    const err = (await readJson(bad)).error;
+    expect(err.code).toBe("invalid_query");
+    expect(JSON.stringify(err)).toContain(category);
+  });
+
   test("periods resolve per request; the cache follows the dates, never their description", async () => {
     await app.sql`DELETE FROM query_cache`;
     const svc = service();
