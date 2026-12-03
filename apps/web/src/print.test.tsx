@@ -574,3 +574,27 @@ test("paper puts every colour the dark theme changes back to its light value", (
   }
   expect(light.has("--color-grid-column")).toBe(true);
 });
+
+test("a KPI prints as its tile, with value, target and change (kpi-tiles)", () => {
+  const def = definition([
+    {
+      id: "k",
+      type: "kpi",
+      measure: "m:qty",
+      target: { kind: "value", value: 200 },
+      comparison: { field: "d:year", period: "this:year", against: "year" },
+      layout: { x: 0, y: 0, w: 280, h: 160 },
+    },
+  ]);
+  const value = (n: number) => resultOf([col("m:qty", "Quantity", "measure", "number")], [[n]]);
+  const { container } = render(
+    <PrintLayout
+      payload={payload(def, {
+        k: { status: "ok", results: { main: value(110), comparison: value(100) } },
+      })}
+    />,
+  );
+  expect(container.querySelector("[data-kpi-value]")?.textContent).toBe("110");
+  expect(container.querySelector("[data-kpi-target]")?.textContent).toContain("55.0% of target");
+  expect(container.querySelector("[data-kpi-change]")?.textContent).toContain("+10 (+10.0%)");
+});

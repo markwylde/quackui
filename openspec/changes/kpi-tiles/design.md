@@ -35,8 +35,8 @@ KpiBlock = {
 
 `blockQueries` for a KPI:
 - `main`: no dimensions; measures `[measure, target.field?]`; filters = report + block filters, plus `comparison.field in_period comparison.period` when a period is set.
-- `comparison` (new `BlockSpecs`/`RUN_PARTS` part): measures `[measure]`; the same filters with every `in_period` filter whose field is `comparison.field` rewritten to the shifted token (D3). If none exists the block is `ready` for `main` but carries a `comparisonProblem` ("needs a period on <field>") and no `comparison` spec.
-Sections add the partition field to both parts. `sectionSplitter` splits `comparison` like `main`; `tabSections` takes section values from `main` and `comparison`. Hard-coded part lists (`ReportTabPage`, `BlockView`, `RunDocument` labels) include `comparison`.
+- `comparison` (new `BlockSpecs`/`RUN_PARTS` part): the same measures as `main` (so block filters on the target measure stay valid); the same filters with every `in_period` filter whose field is `comparison.field` rewritten to the shifted token (D3). If none exists, or any other filter on that field is fixed (between, gte…), which can't move back, the block is `ready` for `main` but carries a `comparisonProblem` and no `comparison` spec. A stored run or print with no `comparison` part says so on the tile instead of an empty change.
+Sections add the partition field to both parts. `sectionSplitter` splits `comparison` like `main`; `tabSections` takes section values from `main` and `comparison`, except a KPI's comparison when the section field is its comparison field (earlier dates would become sections). Hard-coded part lists (`ReportTabPage`, `BlockView`, `RunDocument` labels) include `comparison`.
 
 ### D3. Derived period tokens
 
