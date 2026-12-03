@@ -5,6 +5,7 @@ import {
   ADMIN_NEW_PASSWORD,
   docTab,
   EDITOR,
+  fileList,
   openFile,
   openRow,
   qat,
@@ -19,7 +20,7 @@ import {
 test.describe.configure({ mode: "serial" });
 
 const sourceRow = (page: Page, name: string) =>
-  page.getByRole("table", { name: "Sources" }).getByRole("row", { name: new RegExp(`^${name}`) });
+  fileList(page, "Sources").getByRole("row", { name: new RegExp(`^${name}`) });
 
 test("File › Sources lists the samples; a source opens as a document", async ({ page }) => {
   await signIn(page, ADMIN.email, ADMIN_NEW_PASSWORD);

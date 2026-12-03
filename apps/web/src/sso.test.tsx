@@ -108,7 +108,9 @@ describe("account", () => {
       "GET /api/auth/options": ssoOn,
     });
     renderApp("/account?sso=link_conflict");
-    expect((await screen.findByRole("alert")).textContent).toContain("belongs to another account");
+    // Other Account panels may show their own alerts (unmocked requests); find the link's one.
+    const alert = (await screen.findByText(/belongs to another account/)).closest('[role="alert"]');
+    expect(alert?.textContent).toContain("Single sign-on wasn’t linked");
   });
 });
 

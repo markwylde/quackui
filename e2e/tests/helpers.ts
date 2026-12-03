@@ -68,8 +68,12 @@ export async function command(page: Page, tab: string, name: string) {
 }
 
 /** Selects a row in a File page list, then opens it with Enter. */
+/** A File list by its label: a table, or a tree grid where the list has folders (Sources). */
+export const fileList = (page: Page, name: string) =>
+  page.getByRole("table", { name }).or(page.getByRole("treegrid", { name }));
+
 export async function openRow(page: Page, list: string, row: string | RegExp) {
-  const r = page.getByRole("table", { name: list }).getByRole("row", { name: row }).first();
+  const r = fileList(page, list).getByRole("row", { name: row }).first();
   await r.click();
   await r.press("Enter");
 }

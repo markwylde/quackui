@@ -7,6 +7,7 @@ import {
   ADMIN_NEW_PASSWORD,
   command,
   docTab,
+  fileList,
   openFile,
   qat,
   signIn,
@@ -14,7 +15,7 @@ import {
 } from "./helpers";
 
 const sourceRow = (page: Page, name: string) =>
-  page.getByRole("table", { name: "Sources" }).getByRole("row", { name: new RegExp(`^${name}`) });
+  fileList(page, "Sources").getByRole("row", { name: new RegExp(`^${name}`) });
 
 const queryHeaders = (page: Page) => ({ origin: new URL(page.url()).origin });
 const modelIdFromUrl = (page: Page) => page.url().match(/\/models\/([0-9a-f-]+)/)?.[1] ?? "";
