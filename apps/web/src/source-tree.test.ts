@@ -5,6 +5,7 @@ import {
   buildSourceTree,
   readCollapsed,
   type SourceTreeRow,
+  sourceGroups,
   UPLOADS_FOLDER,
   writeCollapsed,
 } from "./lib/source-tree";
@@ -148,5 +149,21 @@ describe("source tree", () => {
     localStorage.setItem("quackui.sources.collapsed.u1", "not json");
     expect(readCollapsed("u1").size).toBe(0);
     localStorage.removeItem("quackui.sources.collapsed.u1");
+  });
+
+  test("groups sources by their directory path, in tree order", () => {
+    const groups = sourceGroups(lake);
+    expect(groups.map((g) => [g.label, g.sources.map((s) => s.name)])).toEqual([
+      ["data/gold/company/country=LU/", ["lu_gold_company.parquet"]],
+      ["data/report/bronze_profile/", ["src_dnb_worldbase.parquet"]],
+      ["data/silver/dnb/country=BE/", ["be_geocodes_dnb.parquet", "be_prepared_dnb.parquet"]],
+      ["data/uploads/", ["in-data.duckdb"]],
+      ["data/", ["top.duckdb"]],
+      ["uploads/", ["mine.duckdb"]],
+    ]);
+    // A folder with files and subfolders gets one group for its own files.
+    const mixed = sourceGroups([source("a/x.db"), source("a/b/y.db")]);
+    expect(mixed.map((g) => g.label)).toEqual(["data/a/b/", "data/a/"]);
+    expect(sourceGroups([])).toEqual([]);
   });
 });

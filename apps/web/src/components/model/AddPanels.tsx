@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { sourceGroups } from "@/lib/source-tree";
 import { byYou, catalogColumns, newDimension, newMeasure, removeAlias } from "./edit";
 
 const small = "h-8 w-auto min-w-40";
@@ -40,6 +41,16 @@ export function SourcesPanel({
   const unbound = available.filter(
     (s) => s.status === "ready" && !bindings.some((b) => b.sourceId === s.id),
   );
+  const groups = sourceGroups(unbound);
+  const options = groups.map((g) => (
+    <optgroup key={g.label} label={g.label}>
+      {g.sources.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.name}
+        </option>
+      ))}
+    </optgroup>
+  ));
   const [pick, setPick] = useState("");
   const nameOf = (id: string) => available.find((s) => s.id === id)?.name ?? id;
   return (
@@ -85,11 +96,7 @@ export function SourcesPanel({
                 }}
               >
                 <option value="">Replace source…</option>
-                {unbound.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
+                {options}
               </Select>
             )}
           </li>
@@ -104,11 +111,7 @@ export function SourcesPanel({
             onChange={(e) => setPick(e.target.value)}
           >
             <option value="">Attach another source…</option>
-            {unbound.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
+            {options}
           </Select>
           <Button
             size="sm"

@@ -65,3 +65,14 @@ test("File › Sources shows the data folder's directories as folders", async ({
   await expect(row(page, "be_web.duckdb")).toHaveCount(0);
   await shots(page, "source-folders-filter");
 });
+
+test("New › Model lists its sources under folders", async ({ page }) => {
+  await signIn(page, ADMIN.email, ADMIN_NEW_PASSWORD);
+  await openFile(page, "New");
+  const picker = page.locator("fieldset", { hasText: "Sources and their aliases" });
+  for (const name of ["lake/", "silver/", "country=BE/", "samples/", "uploads/"])
+    await expect(picker.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(picker.getByRole("checkbox", { name: "be_web.duckdb" })).toBeVisible();
+  await picker.scrollIntoViewIfNeeded();
+  await shots(page, "source-picker-new-model");
+});

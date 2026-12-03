@@ -1,6 +1,7 @@
 import { defaultAlias, uniqueAlias } from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { Folder } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { hasRole } from "@/auth";
 import { useFolders } from "@/components/access/dialogs";
@@ -13,6 +14,7 @@ import { ApiError, api } from "@/lib/api";
 import { myRoot, targetFolders } from "@/lib/folders";
 import { localId } from "@/lib/id";
 import { FOLDERS_KEY, MODELS_KEY, REPORTS_KEY, SOURCES_KEY } from "@/lib/keys";
+import { buildSourceTree } from "@/lib/source-tree";
 import { cn } from "@/lib/utils";
 import { useShell } from "@/shell/context";
 import { FilePage } from "@/shell/ListPreview";
@@ -189,6 +191,11 @@ function NewModel({
     },
   });
   const all = sources.data?.sources ?? [];
+  // The same folders as File › Sources, always open: headings only.
+  const rows = useMemo(
+    () => buildSourceTree(sources.data?.sources ?? [], { collapsed: new Set() }).rows,
+    [sources.data?.sources],
+  );
   const toggle = (id: string, fileName: string) =>
     setPicked((p) => {
       const n = { ...p };
@@ -223,7 +230,19 @@ function NewModel({
           {sources.isSuccess && all.length === 0 && (
             <p className="text-fg-3">No sources yet. Add a DuckDB or Parquet file from Sources.</p>
           )}
-          {all.map((s) => {
+          {rows.map((row) => {
+            if (row.kind === "folder")
+              return (
+                <h4
+                  key={row.id}
+                  className="flex min-h-6 items-center gap-1.5 font-mono text-xs font-normal text-fg-3"
+                  style={{ paddingLeft: row.depth * 16 }}
+                >
+                  <Folder aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />
+                  {row.name}/
+                </h4>
+              );
+            const s = row.source;
             const ready = s.status === "ready";
             const on = s.id in picked;
             return (
@@ -233,6 +252,7 @@ function NewModel({
                   "grid min-h-7 grid-cols-[22px_minmax(0,1fr)_150px] items-center gap-2",
                   !ready && "text-fg-4",
                 )}
+                style={{ paddingLeft: row.depth * 16 }}
               >
                 <input
                   id={`src-${s.id}`}
