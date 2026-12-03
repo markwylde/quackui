@@ -64,6 +64,21 @@ function useMap(asset: ChartAsset | undefined) {
   return state?.asset === asset ? state : undefined;
 }
 
+/** A template chart's default tooltip: each column of the row, in its effective format. */
+export function rowTooltipText(
+  block: ChartBlock,
+  result: QueryResult,
+  row: QueryResult["rows"][number],
+): string {
+  return result.columns
+    .map(({ id, label, kind, role }, index) => {
+      const v = row[index] ?? null;
+      const format = resultFieldFormat(block, result, id);
+      return `${label}: ${format && v !== null ? formatValue(v, kind, role, format) : valueLabel(v)}`;
+    })
+    .join(" · ");
+}
+
 export function TemplateChart({
   block,
   result,
@@ -246,13 +261,7 @@ export function TemplateChart({
             : undefined,
         );
       return row
-        ? result.columns
-            .map(({ id, label, kind, role }, index) => {
-              const v = row[index] ?? null;
-              const format = resultFieldFormat(block, result, id);
-              return `${label}: ${format && v !== null ? formatValue(v, kind, role, format) : valueLabel(v)}`;
-            })
-            .join(" · ")
+        ? rowTooltipText(block, result, row)
         : [event.seriesName, event.name, chartText(event.value)].filter(Boolean).join(" · ");
     },
     [block, result, rowForMark],

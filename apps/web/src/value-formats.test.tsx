@@ -12,8 +12,10 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { PrintCrosstab } from "./components/print/PrintCrosstab";
+import { BlockResultView } from "./components/report/BlockView";
 import { CrosstabView } from "./components/report/CrosstabView";
 import { axisFormatter } from "./components/report/charts/legacyOptions";
+import { rowTooltipText } from "./components/report/charts/TemplateChart";
 import { FormatControl } from "./components/report/FormatControl";
 import { TableView } from "./components/report/TableView";
 
@@ -203,4 +205,52 @@ test("the Format control offers kinds by value kind, names the default, and chec
   expect(changes.at(-1)).toEqual({ kind: "currency", currency: "EUR", decimals: 0 });
   await user.selectOptions(screen.getByLabelText("Format"), "auto");
   expect(changes.at(-1)).toBeUndefined();
+});
+
+test("mixed formats on one axis keep compact numbers; each point keeps its own format", () => {
+  const main = result(["d:cat", "m:net", "m:rate"], [["Toys", 1_250_000, 0.25]], {
+    "m:net": gbp,
+    "m:rate": { kind: "percent", decimals: 0 },
+  });
+  const c = ChartBlockSchema.parse({
+    tabId: "tab1",
+    id: "c",
+    layout: L,
+    type: "chart",
+    chart: "column",
+    category: "d:cat",
+    measures: ["m:net", "m:rate"],
+  });
+  const data = chartData(c, main);
+  expect(axisFormatter(data)(1_250_000)).toBe("1.3M");
+  expect(data.series.map((s) => s.points[0]?.text)).toEqual(["£1,250,000.00", "25%"]);
+});
+
+test("a run shows the model defaults recorded with its results", () => {
+  const t = TableBlockSchema.parse({
+    tabId: "tab1",
+    id: "t",
+    layout: L,
+    type: "table",
+    columns: ["d:cat", "m:net"],
+  });
+  const recorded = result(["d:cat", "m:net"], [["Toys", 12345]], { "m:net": gbp });
+  const { container } = render(
+    <BlockResultView block={t} title="T" label={label} results={{ main: recorded }} />,
+  );
+  expect(within(container).getByRole("cell", { name: "£12,345.00" })).toBeTruthy();
+});
+
+test("a template chart's tooltip shows each field in its effective format", () => {
+  const main = result(["d:cat", "m:net"], [["Toys", 12345]], { "m:net": gbp });
+  const scatter = ChartBlockSchema.parse({
+    tabId: "tab1",
+    id: "c",
+    layout: L,
+    type: "chart",
+    chart: "scatter",
+    category: "d:cat",
+    measures: ["m:net"],
+  });
+  expect(rowTooltipText(scatter, main, ["Toys", 12345])).toBe("Category: Toys · Net: £12,345.00");
 });
