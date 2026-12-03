@@ -12,6 +12,7 @@ import {
   type Calculation,
   CalculationSchema,
   DimensionSchema,
+  formatFits,
   HierarchySchema,
   JoinSchema,
   MeasureSchema,
@@ -21,6 +22,7 @@ import {
   ModelSourceBindingSchema,
   ModelTableSchema,
   newCalculationId,
+  ValueFormatSchema,
 } from "@quackui/shared";
 import { flushSync } from "react-dom";
 import { z } from "zod";
@@ -198,6 +200,48 @@ for (const [id, add] of [
     },
   );
 }
+define(
+  "models.setFormat",
+  doc.extend({
+    kind: z.enum(["dimensions", "measures"]),
+    itemId: z.string(),
+    format: ValueFormatSchema.nullable(),
+  }),
+  "Set a field's default format",
+  "The item's default format; null when it has none",
+  "Sets how a dimension or measure reads wherever a report doesn't format it; null clears it. A dimension's default must fit its kind: date formats for date, number formats for number.",
+  {
+    docId,
+    kind: "measures",
+    itemId: "m:revenue",
+    format: { kind: "currency", currency: "GBP", decimals: 2 },
+  },
+  (context, { format, ...input }) => {
+    existing(context, input);
+    const { definition } = context.draft;
+    if (input.kind === "dimensions" && format) {
+      const kind = definition.dimensions.find((d) => d.id === input.itemId)?.kind ?? "text";
+      if (!formatFits(format, kind))
+        throw new CommandError(
+          "invalid_input",
+          `A ${format.kind} format doesn't fit a ${kind} dimension.`,
+        );
+    }
+    const entries = definition[input.kind] as { id: string; format?: unknown }[];
+    const next = entries.map((entry) => {
+      if (entry.id !== input.itemId) return entry;
+      const { format: _old, ...rest } = entry;
+      return format ? { ...rest, format } : rest;
+    });
+    flushSync(() =>
+      context.update({
+        ...context.draft,
+        definition: { ...definition, [input.kind]: next } as ModelDefinition,
+      }),
+    );
+    return format ?? null;
+  },
+);
 define(
   "models.setMetadata",
   doc.extend({

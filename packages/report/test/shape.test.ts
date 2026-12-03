@@ -231,3 +231,31 @@ test("chart: one series per measure; pie drops negatives; non-numeric measures f
   expect(p.series[0]?.points.map((x) => x.value)).toEqual([5, null, 2]);
   expect(p.dropped).toBe(1);
 });
+
+test("chart: values and names use each field's effective format", () => {
+  const gbp = { kind: "currency", currency: "GBP", decimals: 2 } as const;
+  const c = block({
+    id: "c",
+    type: "chart",
+    category: "d:day",
+    measures: ["m:net", "m:qty"],
+    fieldFormats: { "m:qty": { kind: "compact", decimals: 1 } },
+  });
+  if (c.type !== "chart") throw new Error();
+  const r = result(
+    [
+      ["d:day", "dimension", "date"],
+      ["m:net", "measure"],
+      ["m:qty", "measure"],
+    ],
+    [["2024-03-04", 12345, 1500]],
+  );
+  // Model defaults travel on the result's columns.
+  (r.columns[0] as { format?: unknown }).format = { kind: "date", unit: "month" };
+  (r.columns[1] as { format?: unknown }).format = gbp;
+  const d = chartData(c, r);
+  expect(d.categories[0]?.label).toBe("Mar 2024");
+  expect(d.series.map((s) => s.points[0]?.text)).toEqual(["£12,345.00", "1.5K"]);
+  expect(d.series.map((s) => s.format?.kind)).toEqual(["currency", "compact"]);
+  expect(d.series[0]?.points[0]?.value).toBe(12345);
+});

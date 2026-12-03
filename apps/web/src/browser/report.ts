@@ -27,6 +27,7 @@ import {
   sectionOf,
   setColumn,
   setConditional,
+  setFieldFormat,
   TAB_BLOCK_LIMIT_MESSAGE,
   TAB_LIMIT_MESSAGE,
   tabBlocks,
@@ -95,6 +96,7 @@ import {
   TabSectionSchema,
   type TextBlock,
   TimeZoneSchema,
+  ValueFormatSchema,
 } from "@quackui/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import { flushSync } from "react-dom";
@@ -119,6 +121,7 @@ import {
   pendingResult,
   periodNotes,
   reportBlockResult,
+  valueFormatNotes,
 } from "./report-help";
 import { reportRenderingResult } from "./report-rendering";
 import { getBrowserWorkspace } from "./workspace";
@@ -1205,6 +1208,25 @@ define(
       throw new CommandError("invalid_input", choice?.disabled ?? "Aggregation is unavailable.");
     const next = applyAggregation(selected, input.fieldId, choice);
     return next ? replace(context, next) : selected;
+  },
+);
+define(
+  "blocks.setFieldFormat",
+  tableField.extend({ format: ValueFormatSchema.nullable() }),
+  "Set how a field's values read",
+  {
+    ...reportBlockResult,
+    notes: valueFormatNotes,
+    relatedCommands: ["reports.fields", "reports.inspectDraft", "columns.setProperties"],
+  },
+  "Sets a table column's, crosstab field's or chart field's format; null restores Automatic (the model default)",
+  { ...fieldExample, format: { kind: "currency", currency: "EUR", decimals: 0 } },
+  (context, input) => {
+    target(context, input.docId);
+    const selected = findData(context.draft.def, input.blockId);
+    if (!blockFields(selected).includes(input.fieldId))
+      throw new CommandError("not_found", "The field is not in this block.");
+    return replace(context, setFieldFormat(selected, input.fieldId, input.format ?? undefined));
   },
 );
 define(

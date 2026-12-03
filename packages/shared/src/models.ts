@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
+import { ValueFormatSchema } from "./formats.ts";
 import { AcknowledgeOverlapSchema } from "./overlap.ts";
 import { RowScopeSchema } from "./query.ts";
 import { keyPart } from "./sources.ts";
@@ -51,6 +52,8 @@ export const DimensionSchema = z.object({
   column: z.string().min(1),
   kind: z.enum(DIMENSION_KINDS),
   folder: z.string().max(200).optional(),
+  /** How reports show it unless they set their own format (add-number-formats). */
+  format: ValueFormatSchema.optional(),
   inference: InferenceSchema.optional(),
 });
 export type Dimension = z.infer<typeof DimensionSchema>;
@@ -72,6 +75,8 @@ export const MeasureSchema = z
     aggregation: z.enum(AGGREGATIONS),
     additivity: AdditivitySchema,
     folder: z.string().max(200).optional(),
+    /** How reports show it unless they set their own format (add-number-formats). */
+    format: ValueFormatSchema.optional(),
     inference: InferenceSchema.optional(),
   })
   .refine((m) => m.column !== null || m.aggregation === "count", {

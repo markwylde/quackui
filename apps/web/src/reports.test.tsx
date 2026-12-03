@@ -296,6 +296,7 @@ describe("Reports list", () => {
         "conditionalFormatting",
         "reportContent",
         "caseInsensitiveFilters",
+        "valueFormats",
       ],
       definition: {
         filters: [],
@@ -839,6 +840,59 @@ describe("Report builder", () => {
     );
     expect(crumbs()).toEqual(["Report", "Category, Year, Quantity"]);
     expect(within(panel()).getByRole("list", { name: "Columns fields" })).toBeTruthy();
+  });
+
+  test("a crosstab field's format overrides the model default in one undo step, without re-query", async () => {
+    const gbp = { kind: "currency", currency: "GBP", decimals: 2 } as const;
+    const withDefault = {
+      ...modelDetail,
+      version: {
+        ...modelDetail.version,
+        definition: {
+          ...definition,
+          measures: definition.measures.map((m) => (m.id === "m:qty" ? { ...m, format: gbp } : m)),
+        },
+      },
+    };
+    const withFormat = (r: ReturnType<typeof fakeQuery>) => ({
+      ...r,
+      columns: r.columns.map((c) => (c.id === "m:qty" ? { ...c, format: gbp } : c)),
+    });
+    const calls = api(
+      editor,
+      {
+        blocks: [{ id: "x", type: "crosstab", rows: ["d:cat"], measures: ["m:qty"], title: "X" }],
+      },
+      {
+        [`GET /api/models/${MODEL}`]: { body: withDefault },
+        [previewRoute]: ({ body }: { body: unknown }) => ({
+          body: withFormat(fakeQuery((body as { spec: QuerySpec }).spec)),
+        }),
+      },
+    );
+    const user = userEvent.setup();
+    renderApp(`/reports/${REPORT}/edit`);
+    const x = await screen.findByRole("group", { name: /\(crosstab\)$/ });
+    const cellTexts = () => [...x.querySelectorAll("td")].map((td) => td.textContent);
+    await waitFor(() => expect(cellTexts()).toContain("£15.00"));
+    const value = x.querySelector('td[data-part="value"]') as HTMLElement;
+    await user.click(value);
+    await user.click(value);
+    const format = await within(panel()).findByLabelText("Format");
+    expect((format as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+      "Automatic (Currency, GBP)",
+    );
+    const before = queries(calls as Call[]).length;
+    await user.selectOptions(format, "compact");
+    await waitFor(() => expect(cellTexts()).toContain("15"));
+    await user.click(
+      within(screen.getByRole("toolbar", { name: "Quick access" })).getByRole("button", {
+        name: "Undo",
+      }),
+    );
+    await waitFor(() => expect(cellTexts()).toContain("£15.00"));
+    await new Promise((r) => setTimeout(r, 500));
+    expect(queries(calls as Call[]).length).toBe(before);
   });
 
   test("conditional formatting edits apply at once, undo in one step, and never re-query", async () => {
@@ -2979,4 +3033,46 @@ test("formatting commands set, read, reorder and clear with the editor's validat
   expect(await run("reports.inspectDraft", {})).toMatchObject({ value: { problems: [] } });
   expect(await run("formatting.clear", at)).toEqual({ ok: true, value: null });
   expect(await run("formatting.inspect", at)).toEqual({ ok: true, value: null });
+});
+
+test("value format commands set crosstab field formats, refuse bad patterns, and undo", async () => {
+  api(editor, {
+    blocks: [{ id: "x", type: "crosstab", rows: ["d:cat"], measures: ["m:qty"], title: "X" }],
+  });
+  renderApp(`/reports/${REPORT}/edit`);
+  const x = await screen.findByRole("group", { name: /\(crosstab\)$/ });
+  await waitFor(() => expect(x.querySelectorAll("td").length).toBeGreaterThan(0));
+  const docId = `report:${REPORT}`;
+  const run = async (id: string, input: object) => {
+    let out: unknown;
+    await act(async () => {
+      out = await browserCommands.facade.invoke(id, { docId, ...input });
+    });
+    return out;
+  };
+  const at = { blockId: "x", fieldId: "m:qty" };
+  const eur = { kind: "currency", currency: "EUR", decimals: 0 };
+  expect(await run("blocks.setFieldFormat", { ...at, format: eur })).toMatchObject({
+    ok: true,
+    value: { fieldFormats: { "m:qty": eur } },
+  });
+  await waitFor(() =>
+    expect([...x.querySelectorAll("td")].map((td) => td.textContent)).toContain("€15"),
+  );
+  const bad = await run("blocks.setFieldFormat", {
+    ...at,
+    format: { kind: "custom", pattern: "0 units" },
+  });
+  expect(bad).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+  expect(JSON.stringify(bad)).toContain('Put text such as \\"u\\" in double quotes');
+  expect(
+    await run("blocks.setFieldFormat", { ...at, fieldId: "d:year", format: eur }),
+  ).toMatchObject({ ok: false, error: { code: "not_found" } });
+  await run("reports.undo", {});
+  await waitFor(() =>
+    expect([...x.querySelectorAll("td")].map((td) => td.textContent)).not.toContain("€15"),
+  );
+  expect(JSON.stringify(browserCommands.facade.help("blocks.setFieldFormat"))).toContain(
+    "Custom patterns are an Excel subset",
+  );
 });

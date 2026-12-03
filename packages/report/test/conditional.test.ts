@@ -542,3 +542,60 @@ test("every tone and scale colour keeps text at 4.5:1 in both themes", () => {
     }
   }
 });
+
+test("thresholds are in percent when the effective format is Percent, model default included", () => {
+  const r = result(
+    [
+      ["d:category", "dimension", "text"],
+      ["m:pct", "measure"],
+    ],
+    [["A", 0.2]],
+  );
+  (r.columns[1] as { format?: unknown }).format = { kind: "percent", decimals: 0 };
+  const gt = rule({ op: "gt", values: [0.1] });
+  const f = tableFormatter(r, { field: "m:pct", conditional: { rules: [gt] } });
+  expect(f?.(0.2)).toMatchObject({ kind: "rule", cue: "Greater than 10%" });
+  // The column's own format wins over the default.
+  const own = tableFormatter(r, {
+    field: "m:pct",
+    conditional: { rules: [gt] },
+    format: { kind: "number", decimals: 2, thousands: true },
+  });
+  expect(own?.(0.2)).toMatchObject({ cue: "Greater than 0.1" });
+  const x = CrosstabBlockSchema.parse({
+    tabId: "tab1",
+    id: "x",
+    layout: { x: 0, y: 0, w: 480, h: 240 },
+    type: "crosstab",
+    rows: ["d:category"],
+    measures: ["m:pct"],
+    measureFormats: { "m:pct": { rules: [gt] } },
+  });
+  const [pct] = crosstabFormatters(x, r, null);
+  expect(pct?.(0.2)).toMatchObject({ cue: "Greater than 10%" });
+});
+
+test("drilling a field drops its report value format", () => {
+  const state = {
+    hierarchyId: "h:cal",
+    field: "d:year",
+    startIndex: 0,
+    steps: [{ value: 2024, filters: [] }],
+  };
+  const year = { kind: "date", unit: "year" } as const;
+  const t = block({ id: "t", type: "table", columns: [{ field: "d:year", format: year }] });
+  expect(applyDrill(t, state, model)).toMatchObject({ columns: [{ field: "d:quarter" }] });
+  const drilled = applyDrill(t, state, model);
+  expect(drilled.type === "table" && drilled.columns[0]?.format).toBeUndefined();
+  const x = block({
+    id: "x",
+    type: "crosstab",
+    rows: ["d:year"],
+    measures: ["m:qty"],
+    fieldFormats: { "d:year": year, "m:qty": { kind: "compact", decimals: 0 } },
+  });
+  const dx = applyDrill(x, state, model);
+  expect(dx.type === "crosstab" && dx.fieldFormats).toEqual({
+    "m:qty": { kind: "compact", decimals: 0 },
+  });
+});

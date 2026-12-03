@@ -431,3 +431,60 @@ test("blockParts lists each block's filled parts in display order", () => {
   ]);
   expect(blockParts(block({ id: "e", type: "chart" }))).toEqual([]);
 });
+
+test("value formats follow their field through turn into, aggregation, replace and remove", () => {
+  const compact = { kind: "compact", decimals: 1 } as const;
+  const gbp = { kind: "currency", currency: "GBP", decimals: 2 } as const;
+  const t = block({
+    id: "t",
+    type: "table",
+    columns: ["d:category", { field: "m:qty", format: compact }, "m:cust"],
+  });
+  const x = turnInto(t, { type: "crosstab" }, fields).block;
+  expect(x).toMatchObject({ type: "crosstab", fieldFormats: { "m:qty": compact } });
+  const back = turnInto(x, { type: "table" }, fields).block;
+  expect(back.type === "table" && back.columns[1]).toEqual({ field: "m:qty", format: compact });
+  // A field the new block can't keep takes its format with it.
+  const pie = turnInto(
+    block({
+      id: "c",
+      type: "crosstab",
+      rows: ["d:category"],
+      measures: ["m:qty", "m:cust"],
+      fieldFormats: { "m:cust": gbp },
+    }),
+    { type: "chart", chart: "pie" },
+    fields,
+  ).block;
+  expect(pie.type !== "table" && pie.fieldFormats).toBeFalsy();
+
+  // Aggregation change: the format follows the new ref.
+  const xb = block({
+    id: "x",
+    type: "crosstab",
+    rows: ["d:category"],
+    measures: ["m:qty"],
+    fieldFormats: { "m:qty": gbp, "d:category": { kind: "number", decimals: 0, thousands: true } },
+  });
+  const avg = setAggregation(xb, "m:qty", "m:qty~avg");
+  expect(avg.type === "crosstab" && avg.fieldFormats).toEqual({
+    "m:qty~avg": gbp,
+    "d:category": { kind: "number", decimals: 0, thousands: true },
+  });
+
+  // Replacing or removing a field drops its format.
+  const replaced = dropOn(
+    xb,
+    { kind: "replace", zone: "measures", field: "m:qty", isMeasure: true },
+    mea("m:cust"),
+    label,
+  );
+  expect(replaced.ok && replaced.block.type === "crosstab" && replaced.block.fieldFormats).toEqual({
+    "d:category": { kind: "number", decimals: 0, thousands: true },
+  });
+  const def = report({ blocks: [xb] });
+  const removedRow = { ...xb, rows: [] } as typeof xb;
+  const next = reduce(def, { type: "block", id: "x", block: removedRow });
+  const saved = next.blocks[0];
+  expect(saved?.type === "crosstab" && saved.fieldFormats).toEqual({ "m:qty": gbp });
+});

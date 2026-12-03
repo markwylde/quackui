@@ -233,8 +233,12 @@ test("re-inference keeps calculations and their ids; a broken one is flagged, no
     formula: `[${amount.id}] * 2`,
   };
   draft.calculations = [calc];
+  const currency = { kind: "currency", currency: "GBP", decimals: 2 } as const;
+  amount.format = currency;
   const kept = reconcileInference({ draft, sources: [binding], catalogs, stamps: [stamp] });
   expect(kept.definition.calculations).toEqual([calc]);
+  // Default formats are kept through re-inference too (add-number-formats).
+  expect(kept.definition.measures.find((m) => m.id === amount.id)?.format).toEqual(currency);
   expect(kept.problems.filter((p) => p.itemId === calc.id)).toEqual([]);
 
   // The field is renamed to a column that doesn't exist: the calculation is flagged.

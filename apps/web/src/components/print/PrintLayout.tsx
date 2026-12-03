@@ -126,7 +126,7 @@ function overflows(
     const grid = prepared.grid;
     const { shown, leftOut } = printedRows(grid.rowKeys.length, maxRows);
     // Split into column segments at this width: it needs the full page width at least.
-    if (crosstabSegments(block, grid, label, rect.w, shown).length > 1) return true;
+    if (crosstabSegments(block, grid, label, rect.w, shown, main.columns).length > 1) return true;
     const headers =
       block.columns.length + (block.measures.length > 1 || !block.columns.length ? 1 : 0);
     const bottom = grid.colTotal || grid.grand ? 1 : 0;
@@ -166,6 +166,7 @@ function BlockContent({
         maxRows={maxRows}
         width={width}
         formatters={crosstabFormatters(block, scale ?? results.main, scale ? null : grid)}
+        columns={results.main?.columns}
       />
     );
   // Charts draw exactly as the viewer draws them.

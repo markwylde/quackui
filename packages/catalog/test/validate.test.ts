@@ -275,3 +275,15 @@ test("the validate entry point has no DuckDB or Node imports", async () => {
   expect(text).not.toContain("@duckdb");
   expect(text).not.toMatch(/from\s*["']node:/);
 });
+
+test("a dimension's default format must fit its kind; a measure's may be any", () => {
+  const def = base();
+  dim(def, 1).format = { kind: "date", unit: "month" };
+  measure(def).format = { kind: "currency", currency: "GBP", decimals: 2 };
+  expect(codes(def)).toEqual([]);
+  dim(def, 0).format = { kind: "currency", currency: "USD", decimals: 2 };
+  dim(def, 1).format = { kind: "compact", decimals: 1 };
+  const problems = validate(def, sources).filter((p) => p.code === "format_mismatch");
+  expect(problems.map((p) => p.itemId)).toEqual(["d:name", "d:day"]);
+  expect(problems[0]?.message).toContain("Name");
+});

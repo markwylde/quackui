@@ -14,6 +14,7 @@ import {
 
 type LegacyWidth = keyof typeof LEGACY_WIDTHS;
 
+import { NEW_FORMAT_KINDS, type ValueFormat, ValueFormatSchema } from "./formats.ts";
 import { ProblemSchema } from "./models.ts";
 import { WRITE_FEATURES } from "./periods.ts";
 import {
@@ -70,18 +71,12 @@ const BlockBase = {
   sort: z.array(SortSchema).max(MAX_BLOCK_FIELDS).default([]),
 };
 
-export const MAX_COLUMN_DECIMALS = 6;
 export const MIN_COLUMN_WIDTH = 40;
 export const MAX_COLUMN_WIDTH = 1000;
-const Decimals = z.number().int().min(0).max(MAX_COLUMN_DECIMALS);
 
-/** How a table column shows its values; absent means Automatic. */
-export const ColumnFormatSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("number"), decimals: Decimals, thousands: z.boolean() }),
-  z.object({ kind: z.literal("percent"), decimals: Decimals }),
-  z.object({ kind: z.literal("date"), unit: z.enum(["day", "month", "year"]) }),
-]);
-export type ColumnFormat = z.infer<typeof ColumnFormatSchema>;
+/** How a table column shows its values; absent means Automatic (the model default, if any). */
+export const ColumnFormatSchema = ValueFormatSchema;
+export type ColumnFormat = ValueFormat;
 
 export const COLUMN_ALIGNS = ["left", "center", "right"] as const;
 export type ColumnAlign = (typeof COLUMN_ALIGNS)[number];
@@ -142,6 +137,8 @@ export const ChartBlockSchema = z.object({
   series: FieldId.nullable().default(null),
   measures: Fields.default([]),
   limit: Limit.optional(),
+  /** Value formats by field id (add-number-formats); absent fields use their model default. */
+  fieldFormats: z.record(FieldId, ValueFormatSchema).optional(),
 });
 export type ChartBlock = z.infer<typeof ChartBlockSchema>;
 
@@ -153,6 +150,8 @@ export const CrosstabBlockSchema = z.object({
   measures: Fields.default([]),
   /** Conditional formatting by measure; keys are always in `measures`. */
   measureFormats: z.record(FieldId, MeasureFormatSchema).optional(),
+  /** Value formats by field id (rows, columns and measures); absent fields use their model default. */
+  fieldFormats: z.record(FieldId, ValueFormatSchema).optional(),
   totals: z
     .object({ rows: z.boolean(), columns: z.boolean(), grand: z.boolean() })
     .default({ rows: false, columns: false, grand: false }),
@@ -420,6 +419,19 @@ function usesConditional(value: unknown): boolean {
   );
 }
 
+/** True for a raw block using a value format that older clients can't keep. */
+function usesValueFormats(value: unknown): boolean {
+  const block = record(value);
+  if (!block) return false;
+  return (
+    Object.keys(record(block.fieldFormats) ?? {}).length > 0 ||
+    (Array.isArray(block.columns) &&
+      block.columns.some((c) =>
+        (NEW_FORMAT_KINDS as readonly unknown[]).includes(record(record(c)?.format)?.kind),
+      ))
+  );
+}
+
 /** Write features a stored or submitted definition uses, read from raw JSON. */
 export function writeFeaturesUsed(definition: unknown): string[] {
   const def = record(definition);
@@ -445,15 +457,19 @@ export function writeFeaturesUsed(definition: unknown): string[] {
     ...(blocks.some(usesConditional) ? ["conditionalFormatting"] : []),
     ...(usesContent ? ["reportContent"] : []),
     ...(usesIgnoreCase ? ["caseInsensitiveFilters"] : []),
+    ...(blocks.some(usesValueFormats) ? ["valueFormats"] : []),
   ];
 }
 
 /** Write features a stored or submitted model definition uses, read from raw JSON. */
 export function modelWriteFeaturesUsed(definition: unknown): string[] {
   const def = record(definition);
-  return def && Array.isArray(def.calculations) && def.calculations.length > 0
-    ? ["calculations"]
-    : [];
+  if (!def) return [];
+  const items = [def.dimensions, def.measures].flatMap((v) => (Array.isArray(v) ? v : []));
+  return [
+    ...(Array.isArray(def.calculations) && def.calculations.length > 0 ? ["calculations"] : []),
+    ...(items.some((item) => record(record(item)?.format) !== undefined) ? ["valueFormats"] : []),
+  ];
 }
 
 export const CreateReportRequestSchema = z.object({

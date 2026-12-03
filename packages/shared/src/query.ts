@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
+import { ValueFormatSchema } from "./formats.ts";
 import { isValidTimeZone } from "./periods.ts";
 
 export const FILTER_OPS = [
@@ -115,6 +116,8 @@ export const ResultColumnSchema = z.object({
   type: z.string(),
   /** The caller may not see its values: every one is empty (column security). */
   masked: z.literal(true).optional(),
+  /** The model default format the column inherits, if any (add-number-formats). */
+  format: ValueFormatSchema.optional(),
 });
 export type ResultColumn = z.infer<typeof ResultColumnSchema>;
 

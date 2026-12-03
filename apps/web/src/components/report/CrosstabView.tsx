@@ -1,5 +1,11 @@
-import { type CellFormatter, type Grid, valueLabel } from "@quackui/report";
-import { type CrosstabBlock, type ResultValue, rowsPerPage } from "@quackui/shared";
+import { type CellFormatter, type Grid, resultFieldFormat, valueLabel } from "@quackui/report";
+import {
+  type CrosstabBlock,
+  type ResultColumn,
+  type ResultValue,
+  rowsPerPage,
+  type ValueFormat,
+} from "@quackui/shared";
 import { Fragment, memo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { CellContent, cellColors, cellProps } from "./ConditionalCell";
@@ -7,19 +13,25 @@ import { formatValue } from "./results";
 import { type DrillHandler, DrillValue, pageCountFor, RowPager } from "./TableView";
 
 /** Shows a cell: a missing combination is blank, an empty measure is "–". */
-const cellText = (v: ResultValue | undefined) =>
-  v === undefined ? "" : v === null ? "–" : formatValue(v);
+const cellText = (v: ResultValue | undefined, format?: ValueFormat) =>
+  v === undefined ? "" : v === null ? "–" : formatValue(v, undefined, "measure", format);
+
+/** A row or column header value, in its dimension's format. */
+export const headText = (v: ResultValue, format?: ValueFormat) =>
+  v === null || !format ? valueLabel(v) : formatValue(v, undefined, "dimension", format);
 
 /** A value cell with its measure's formatting. */
 function ValueCell({
   value,
   styleOf,
+  format,
   total = false,
   className,
   ...rest
 }: {
   value: ResultValue | undefined;
   styleOf: CellFormatter | null | undefined;
+  format?: ValueFormat;
   total?: boolean;
   className: string;
   "data-part"?: string;
@@ -28,7 +40,7 @@ function ValueCell({
   const style = styleOf?.(value, total) ?? null;
   return (
     <td {...rest} {...cellProps(style, total)} style={cellColors(style)} className={className}>
-      <CellContent style={style} text={cellText(value)} />
+      <CellContent style={style} text={cellText(value, format)} />
     </td>
   );
 }
@@ -39,6 +51,7 @@ export const CrosstabView = memo(function CrosstabView({
   label,
   drill,
   formatters,
+  columns,
 }: {
   block: CrosstabBlock;
   grid: Grid;
@@ -46,7 +59,11 @@ export const CrosstabView = memo(function CrosstabView({
   drill?: DrillHandler;
   /** Conditional formatting, in measure order. */
   formatters?: (CellFormatter | null)[];
+  /** The result's columns, for the model default formats they carry. */
+  columns?: ResultColumn[];
 }) {
+  const formatOf = (id: string | undefined) =>
+    id === undefined ? undefined : resultFieldFormat(block, columns && { columns }, id);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [pager, setPager] = useState<{ key: Grid; page: number }>({ key: grid, page: 0 });
   const pageSize = rowsPerPage(block);
@@ -75,7 +92,12 @@ export const CrosstabView = memo(function CrosstabView({
       const prefix = JSON.stringify(k.slice(0, level + 1));
       const prev = ci > 0 ? JSON.stringify(grid.colKeys[ci - 1]?.slice(0, level + 1)) : null;
       if (prefix === prev) (cells[cells.length - 1] as { span: number }).span += nm;
-      else cells.push({ key: prefix, text: valueLabel(k[level] ?? null), span: nm });
+      else
+        cells.push({
+          key: prefix,
+          text: headText(k[level] ?? null, formatOf(block.columns[level])),
+          span: nm,
+        });
     });
     return cells;
   });
@@ -205,7 +227,7 @@ export const CrosstabView = memo(function CrosstabView({
                             field={field}
                             value={v}
                             row={rowMap}
-                            text={valueLabel(v)}
+                            text={headText(v, formatOf(field))}
                             drill={drill}
                           />
                         )}
@@ -220,6 +242,7 @@ export const CrosstabView = memo(function CrosstabView({
                         data-field={m}
                         value={grid.cell(ri, ci, mi)}
                         styleOf={formatters?.[mi]}
+                        format={formatOf(m)}
                         className="border-l border-stone-100 px-3 py-1.5 text-right tabular-nums"
                       />
                     )),
@@ -231,6 +254,7 @@ export const CrosstabView = memo(function CrosstabView({
                         data-field={m}
                         value={grid.rowTotal?.(ri, mi)}
                         styleOf={formatters?.[mi]}
+                        format={formatOf(m)}
                         total
                         className="border-l border-stone-300 px-3 py-1.5 text-right font-semibold tabular-nums"
                       />
@@ -256,6 +280,7 @@ export const CrosstabView = memo(function CrosstabView({
                       }
                       data-field={m}
                       styleOf={formatters?.[mi]}
+                      format={formatOf(m)}
                       total
                       className="border-l border-stone-100 px-3 py-1.5 text-right tabular-nums"
                     />
@@ -268,6 +293,7 @@ export const CrosstabView = memo(function CrosstabView({
                         data-field={m}
                         value={grid.grand?.(mi)}
                         styleOf={formatters?.[mi]}
+                        format={formatOf(m)}
                         total
                         className="border-l border-stone-300 px-3 py-1.5 text-right tabular-nums"
                       />
