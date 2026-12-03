@@ -10,7 +10,8 @@ type Cut = Pick<QueryResult, "truncated" | "rows" | "limitedPartitions">;
 export function cutByServer(block: DataBlock, main: Cut): boolean {
   if (!main.truncated) return false;
   if (main.limitedPartitions) return true;
-  return block.type === "crosstab" || block.limit === undefined || main.rows.length !== block.limit;
+  if (block.type === "crosstab" || block.type === "kpi") return true;
+  return block.limit === undefined || main.rows.length !== block.limit;
 }
 
 /** Whether a main result, or one section's share of it, may lack rows for any reason. */

@@ -119,6 +119,7 @@ export function axisValueText(n: number, format: ValueFormat | undefined): strin
 /** A block's own format for a field: a table column's, or a crosstab's or chart's field format. */
 export function blockFieldFormat(block: DataBlock, field: string): ValueFormat | undefined {
   if (block.type === "table") return block.columns.find((c) => c.field === field)?.format;
+  if (block.type === "kpi") return field === block.measure ? block.format : undefined;
   const formats = block.fieldFormats;
   return formats && Object.hasOwn(formats, field) ? formats[field] : undefined;
 }

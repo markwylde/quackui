@@ -9,10 +9,10 @@ import {
   type Measure,
   type ModelDefinition,
   type Problem,
-  parsePeriod,
+  parseQueryPeriod,
   type ResolvedPeriod,
   refKey,
-  resolvePeriodOn,
+  resolveQueryPeriodOn,
   type TableRef,
   todayIn,
 } from "@quackui/shared";
@@ -170,9 +170,9 @@ function resolvePeriods(
   const swap = new Map<NormalisedSpec["filters"][number], NormalisedSpec["filters"][number]>();
   for (const f of spec.filters) {
     if (f.op !== "in_period") continue;
-    const period = parsePeriod(f.values[0]);
+    const period = parseQueryPeriod(f.values[0]);
     if (!period) continue; // resolve() refused it already
-    const dates = resolvePeriodOn(period, today);
+    const dates = resolveQueryPeriodOn(period, today);
     resolvedPeriods.push({ field: f.field, period: String(f.values[0]), timeZone, ...dates });
     swap.set(f, { field: f.field, op: "between", values: [dates.start, dates.end] });
   }

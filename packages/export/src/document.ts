@@ -6,6 +6,7 @@ import {
   cutByServer,
   formatValue,
   type Grid,
+  kpiValues,
   maskResults,
   pivot,
   resultFieldFormat,
@@ -23,6 +24,7 @@ import type {
   DataBlock,
   ExportFact,
   ExportNotice,
+  KpiBlock,
   QueryResult,
   ResolvedPeriodInfo,
   ResultColumn,
@@ -150,6 +152,62 @@ function chartData(block: DataBlock, main: QueryResult, lead: string[] = []): Ex
     }),
     header: [idx.map((i) => (main.columns[i] as ResultColumn).label)],
     rows: main.rows.map((row) => idx.map((i) => row[i] ?? null)),
+    rowHeaderColumns: 0,
+  };
+}
+
+const PERCENT: ColumnFormat = { kind: "percent", decimals: 1 };
+
+/**
+ * A KPI as one row (kpi-tiles D6), or one row per section after the section column: the value,
+ * then its target and comparison when it has them.
+ */
+function kpiData(block: KpiBlock, results: BlockResults, section?: TabSection): ExportTable {
+  const main = results.main as QueryResult;
+  const measure = main.columns.find((c) => c.id === block.measure);
+  const valueFormat = block.format ?? measure?.format;
+  const num = (format?: ColumnFormat): ExportColumn => ({
+    kind: "number",
+    role: "measure",
+    ...(format ? { format } : {}),
+  });
+  const columns: ExportColumn[] = [num(valueFormat)];
+  const header = [measure?.label ?? block.measure ?? "Value"];
+  if (block.target) {
+    const targetFormat =
+      block.target.kind === "measure"
+        ? main.columns.find((c) => c.id === (block.target as { field: string }).field)?.format
+        : valueFormat;
+    columns.push(num(targetFormat), num(PERCENT));
+    header.push("Target", "% of target");
+  }
+  if (block.comparison) {
+    columns.push(num(valueFormat), num(valueFormat), num(PERCENT));
+    header.push("Previous", "Change", "Change %");
+  }
+  const row = (parts: BlockResults): ResultValue[] => {
+    const k = kpiValues(block, parts);
+    return [
+      k.value,
+      ...(block.target ? [k.target ?? null, k.ofTarget ?? null] : []),
+      ...(block.comparison ? [k.previous ?? null, k.change ?? null, k.changePct ?? null] : []),
+    ];
+  };
+  if (!section) return { columns, header: [header], rows: [row(results)], rowHeaderColumns: 0 };
+  const values = sectionValues(section, [results.main, results.comparison]);
+  const split = sectionSplitter(block, section.field, results);
+  const sectionColumn = main.columns.find((c) => c.id === section.field);
+  return {
+    columns: [
+      {
+        kind: sectionColumn?.kind ?? "text",
+        role: "dimension",
+        ...(sectionColumn?.format ? { format: sectionColumn.format } : {}),
+      },
+      ...columns,
+    ],
+    header: [[sectionColumn?.label ?? section.field, ...header]],
+    rows: values.map((value) => [value, ...row(split(value))]),
     rowHeaderColumns: 0,
   };
 }
@@ -327,6 +385,7 @@ function crosstabData(
 function blockData(block: DataBlock, results: BlockResults, section?: TabSection): ExportTable {
   const main = results.main as QueryResult;
   if (block.type === "crosstab") return crosstabData(block, results, section);
+  if (block.type === "kpi") return kpiData(block, results, section);
   if (!section) return block.type === "table" ? tableData(block, main) : chartData(block, main);
   const ordered = bySection(section, main).main;
   if (block.type === "chart") return chartData(block, ordered, [section.field]);

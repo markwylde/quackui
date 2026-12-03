@@ -3,7 +3,12 @@ import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
 import { CHART_PRESETS, ChartConfigV1Schema } from "./chart-config.ts";
 import { chartOptionBytes, chartOptionLimits } from "./chart-option-safety.ts";
 import { CHART_TEMPLATE_IDS, ChartBindingsSchema } from "./chart-templates.ts";
-import { ConditionalSchema, MeasureFormatSchema } from "./conditional.ts";
+import {
+  ConditionalSchema,
+  HighlightRuleSchema,
+  MAX_RULES,
+  MeasureFormatSchema,
+} from "./conditional.ts";
 import {
   BlockLayoutSchema,
   DEFAULT_TAB,
@@ -16,7 +21,7 @@ type LegacyWidth = keyof typeof LEGACY_WIDTHS;
 
 import { NEW_FORMAT_KINDS, type ValueFormat, ValueFormatSchema } from "./formats.ts";
 import { ProblemSchema } from "./models.ts";
-import { WRITE_FEATURES } from "./periods.ts";
+import { isPeriodToken, WRITE_FEATURES } from "./periods.ts";
 import {
   FILTER_OPS,
   FilterSchema,
@@ -162,6 +167,54 @@ export const CrosstabBlockSchema = z.object({
 });
 export type CrosstabBlock = z.infer<typeof CrosstabBlockSchema>;
 
+export const KPI_COMPARISONS = ["period", "year"] as const;
+export type KpiComparisonKind = (typeof KPI_COMPARISONS)[number];
+export const KPI_BETTER = ["higher", "lower"] as const;
+
+/** A KPI's target: a fixed number, or another measure. */
+export const KpiTargetSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("value"), value: z.number().finite() }),
+  z.strictObject({ kind: z.literal("measure"), field: FieldId }),
+]);
+export type KpiTarget = z.infer<typeof KpiTargetSchema>;
+
+/**
+ * Compare with an earlier period (kpi-tiles D2): every period filter on `field`, including
+ * `period` when set, is shifted back by a period or a year.
+ */
+export const KpiComparisonSchema = z.strictObject({
+  field: FieldId,
+  period: z.string().refine(isPeriodToken, "Not a period").optional(),
+  against: z.enum(KPI_COMPARISONS),
+});
+export type KpiComparison = z.infer<typeof KpiComparisonSchema>;
+
+/** A KPI value's highlight rules; one value has no range, so no colour scale. */
+export const KpiConditionalSchema = z.strictObject({
+  rules: z
+    .array(HighlightRuleSchema)
+    .max(MAX_RULES)
+    .default([])
+    .refine((rules) => new Set(rules.map((r) => r.id)).size === rules.length, {
+      message: "Two rules share an id",
+    }),
+});
+
+/** One measure as a headline value, with an optional target and comparison (kpi-tiles). */
+export const KpiBlockSchema = z.object({
+  ...BlockBase,
+  type: z.literal("kpi"),
+  measure: FieldId.nullable().default(null),
+  target: KpiTargetSchema.optional(),
+  comparison: KpiComparisonSchema.optional(),
+  /** Which way is good; absent means higher. */
+  better: z.enum(KPI_BETTER).optional(),
+  /** The value's format; absent uses the measure's model default. */
+  format: ValueFormatSchema.optional(),
+  conditional: KpiConditionalSchema.optional(),
+});
+export type KpiBlock = z.infer<typeof KpiBlockSchema>;
+
 /** Formatted text in a safe Markdown subset; it never queries. */
 export const TextBlockSchema = z.object({
   ...ContentBase,
@@ -188,6 +241,7 @@ export const BlockSchema = z.discriminatedUnion("type", [
   TableBlockSchema,
   ChartBlockSchema,
   CrosstabBlockSchema,
+  KpiBlockSchema,
   TextBlockSchema,
   ImageBlockSchema,
 ]);
@@ -195,12 +249,13 @@ export const DataBlockSchema = z.discriminatedUnion("type", [
   TableBlockSchema,
   ChartBlockSchema,
   CrosstabBlockSchema,
+  KpiBlockSchema,
 ]);
 export type Block = z.infer<typeof BlockSchema>;
 export type BlockInput = z.input<typeof BlockSchema>;
 export type BlockType = Block["type"];
 /** Blocks that query data, as opposed to text and images. */
-export type DataBlock = TableBlock | ChartBlock | CrosstabBlock;
+export type DataBlock = TableBlock | ChartBlock | CrosstabBlock | KpiBlock;
 export type DataBlockType = DataBlock["type"];
 export type ContentBlock = TextBlock | ImageBlock;
 export const isDataBlock = (block: Block): block is DataBlock =>
@@ -210,6 +265,7 @@ const BLOCK_TYPE_NAME: Record<BlockType, string> = {
   table: "Table",
   chart: "Chart",
   crosstab: "Crosstab",
+  kpi: "KPI",
   text: "Text",
   image: "Image",
 };
@@ -458,6 +514,7 @@ export function writeFeaturesUsed(definition: unknown): string[] {
     ...(usesContent ? ["reportContent"] : []),
     ...(usesIgnoreCase ? ["caseInsensitiveFilters"] : []),
     ...(blocks.some(usesValueFormats) ? ["valueFormats"] : []),
+    ...(blocks.some((b) => record(b)?.type === "kpi") ? ["kpiTiles"] : []),
   ];
 }
 

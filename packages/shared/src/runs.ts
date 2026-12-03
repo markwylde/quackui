@@ -30,7 +30,7 @@ export type RunStatus = z.infer<typeof RunStatusSchema>;
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["queued", "running"];
 export const isActiveRun = (s: RunStatus) => ACTIVE_RUN_STATUSES.includes(s);
 
-export const RUN_PARTS = ["main", "rowTotals", "colTotals", "grand"] as const;
+export const RUN_PARTS = ["main", "rowTotals", "colTotals", "grand", "comparison"] as const;
 export const RunPartSchema = z.enum(RUN_PARTS);
 export type RunPart = z.infer<typeof RunPartSchema>;
 

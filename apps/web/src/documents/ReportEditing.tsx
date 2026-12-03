@@ -47,6 +47,7 @@ import {
   ArrowUpToLine,
   BarChart3,
   Copy,
+  Gauge,
   Grid3x3,
   Image as ImageIcon,
   LayoutGrid,
@@ -71,7 +72,7 @@ import { useReportEditorCommands, useReportViewCommands } from "@/browser/report
 import { CalculationEditor } from "@/components/model/CalculationEditor";
 import { FieldTree } from "@/components/model/FieldTree";
 import { aggregationChoices, applyAggregation } from "@/components/report/aggregation";
-import { BLOCK_TYPE_LABEL, blockTitle } from "@/components/report/BlockView";
+import { BLOCK_TYPE_LABEL, blockTitle, blockTypeNoun } from "@/components/report/BlockView";
 import { ImageReport } from "@/components/report/ContentView";
 import { ReportCalculations } from "@/components/report/calculations-context";
 import { Canvas, type CanvasApi } from "@/components/report/canvas/Canvas";
@@ -553,7 +554,7 @@ export function ReportEditing({
         ? `New table with ${columns.map(label).join(", ")}`
         : type === "text" || type === "image"
           ? `New ${type} block: set it up in Properties`
-          : `New ${BLOCK_TYPE_LABEL[type].toLowerCase()}: drag fields onto it`,
+          : `New ${blockTypeNoun(type)}: drag fields onto it`,
     );
     return id;
   };
@@ -850,6 +851,8 @@ export function ReportEditing({
         })),
       });
     }
+    // A KPI has no Turn into (kpi-tiles).
+    if (block.type === "kpi") return;
     sections.push({
       heading: "Turn into",
       items: [
@@ -1020,6 +1023,14 @@ export function ReportEditing({
               run: () => insert("crosstab"),
               keywords: "new block pivot",
             },
+            {
+              id: "insert.kpi",
+              label: "KPI",
+              icon: Gauge,
+              disabled: limit,
+              run: () => insert("kpi"),
+              keywords: "new block tile headline number metric target",
+            },
           ],
         },
         {
@@ -1174,7 +1185,7 @@ export function ReportEditing({
             id: `ctx.${sel.type}`,
             label: `${BLOCK_TYPE_LABEL[sel.type]} tools`,
             groups: [
-              ...(isDataBlock(sel) ? [turnGroup(sel)] : []),
+              ...(isDataBlock(sel) && sel.type !== "kpi" ? [turnGroup(sel)] : []),
               {
                 label: "Arrange",
                 commands: [

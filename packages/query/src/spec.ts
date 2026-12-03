@@ -28,7 +28,7 @@ import {
   OP_ARITY,
   type Problem,
   parseMeasureRef,
-  parsePeriod,
+  parseQueryPeriod,
   type QuerySpec,
   refKey,
   type TableRef,
@@ -560,7 +560,7 @@ export function resolve(
         );
         continue;
       }
-      if (!parsePeriod(f.values[0])) {
+      if (!parseQueryPeriod(f.values[0])) {
         add(
           "filter_value",
           `${JSON.stringify(f.values[0])} is not a period for "${label}"`,

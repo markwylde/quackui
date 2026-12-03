@@ -39,7 +39,7 @@ const columnOf = (result: QueryResult, field: string) =>
 const valueAt = (result: QueryResult, row: ResultValue[], at: number): ResultValue =>
   result.columns[at]?.masked ? MASK : (row[at] ?? null);
 
-/** Every section value in the main results of a tab's blocks, in section order, empty last. */
+/** Every section value in the given results of a tab's blocks, in section order, empty last. */
 export function sectionValues(
   section: TabSection,
   mains: Iterable<QueryResult | undefined>,
@@ -61,7 +61,8 @@ export function sectionValues(
 }
 
 /** Whether a block itself shows a field, so its sections keep that column. */
-const showsField = (block: DataBlock, field: string) => blockFields(block).includes(field);
+const showsField = (block: DataBlock, field: string) =>
+  block.type !== "kpi" && blockFields(block).includes(field);
 
 /** Rows by section value of one result; the partition column goes unless the block shows it. */
 function splitResult(
@@ -144,9 +145,10 @@ export function tabSections(
   blocks: { block: DataBlock; results?: PartResults; omitted?: boolean }[],
   cap = MAX_SECTIONS,
 ): TabSections {
+  // A KPI's earlier period can hold values its current one lacks (kpi-tiles).
   const all = sectionValues(
     section,
-    blocks.map((b) => b.results?.main),
+    blocks.flatMap((b) => [b.results?.main, b.results?.comparison]),
   );
   const splitters = new Map(
     blocks.flatMap((b) =>

@@ -10,6 +10,7 @@ import {
   type QuerySpec,
   type ReportDefinition,
   type Sort,
+  shiftedToken,
 } from "@quackui/shared";
 import { chartRoleFields, chartRoleProblems } from "./chart-roles.ts";
 import { applyDrill, type DrillState, drillFilters } from "./drill.ts";
@@ -28,10 +29,18 @@ export type BlockSpecs = {
   rowTotals?: QuerySpec;
   colTotals?: QuerySpec;
   grand?: QuerySpec;
+  /** A KPI's value over the earlier period (kpi-tiles D2). */
+  comparison?: QuerySpec;
 };
 
 export type BlockQueries =
-  | { kind: "ready"; block: DataBlock; specs: BlockSpecs }
+  | {
+      kind: "ready";
+      block: DataBlock;
+      specs: BlockSpecs;
+      /** Why a KPI shows no comparison although it asks for one. */
+      comparisonProblem?: string;
+    }
   | { kind: "incomplete"; block: DataBlock; needs: string[] }
   | { kind: "waiting"; block: DataBlock; prompts: string[] }
   | { kind: "invalid"; block: DataBlock; message: string };
@@ -123,12 +132,13 @@ export function blockQueries(
     measures: string[],
     sort: Sort[],
     limit?: number,
+    only: Filter[] = filters,
   ): QuerySpec =>
     withCalculations(
       {
         dimensions,
         measures,
-        filters,
+        filters: only,
         sort,
         ...(limit !== undefined ? { limit } : {}),
         ...(partition ? { partition } : {}),
@@ -197,5 +207,59 @@ export function blockQueries(
         specs.grand = spec([], block.measures, []);
       return { kind: "ready", block, specs };
     }
+    case "kpi":
+      return kpiQueries(block, filters, spec);
   }
+}
+
+type SpecFn = (
+  dimensions: string[],
+  measures: string[],
+  sort: Sort[],
+  limit?: number,
+  only?: Filter[],
+) => QuerySpec;
+
+/**
+ * A KPI's specs: its value (and target measure) over the current period, and its value over the
+ * earlier period, with every period filter on the comparison field shifted back (kpi-tiles D2).
+ */
+function kpiQueries(
+  block: Extract<DataBlock, { type: "kpi" }>,
+  filters: Filter[],
+  spec: SpecFn,
+): BlockQueries {
+  const measure = block.measure as string;
+  const target = block.target?.kind === "measure" ? [block.target.field] : [];
+  const cmp = block.comparison;
+  const current: Filter[] = cmp?.period
+    ? [...filters, { field: cmp.field, op: "in_period", values: [cmp.period] }]
+    : filters;
+  if (current.length > MAX_QUERY_FILTERS)
+    return {
+      kind: "invalid",
+      block,
+      message: `This block would need ${current.length} filters; the limit is ${MAX_QUERY_FILTERS}`,
+    };
+  const specs: BlockSpecs = {
+    main: spec([], [...new Set([measure, ...target])], [], undefined, current),
+  };
+  if (!cmp) return { kind: "ready", block, specs };
+  const shift = cmp.against === "year" ? "yearago" : "prior";
+  let shifted = 0;
+  const earlier = current.map((f): Filter => {
+    if (f.field !== cmp.field || f.op !== "in_period" || typeof f.values?.[0] !== "string")
+      return f;
+    shifted++;
+    return { ...f, values: [shiftedToken(f.values[0], shift)] };
+  });
+  if (!shifted)
+    return {
+      kind: "ready",
+      block,
+      specs,
+      comparisonProblem: "needs a period",
+    };
+  specs.comparison = spec([], [measure], [], undefined, earlier);
+  return { kind: "ready", block, specs };
 }

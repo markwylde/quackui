@@ -35,6 +35,7 @@ import { CrosstabView } from "./CrosstabView";
 import { Chart } from "./charts/Chart";
 import type { ChartSlotMemory } from "./charts/chartPalette";
 import { TemplateChart } from "./charts/TemplateChart";
+import { KpiView } from "./KpiView";
 import { describeError, type SpecName } from "./results";
 import { type DrillHandler, TableView } from "./TableView";
 
@@ -43,9 +44,14 @@ export const BLOCK_TYPE_LABEL: Record<BlockType, string> = {
   table: "Table",
   chart: "Chart",
   crosstab: "Crosstab",
+  kpi: "KPI",
   text: "Text",
   image: "Image",
 };
+
+/** A block type in running text: "table", "chart", but "KPI". */
+export const blockTypeNoun = (type: BlockType): string =>
+  type === "kpi" ? "KPI" : BLOCK_TYPE_LABEL[type].toLowerCase();
 
 /** What a text or image block without a title is called: its first words or its description. */
 function contentTitle(block: ContentBlock): string {
@@ -69,10 +75,14 @@ export function blockTitle(block: Block, label: (id: string) => string): string 
       ? tableFields(block)
       : block.type === "chart"
         ? [...block.measures, ...(block.category ? [block.category] : [])]
-        : [...block.measures, ...block.rows];
+        : block.type === "kpi"
+          ? block.measure
+            ? [block.measure]
+            : []
+          : [...block.measures, ...block.rows];
   return fields.length
     ? fields.slice(0, 3).map(label).join(", ")
-    : `New ${BLOCK_TYPE_LABEL[block.type].toLowerCase()}`;
+    : `New ${blockTypeNoun(block.type)}`;
 }
 
 /** The heading shown over a block: none over text and images without a title of their own. */
@@ -143,15 +153,15 @@ export function BlockLoadView({
     if (slotMemory.current?.template !== template) slotMemory.current = undefined;
   }, [template]);
 
-  const { main, rowTotals, colTotals, grand } = r.results;
+  const { main, rowTotals, colTotals, grand, comparison } = r.results;
   const value = section?.value ?? null;
   const sections = section?.sections;
   const blockResults = useMemo(() => {
     if (!main) return null;
-    if (!sections) return { main, rowTotals, colTotals, grand };
+    if (!sections) return { main, rowTotals, colTotals, grand, comparison };
     const part = sections.results(block.id, value);
     return part?.main ? { ...part, main: part.main } : null;
-  }, [main, rowTotals, colTotals, grand, sections, block.id, value]);
+  }, [main, rowTotals, colTotals, grand, comparison, sections, block.id, value]);
   const scale = useMemo(() => sections?.scale(block.id), [sections, block.id]);
   const drillHandler: DrillHandler | undefined = useMemo(
     () =>
@@ -169,7 +179,7 @@ export function BlockLoadView({
     return (
       <Note>
         {mode === "builder"
-          ? `Drag fields here: this ${BLOCK_TYPE_LABEL[block.type].toLowerCase()} still needs ${q.needs.join(" and ")}.`
+          ? `Drag fields here: this ${blockTypeNoun(block.type)} still needs ${q.needs.join(" and ")}.`
           : "Not set up yet."}
       </Note>
     );
@@ -233,9 +243,17 @@ export function BlockLoadView({
       edit={edit}
       slotMemory={slotMemory}
       scale={scale}
+      note={kpiNote(q, label)}
       live
     />
   );
+}
+
+/** Why a KPI shows no comparison, from its queries. */
+export function kpiNote(q: BlockLoad["q"], label: (id: string) => string): string | undefined {
+  if (q.kind !== "ready" || !q.comparisonProblem || q.block.type !== "kpi" || !q.block.comparison)
+    return undefined;
+  return `The comparison needs a period on ${label(q.block.comparison.field)}.`;
 }
 
 /** Whether a block has data to show in sections, rather than a reason it can't. */
@@ -265,6 +283,7 @@ export const BlockResultView = memo(function BlockResultView({
   edit,
   slotMemory,
   scale,
+  note,
   live = false,
 }: {
   block: DataBlock;
@@ -277,6 +296,8 @@ export const BlockResultView = memo(function BlockResultView({
   slotMemory?: ChartSlotMemory;
   /** In a section: the block's rows across all sections, which set its colour scales' ends. */
   scale?: QueryResult;
+  /** A KPI's note on its comparison. */
+  note?: string;
   live?: boolean;
 }) {
   const results = useMemo(
@@ -393,6 +414,8 @@ export const BlockResultView = memo(function BlockResultView({
         editing={!!edit}
       />
     );
+  } else if (effective.type === "kpi") {
+    body = <KpiView block={effective} results={results} label={label} note={note} />;
   } else if (effective.type === "crosstab" && grid) {
     incomplete = grid.incomplete;
     body = (

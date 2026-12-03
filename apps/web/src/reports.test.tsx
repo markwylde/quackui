@@ -297,6 +297,7 @@ describe("Reports list", () => {
         "reportContent",
         "caseInsensitiveFilters",
         "valueFormats",
+        "kpiTiles",
       ],
       definition: {
         filters: [],

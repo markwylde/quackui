@@ -9,6 +9,7 @@ import {
   defaultChartConfig,
   type Filter,
   isLegacyChartType,
+  type KpiBlock,
   type ValueFormat,
 } from "@quackui/shared";
 import { chartRoleSlots, dropChartRole } from "./chart-edit.ts";
@@ -17,7 +18,9 @@ import { formattedFields, withMeasureFormats } from "./conditional.ts";
 import { type FieldInfo, tableFields } from "./fields.ts";
 import { blockFieldFormat } from "./format.ts";
 
-export type TurnTarget = { type: DataBlockType; chart?: ChartTemplateId };
+/** What a block can turn into: never a KPI (kpi-tiles). */
+export type TurnTarget = { type: Exclude<DataBlockType, "kpi">; chart?: ChartTemplateId };
+type Turned = Exclude<DataBlock, KpiBlock>;
 
 const commonOptions = new Set([
   "color",
@@ -56,6 +59,8 @@ function sourceOrder(block: DataBlock): string[] {
       return tableFields(block);
     case "crosstab":
       return [...block.rows, ...block.columns, ...block.measures];
+    case "kpi":
+      return block.measure ? [block.measure] : [];
     case "chart":
       return [
         ...new Set(
@@ -88,9 +93,11 @@ export function turnInto(
   const base = { id: block.id, title: block.title, tabId: block.tabId, layout: block.layout };
   // A table turned crosstab (or back) keeps its header setting.
   const headers =
-    block.type !== "chart" && block.fixedHeaders === false ? { fixedHeaders: false } : {};
+    (block.type === "table" || block.type === "crosstab") && block.fixedHeaders === false
+      ? { fixedHeaders: false }
+      : {};
   const formats = new Map(formattedFields(block).map((f) => [f.field, f.conditional]));
-  let next: DataBlock;
+  let next: Turned;
   if (to.type === "table") {
     next = {
       ...base,
@@ -249,16 +256,20 @@ export function turnInto(
   } else if (block.type === "crosstab" && next.type === "table") {
     next.limit = DEFAULT_TABLE_LIMIT;
   }
-  if (block.type !== "chart" && next.type !== "chart" && block.pageSize !== undefined)
+  if (
+    (block.type === "table" || block.type === "crosstab") &&
+    next.type !== "chart" &&
+    block.pageSize !== undefined
+  )
     next.pageSize = block.pageSize;
   return { block: next, dropped };
 }
 
 /** The block with these fields' value formats: table column formats, else field formats. */
 function withValueFormats(
-  block: DataBlock,
+  block: Turned,
   formats: readonly (readonly [string, ValueFormat])[],
-): DataBlock {
+): Turned {
   if (!formats.length) return block;
   const byField = new Map(formats);
   if (block.type === "table")

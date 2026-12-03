@@ -64,6 +64,9 @@ import {
   type ImageBlock,
   isDataBlock,
   isLegacyChartType,
+  KPI_BETTER,
+  KpiComparisonSchema,
+  KpiTargetSchema,
   MAX_BLOCK_FIELDS,
   MAX_COLUMN_WIDTH,
   MAX_IMAGE_ALT,
@@ -117,6 +120,7 @@ import {
   fieldResults,
   formattingNotes,
   formulaLanguageNotes,
+  kpiNotes,
   layoutNotes,
   pendingResult,
   periodNotes,
@@ -565,6 +569,7 @@ for (const [id, type] of [
   ["tables.add", "table"],
   ["charts.add", "chart"],
   ["crosstabs.add", "crosstab"],
+  ["kpis.add", "kpi"],
 ] as const) {
   define(
     id,
@@ -573,11 +578,11 @@ for (const [id, type] of [
       template: z.enum(CHART_TEMPLATE_IDS).optional(),
       tabId: tabParam,
     }),
-    `Add a ${type} to a report`,
+    `Add a ${type === "kpi" ? "KPI" : type} to a report`,
     {
       description: "Committed block ID",
       schema: blockIdResult,
-      notes: [...documentNotes, ...fieldNotes],
+      notes: [...documentNotes, ...fieldNotes, ...(type === "kpi" ? kpiNotes : [])],
       relatedCommands: ["reports.fields", "reports.inspectDraft", "blocks.setGeometry"],
     },
     "Makes one undoable draft edit. Use reports.fields to discover table columns.",
@@ -589,7 +594,7 @@ for (const [id, type] of [
       if (fieldIds?.length && type !== "table")
         throw new CommandError(
           "invalid_input",
-          "Use blocks.setFields for chart and crosstab zones.",
+          "Use blocks.setFields for chart, crosstab and KPI zones.",
         );
       validateFields(context, fieldIds ?? []);
       if (new Set(fieldIds ?? []).size !== fieldIds?.length && fieldIds)
@@ -1010,6 +1015,8 @@ define(
   (context, input) => {
     target(context, input.docId);
     const original = findData(context.draft.def, input.blockId);
+    if (original.type === "kpi")
+      throw new CommandError("invalid_input", "A KPI can't be turned into another block type.");
     const to =
       input.type === "table" || input.type === "crosstab"
         ? ({ type: input.type } as const)
@@ -1031,6 +1038,7 @@ const slots = z.strictObject({
   measures: fieldIds.optional(),
   category: z.string().nullable().optional(),
   series: z.string().nullable().optional(),
+  measure: z.string().nullable().optional().describe("A KPI's one measure"),
   bindings: z.partialRecord(z.enum(CHART_ROLE_IDS), fieldIds).optional(),
 });
 define(
@@ -1117,7 +1125,9 @@ define(
         ? ["columns"]
         : original.type === "chart"
           ? ["category", "series", "measures"]
-          : ["rows", "columns", "measures"];
+          : original.type === "kpi"
+            ? ["measure"]
+            : ["rows", "columns", "measures"];
     if (Object.keys(input.fields).some((key) => !allowed.includes(key)))
       throw new CommandError("invalid_input", "These field zones are unavailable on the block.");
     const next = DataBlockSchema.parse({
@@ -1139,7 +1149,15 @@ define(
     validateFields(context, ids);
     if (new Set(ids).size !== ids.length)
       throw new CommandError("invalid_input", "A field is repeated.");
-    for (const id of next.type === "table" ? [] : next.measures) {
+    const measureIds =
+      next.type === "table"
+        ? []
+        : next.type === "kpi"
+          ? next.measure
+            ? [next.measure]
+            : []
+          : next.measures;
+    for (const id of measureIds) {
       if (context.fields.get(id)?.role !== "measure")
         throw new CommandError("invalid_field", "Use measure IDs in the measures zone.");
     }
@@ -1241,18 +1259,34 @@ define(
         .optional(),
       fixedHeaders: z.boolean().optional(),
       filters: z.array(FilterSchema).optional(),
+      target: KpiTargetSchema.nullable()
+        .optional()
+        .describe("KPI: a number or a measure; null removes it"),
+      comparison: KpiComparisonSchema.nullable()
+        .optional()
+        .describe(
+          'KPI: { field, period?, against: "period" | "year" }; every period filter on field is shifted back. null removes it',
+        ),
+      better: z
+        .enum(KPI_BETTER)
+        .nullable()
+        .optional()
+        .describe("KPI: which way is good; null is higher"),
     }),
   }),
   "Configure block properties",
-  reportBlockResult,
-  'Updates title, max rows, rows per page (a number or "all"), totals, fixed headers or filters',
+  { ...reportBlockResult, notes: [...fieldNotes, ...kpiNotes] },
+  'Updates title, max rows, rows per page (a number or "all"), totals, fixed headers, filters, or a KPI\'s target, comparison and better direction',
   { ...example, properties: { title: "Sales by region" } },
   (context, input) => {
     target(context, input.docId);
-    return replace(
-      context,
-      DataBlockSchema.parse({ ...findData(context.draft.def, input.blockId), ...input.properties }),
-    );
+    const original = findData(context.draft.def, input.blockId);
+    const kpiKeys = ["target", "comparison", "better"] as const;
+    if (original.type !== "kpi" && kpiKeys.some((k) => input.properties[k] !== undefined))
+      throw new CommandError("invalid_input", "Target, comparison and better are KPI settings.");
+    const merged: Record<string, unknown> = { ...original, ...input.properties };
+    for (const k of kpiKeys) if (merged[k] === null) delete merged[k];
+    return replace(context, DataBlockSchema.parse(merged));
   },
 );
 define(
@@ -1380,9 +1414,14 @@ function formattable(context: Editor, input: z.output<typeof tableField>) {
   const shown =
     selected.type === "table"
       ? selected.columns.some(({ field }) => field === input.fieldId)
-      : selected.type === "crosstab" && selected.measures.includes(input.fieldId);
+      : selected.type === "kpi"
+        ? selected.measure === input.fieldId
+        : selected.type === "crosstab" && selected.measures.includes(input.fieldId);
   if (!shown)
-    throw new CommandError("not_found", "Name a table column or a crosstab measure of this block.");
+    throw new CommandError(
+      "not_found",
+      "Name a table column, a crosstab measure or a KPI's measure of this block.",
+    );
   return { selected, current: conditionalOf(selected, input.fieldId) ?? { rules: [] } };
 }
 
@@ -1491,7 +1530,9 @@ define(
   "Replaces the colour scale as one undoable edit; null removes it",
   { ...fieldExample, scale: { scheme: "red-green" } },
   (context, input) => {
-    const { current } = formattable(context, input);
+    const { selected, current } = formattable(context, input);
+    if (selected.type === "kpi" && input.scale)
+      throw new CommandError("invalid_input", "A KPI's one value has no colour scale.");
     const { scale: _old, ...rest } = current;
     return format(context, input, input.scale ? { ...rest, scale: input.scale } : rest);
   },

@@ -220,7 +220,14 @@ export function tableFields(block: TableBlock): string[] {
   return block.columns.map((c) => c.field);
 }
 
-export type Zone = "columns" | "category" | "series" | "measures" | "rows" | "crossColumns";
+export type Zone =
+  | "columns"
+  | "category"
+  | "series"
+  | "measures"
+  | "rows"
+  | "crossColumns"
+  | "value";
 
 /** The fields a block shows, by zone, in display order. */
 export function blockZones(block: DataBlock): { zone: Zone; ids: string[] }[] {
@@ -239,12 +246,21 @@ export function blockZones(block: DataBlock): { zone: Zone; ids: string[] }[] {
         { zone: "crossColumns", ids: block.columns },
         { zone: "measures", ids: block.measures },
       ];
+    case "kpi":
+      return [{ zone: "value", ids: block.measure ? [block.measure] : [] }];
   }
 }
 
+/** Every field a block uses: what it shows, and a KPI's target measure and comparison field. */
 export function blockFields(block: DataBlock): string[] {
   if (block.type === "chart" && !isLegacyChartType(block.chart))
     return CHART_TEMPLATES[block.chart].roles.flatMap((role) => chartRoleFields(block, role.id));
+  if (block.type === "kpi")
+    return [
+      ...(block.measure ? [block.measure] : []),
+      ...(block.target?.kind === "measure" ? [block.target.field] : []),
+      ...(block.comparison ? [block.comparison.field] : []),
+    ];
   return blockZones(block).flatMap((z) => z.ids);
 }
 
@@ -256,6 +272,7 @@ export const ZONE_ROLE: Record<Zone, "dimension" | "measure" | "any"> = {
   measures: "measure",
   rows: "dimension",
   crossColumns: "dimension",
+  value: "measure",
 };
 
 export const ZONE_LABEL: Record<Zone, string> = {
@@ -265,6 +282,7 @@ export const ZONE_LABEL: Record<Zone, string> = {
   measures: "Values",
   rows: "Rows",
   crossColumns: "Columns",
+  value: "Value",
 };
 
 /** What a block still needs before it can run; empty when ready. */
@@ -283,5 +301,7 @@ export function readiness(block: DataBlock): string[] {
         ...(block.rows.length ? [] : ["a row"]),
         ...(block.measures.length ? [] : ["a value"]),
       ];
+    case "kpi":
+      return block.measure ? [] : ["a measure"];
   }
 }

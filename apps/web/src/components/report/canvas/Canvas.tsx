@@ -66,6 +66,7 @@ import {
   BlockBody,
   BlockLoadView,
   blockTitle,
+  blockTypeNoun,
   type InSection,
 } from "../BlockView";
 import type { BlockLoad } from "../blockViews";
@@ -1001,7 +1002,7 @@ function BlockFrame({
         tabIndex={0}
         role="group"
         aria-roledescription="report block"
-        aria-label={`${title} (${BLOCK_TYPE_LABEL[block.type].toLowerCase()})`}
+        aria-label={`${title} (${blockTypeNoun(block.type)})`}
         onFocus={(e) => e.target === e.currentTarget && !selected && api.select(block.id)}
         onPointerDown={(e) => {
           if (e.button === 0 && !selected) api.select(block.id);
