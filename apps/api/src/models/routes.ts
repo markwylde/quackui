@@ -262,6 +262,8 @@ type BindingRow = {
   source_id: string;
   saved_fp: string;
   source_name: string;
+  source_location: "data" | "uploads";
+  source_path: string;
   source_status: string;
   current_fp: string | null;
 };
@@ -285,6 +287,8 @@ const versionSources = (bindings: BindingRow[]): VersionSource[] =>
     sourceId: b.source_id,
     sourceName: b.source_name,
     fingerprint: b.saved_fp,
+    sourceLocation: b.source_location,
+    sourcePath: b.source_path,
   }));
 
 function summary(m: ModelRow, bindings: BindingRow[]): ModelSummary {
@@ -302,7 +306,7 @@ function summary(m: ModelRow, bindings: BindingRow[]): ModelSummary {
 }
 
 async function bindingsFor(q: Tx, modelId: string, version: number): Promise<BindingRow[]> {
-  return q`SELECT v.model_id, v.alias, v.source_id, v.fingerprint AS saved_fp, s.name AS source_name,
+  return q`SELECT v.model_id, v.alias, v.source_id, v.fingerprint AS saved_fp, s.name AS source_name, s.location::text AS source_location, s.relative_path AS source_path,
                   s.status::text AS source_status, s.fingerprint AS current_fp
            FROM model_version_sources v JOIN sources s ON s.id = v.source_id
            WHERE v.model_id = ${modelId} AND v.version = ${version} ORDER BY v.alias`;
@@ -451,7 +455,7 @@ export function modelRoutes(handler: Handler) {
           SELECT m.* ${grantCount(sql, a)} FROM models m
           WHERE m.id IN (${usableModels(sql, a)}) ORDER BY m.name`;
         const bindings: BindingRow[] = await sql`
-          SELECT v.model_id, v.alias, v.source_id, v.fingerprint AS saved_fp, s.name AS source_name,
+          SELECT v.model_id, v.alias, v.source_id, v.fingerprint AS saved_fp, s.name AS source_name, s.location::text AS source_location, s.relative_path AS source_path,
                  s.status::text AS source_status, s.fingerprint AS current_fp
           FROM models m JOIN model_version_sources v ON v.model_id = m.id AND v.version = m.current_version
           JOIN sources s ON s.id = v.source_id ORDER BY v.alias`;

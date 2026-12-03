@@ -1,6 +1,6 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
-import { ADMIN, ADMIN_NEW_PASSWORD, fileList, openFile, signIn } from "./helpers";
+import { ADMIN, ADMIN_NEW_PASSWORD, fileList, openFile, qat, signIn, statusBar } from "./helpers";
 
 // Runs last: it adds a file in nested directories of the data folder.
 const row = (page: Page, name: string) =>
@@ -75,4 +75,45 @@ test("New › Model lists its sources under folders", async ({ page }) => {
   await expect(picker.getByRole("checkbox", { name: "be_web.duckdb" })).toBeVisible();
   await picker.scrollIntoViewIfNeeded();
   await shots(page, "source-picker-new-model");
+});
+
+test("the report editor's fields sit under their sources' folders", async ({ page }) => {
+  await signIn(page, ADMIN.email, ADMIN_NEW_PASSWORD);
+  await openFile(page, "New");
+  await page.locator("#new-model-name").fill("Lake");
+  await page.getByLabel("retail.duckdb", { exact: true }).check();
+  await page.getByLabel("be_web.duckdb", { exact: true }).check();
+  await page.getByRole("button", { name: "Draft model" }).click();
+  await expect(page).toHaveURL(/\/models\/new\/[0-9a-f-]+$/);
+  const save = qat(page).getByRole("button", { name: "Save model" });
+  const toCheck = statusBar(page).getByRole("button", { name: /\d+ to check/ });
+  const looksRight = page
+    .getByRole("group", { name: "Review" })
+    .getByRole("button", { name: "Looks right", exact: true });
+  await expect(toCheck.or(statusBar(page).getByText("Everything checked"))).toBeVisible();
+  for (let i = 0; i < 200 && (await toCheck.count()) > 0; i++) {
+    await page.keyboard.press("F8");
+    await expect(page.getByRole("row", { selected: true })).toBeVisible();
+    await looksRight.click();
+  }
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page).toHaveURL(/\/models\/[0-9a-f-]+$/);
+
+  // The model's own Fields pane nests tables under their files' directories.
+  const modelFields = page.getByRole("list", { name: "Fields" });
+  for (const dir of ["lake/", "silver/", "country=BE/", "samples/"])
+    await expect(modelFields.getByRole("button", { name: dir, exact: true })).toBeVisible();
+
+  // So does the report editor's.
+  await openFile(page, "New");
+  const report = page.getByRole("region", { name: "Report" });
+  await report.getByLabel("Model", { exact: true }).selectOption({ label: "Lake (v1)" });
+  await report.getByLabel("Name", { exact: true }).fill("Lake fields");
+  await report.getByRole("button", { name: "Create report" }).click();
+  await expect(page).toHaveURL(/\/reports\/[0-9a-f-]+\/edit$/);
+  const fields = page.getByRole("list", { name: "Fields" });
+  for (const dir of ["lake/", "silver/", "country=BE/", "samples/"])
+    await expect(fields.getByRole("button", { name: dir, exact: true })).toBeVisible();
+  await shots(page, "report-editor-field-folders");
 });
