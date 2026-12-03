@@ -330,7 +330,12 @@ test("a masked measure is never evaluated, and masked dimensions stay masked in 
 });
 
 describe("KPI alerts (kpi-tiles)", () => {
-  const kpi = { id: "b", type: "kpi", measure: "m:qty", layout: { x: 0, y: 0, w: 280, h: 160 } };
+  const kpi: BlockLayoutInput = {
+    id: "b",
+    type: "kpi",
+    measure: "m:qty",
+    layout: { x: 0, y: 0, w: 280, h: 160 },
+  };
   test("watch the value; an empty value meets no condition; masked is not evaluated", () => {
     const lt = { op: "lt" as const, values: [1000] };
     expect(run(kpi, main([qty], [[900]]), lt).outcome).toBe("true");
