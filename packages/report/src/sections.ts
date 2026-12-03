@@ -148,7 +148,12 @@ export function tabSections(
   // A KPI's earlier period can hold values its current one lacks (kpi-tiles).
   const all = sectionValues(
     section,
-    blocks.flatMap((b) => [b.results?.main, b.results?.comparison]),
+    blocks.flatMap((b) => [
+      b.results?.main,
+      b.block.type === "kpi" && b.block.comparison?.field === section.field
+        ? undefined
+        : b.results?.comparison,
+    ]),
   );
   const splitters = new Map(
     blocks.flatMap((b) =>

@@ -241,11 +241,13 @@ function kpiQueries(
       block,
       message: `This block would need ${current.length} filters; the limit is ${MAX_QUERY_FILTERS}`,
     };
-  const specs: BlockSpecs = {
-    main: spec([], [...new Set([measure, ...target])], [], undefined, current),
-  };
+  const measures = [...new Set([measure, ...target])];
+  const specs: BlockSpecs = { main: spec([], measures, [], undefined, current) };
   if (!cmp) return { kind: "ready", block, specs };
   const shift = cmp.against === "year" ? "yearago" : "prior";
+  // A fixed date filter (between, on or after…) on the field can't move back with the period.
+  if (current.some((f) => f.field === cmp.field && f.op !== "in_period"))
+    return { kind: "ready", block, specs, comparisonProblem: "can't shift a fixed date filter" };
   let shifted = 0;
   const earlier = current.map((f): Filter => {
     if (f.field !== cmp.field || f.op !== "in_period" || typeof f.values?.[0] !== "string")
@@ -260,6 +262,6 @@ function kpiQueries(
       specs,
       comparisonProblem: "needs a period",
     };
-  specs.comparison = spec([], [measure], [], undefined, earlier);
+  specs.comparison = spec([], measures, [], undefined, earlier);
   return { kind: "ready", block, specs };
 }

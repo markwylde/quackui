@@ -65,6 +65,7 @@ import {
   isDataBlock,
   isLegacyChartType,
   KPI_BETTER,
+  type KpiBlock,
   KpiComparisonSchema,
   KpiTargetSchema,
   MAX_BLOCK_FIELDS,
@@ -1130,8 +1131,14 @@ define(
             : ["rows", "columns", "measures"];
     if (Object.keys(input.fields).some((key) => !allowed.includes(key)))
       throw new CommandError("invalid_input", "These field zones are unavailable on the block.");
+    // A new KPI measure doesn't keep the old one's format and rules, as on the canvas.
+    const { format: _f, conditional: _c, ...kpiRest } = original as KpiBlock;
+    const base =
+      original.type === "kpi" && "measure" in fields && fields.measure !== original.measure
+        ? kpiRest
+        : original;
     const next = DataBlockSchema.parse({
-      ...original,
+      ...base,
       ...fields,
       ...(columns
         ? {
@@ -1286,7 +1293,20 @@ define(
       throw new CommandError("invalid_input", "Target, comparison and better are KPI settings.");
     const merged: Record<string, unknown> = { ...original, ...input.properties };
     for (const k of kpiKeys) if (merged[k] === null) delete merged[k];
-    return replace(context, DataBlockSchema.parse(merged));
+    const next = DataBlockSchema.parse(merged);
+    if (next.type === "kpi") {
+      const targetField = next.target?.kind === "measure" ? next.target.field : undefined;
+      validateFields(
+        context,
+        [targetField, next.comparison?.field].filter((f) => f !== undefined),
+      );
+      if (targetField && context.fields.get(targetField)?.role !== "measure")
+        throw new CommandError("invalid_input", "A KPI target is a number or a measure.");
+      const date = next.comparison && context.fields.get(next.comparison.field);
+      if (date && (date.role !== "dimension" || date.kind !== "date"))
+        throw new CommandError("invalid_input", "A KPI compares on a date dimension.");
+    }
+    return replace(context, next);
   },
 );
 define(

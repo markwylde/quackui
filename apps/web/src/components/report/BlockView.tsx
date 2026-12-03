@@ -253,7 +253,9 @@ export function BlockLoadView({
 export function kpiNote(q: BlockLoad["q"], label: (id: string) => string): string | undefined {
   if (q.kind !== "ready" || !q.comparisonProblem || q.block.type !== "kpi" || !q.block.comparison)
     return undefined;
-  return `The comparison needs a period on ${label(q.block.comparison.field)}.`;
+  return q.comparisonProblem === "needs a period"
+    ? `The comparison needs a period on ${label(q.block.comparison.field)}.`
+    : `The comparison can't move a fixed date filter on ${label(q.block.comparison.field)} back; use a period.`;
 }
 
 /** Whether a block has data to show in sections, rather than a reason it can't. */

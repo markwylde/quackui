@@ -91,6 +91,14 @@ A KPI block SHALL optionally compare with an earlier period: a date dimension, a
 - **WHEN** a KPI compares on Order date but no period applies to Order date
 - **THEN** the block shows that the comparison needs a period on Order date and shows no comparison
 
+#### Scenario: Fixed date filter
+- **WHEN** a report filter on Order date is "between 2026-03-01 and 2026-03-31" (not a period) and a KPI compares on Order date
+- **THEN** the block shows that the comparison can't move that filter back and shows no comparison
+
+#### Scenario: Sectioned by the comparison date
+- **WHEN** a tab is sectioned by Order date and holds a KPI comparing on Order date
+- **THEN** sections come from the current period's dates only
+
 #### Scenario: Other filters still apply
 - **WHEN** the report has a Region = North filter and the KPI compares with the period before
 - **THEN** both the value and the comparison are for North only

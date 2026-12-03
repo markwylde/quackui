@@ -24,6 +24,7 @@ export type KpiValues = {
   change?: number | null;
   /** Change as a fraction of the earlier value. */
   changePct?: number | null;
+  /** Absent when the change is unknown. */
   direction?: KpiDirection;
   tone?: KpiTone;
 };
@@ -79,10 +80,12 @@ export function kpiValues(
     const change = current === null || before === null ? null : current - before;
     out.change = change;
     out.changePct = change === null ? null : ratio(change, Math.abs(before as number));
-    out.direction = change === null || change === 0 ? "flat" : change > 0 ? "up" : "down";
-    const good = block.better === "lower" ? "down" : "up";
-    out.tone =
-      out.direction === "flat" ? "neutral" : out.direction === good ? "positive" : "negative";
+    if (change !== null) {
+      out.direction = change === 0 ? "flat" : change > 0 ? "up" : "down";
+      const good = block.better === "lower" ? "down" : "up";
+      out.tone =
+        out.direction === "flat" ? "neutral" : out.direction === good ? "positive" : "negative";
+    }
   }
   return out;
 }

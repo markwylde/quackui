@@ -103,6 +103,10 @@ describe("KPI tile", () => {
     expect(document.querySelector("[data-kpi-target]")?.textContent).toContain("— of target");
     expect(document.querySelector("[data-kpi-change]")?.textContent).toContain("— (—)");
     expect(document.querySelector("[data-kpi-change]")?.textContent).toContain(": —");
+    expect(document.querySelector("[data-kpi-change]")?.textContent).toContain("Change unknown");
+    expect(document.querySelector("[data-kpi-change]")?.getAttribute("data-kpi-change")).toBe(
+      "unknown",
+    );
   });
 
   test("a masked measure and a comparison note", () => {
@@ -120,6 +124,18 @@ describe("KPI tile", () => {
     expect(document.querySelector("[data-kpi-value]")?.textContent).toBe(MASK);
     expect(document.querySelector("[data-kpi-change]")).toBeNull();
     expect(screen.getByText("The comparison needs a period on Order date.")).toBeTruthy();
+  });
+
+  test("a stored run without a comparison part says why instead of an empty change", () => {
+    render(
+      <KpiView
+        block={kpi({ comparison: { field: "d:day", against: "period" } })}
+        label={label}
+        results={{ main: result(["m:rev"], [5]) }}
+      />,
+    );
+    expect(document.querySelector("[data-kpi-change]")).toBeNull();
+    expect(screen.getByText("No comparison: it needs a period on Order date.")).toBeTruthy();
   });
 
   test("the first matching highlight rule styles the value", () => {

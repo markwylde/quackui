@@ -86,6 +86,31 @@ describe("KPI queries (kpi-tiles D2)", () => {
     if (none.kind === "ready") expect(none.specs.comparison).toBeUndefined();
   });
 
+  test("the comparison asks for the target too, so a block filter on it still holds", () => {
+    const k = kpi({
+      target: { kind: "measure", field: "m:cust" },
+      filters: [{ field: "m:cust", op: "gt", values: [0] }],
+      comparison: { field: "d:day", period: "this:month", against: "period" },
+    });
+    const q = blockQueries(k, report({ blocks: [k] }), model);
+    if (q.kind !== "ready") throw new Error(q.kind);
+    expect(q.specs.comparison?.measures).toEqual(["m:qty", "m:cust"]);
+  });
+
+  test("a fixed date filter on the comparison field can't be shifted", () => {
+    const k = kpi({ comparison: { field: "d:day", period: "this:month", against: "period" } });
+    const r = report({
+      filters: [{ id: "b", field: "d:day", op: "between", values: ["2026-03-01", "2026-03-31"] }],
+      blocks: [k],
+    });
+    const q = blockQueries(k, r, model);
+    expect(q).toMatchObject({
+      kind: "ready",
+      comparisonProblem: "can't shift a fixed date filter",
+    });
+    if (q.kind === "ready") expect(q.specs.comparison).toBeUndefined();
+  });
+
   test("a sectioned tab partitions both parts", () => {
     const k = kpi({ comparison: { field: "d:day", period: "this:month", against: "period" } });
     const r = report({
@@ -102,7 +127,10 @@ describe("KPI queries (kpi-tiles D2)", () => {
 describe("KPI values (kpi-tiles D4)", () => {
   const main = (value: unknown, target?: unknown) =>
     result(
-      [["m:qty", "measure"], ...(target === undefined ? [] : [["m:cust", "measure"] as [string, "measure"]])],
+      [
+        ["m:qty", "measure"],
+        ...(target === undefined ? [] : [["m:cust", "measure"] as [string, "measure"]]),
+      ],
       [[value as number, ...(target === undefined ? [] : [target as number])]],
     );
   const prev = (value: unknown) => result([["m:qty", "measure"]], [[value as number]]);
@@ -159,9 +187,18 @@ describe("KPI values (kpi-tiles D4)", () => {
         previous: null,
         change: null,
         changePct: null,
-        tone: "neutral",
       },
     );
+    // An unknown change has no direction: not "no change".
+    expect(
+      kpiValues(kpi({ comparison: cmp }), { main: main(5), comparison: empty }).direction,
+    ).toBeUndefined();
+    expect(
+      kpiValues(kpi({ comparison: cmp }), { main: main(5), comparison: prev(5) }),
+    ).toMatchObject({
+      direction: "flat",
+      tone: "neutral",
+    });
     expect(
       kpiValues(kpi({ comparison: cmp }), { main: main("7.5"), comparison: prev("2.5") }).change,
     ).toBe(5);
@@ -273,5 +310,23 @@ describe("KPI sections", () => {
     expect(b?.main?.rows).toEqual([]);
     expect(b?.comparison?.rows).toEqual([[3]]);
     expect(kpiValues(k, b ?? {})).toMatchObject({ value: null, previous: 3, change: null });
+  });
+
+  test("sectioned by the comparison field, earlier dates don't become sections", () => {
+    const k = kpi({ comparison: { field: "d:day", period: "this:month", against: "period" } });
+    const cols: Parameters<typeof result>[0] = [
+      ["d:day", "dimension", "date"],
+      ["m:qty", "measure"],
+    ];
+    const s = tabSections({ field: "d:day", dir: "asc" }, [
+      {
+        block: k,
+        results: {
+          main: result(cols, [["2026-03-01", 5]]),
+          comparison: result(cols, [["2026-02-01", 4]]),
+        },
+      },
+    ]);
+    expect(s.values).toEqual(["2026-03-01"]);
   });
 });

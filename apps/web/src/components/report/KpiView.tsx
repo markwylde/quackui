@@ -49,7 +49,7 @@ export function KpiView({
   block,
   results,
   label,
-  note,
+  note: given,
 }: {
   block: KpiBlock;
   results: { main: QueryResult; comparison?: QueryResult };
@@ -57,6 +57,12 @@ export function KpiView({
   /** Why there is no comparison although the KPI asks for one. */
   note?: string;
 }) {
+  // A stored run or a print has no query to ask: no comparison part means it couldn't run.
+  const note =
+    given ??
+    (block.comparison && !results.comparison
+      ? `No comparison: it needs a period on ${label(block.comparison.field)}.`
+      : undefined);
   const k: KpiValues = useMemo(() => kpiValues(block, results), [block, results]);
   const format = block.format ?? k.valueColumn?.format;
   const style = useMemo(() => {
@@ -67,7 +73,14 @@ export function KpiView({
   const value = text(k.value, format);
   const name = block.measure ? label(block.measure) : "";
   const targetFormat = block.target?.kind === "measure" ? k.targetColumn?.format : format;
-  const Arrow = k.direction === "up" ? ArrowUp : k.direction === "down" ? ArrowDown : Minus;
+  const Arrow =
+    k.direction === "up"
+      ? ArrowUp
+      : k.direction === "down"
+        ? ArrowDown
+        : k.direction === "flat"
+          ? Minus
+          : null;
   return (
     <div
       data-kpi={block.id}
@@ -76,6 +89,7 @@ export function KpiView({
       <p className="truncate text-xs font-medium tracking-wide text-stone-500 uppercase">{name}</p>
       <p
         data-kpi-value=""
+        data-part="kpiValue"
         {...cellProps(style)}
         style={cellColors(style)}
         className={cn(
@@ -94,15 +108,24 @@ export function KpiView({
       )}
       {block.comparison && !note && (
         <p
-          data-kpi-change={k.tone}
+          data-kpi-change={k.tone ?? "unknown"}
           className="flex min-w-0 items-center gap-1 text-sm tabular-nums"
         >
           <span
-            className={cn("flex items-center gap-0.5 font-medium", TONE_CLASS[k.tone ?? "neutral"])}
+            className={cn(
+              "flex shrink-0 items-center gap-0.5 font-medium whitespace-nowrap",
+              TONE_CLASS[k.tone ?? "neutral"],
+            )}
           >
-            <Arrow aria-hidden className="size-3.5" />
+            {Arrow && <Arrow aria-hidden className="size-3.5" />}
             <span className="sr-only">
-              {k.direction === "up" ? "Up" : k.direction === "down" ? "Down" : "No change"}
+              {k.direction === "up"
+                ? "Up"
+                : k.direction === "down"
+                  ? "Down"
+                  : k.direction === "flat"
+                    ? "No change"
+                    : "Change unknown"}
               {k.tone === "positive" ? ", good" : k.tone === "negative" ? ", bad" : ""}:{" "}
             </span>
             {k.change === null || k.change === undefined
