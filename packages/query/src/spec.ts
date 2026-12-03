@@ -15,6 +15,7 @@ import {
   type Aggregation,
   aggregationsFor,
   CALC_LIMITS,
+  CASE_OPS,
   type Calculation,
   type Dimension,
   dimensionMeasure,
@@ -39,7 +40,8 @@ export type Kind = "text" | "number" | "date" | "boolean";
 export type NormalisedSpec = {
   dimensions: string[];
   measures: string[];
-  filters: { field: string; op: Filter["op"]; values: FilterValue[] }[];
+  /** `ignoreCase` is present only when true, so false and absent share a canonical form. */
+  filters: { field: string; op: Filter["op"]; values: FilterValue[]; ignoreCase?: true }[];
   sort: { field: string; dir: "asc" | "desc" }[];
   /**
    * The dimension the result is broken by, always one of `dimensions` (added first when it wasn't
@@ -80,7 +82,12 @@ export function normalise(spec: QuerySpec, maxRows: number): NormalisedSpec {
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([, v]) => v);
     }
-    return { field: f.field, op: f.op, values };
+    return {
+      field: f.field,
+      op: f.op,
+      values,
+      ...(f.ignoreCase ? { ignoreCase: true as const } : {}),
+    };
   });
   sortFilters(filters);
   const { partition } = spec;
@@ -532,6 +539,14 @@ export function resolve(
         min === max
           ? `Filter "${f.op}" on "${label}" needs ${min} value${min === 1 ? "" : "s"}`
           : `Filter "${f.op}" on "${label}" needs ${min} to ${max} values`,
+        f.field,
+      );
+      continue;
+    }
+    if (f.ignoreCase && !CASE_OPS.includes(f.op)) {
+      add(
+        "filter_op",
+        `Ignoring case only works with "contains" and "starts_with", not "${f.op}" on "${label}"`,
         f.field,
       );
       continue;

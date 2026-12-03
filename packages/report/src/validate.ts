@@ -1,5 +1,6 @@
 import { identityProblems, referencedIds } from "@quackui/formula";
 import {
+  CASE_OPS,
   type DataBlock,
   type Filter,
   type FilterValue,
@@ -57,10 +58,15 @@ function valueFits(kind: Kind, v: FilterValue): boolean {
  * or null when the filter fits. `allowEmpty` accepts no values (a prompt with no default).
  */
 export function checkFilter(
-  f: Pick<Filter, "op" | "values">,
+  f: Pick<Filter, "op" | "values" | "ignoreCase">,
   field: FieldInfo,
   allowEmpty = false,
 ): { code: string; message: string } | null {
+  if (f.ignoreCase && !CASE_OPS.includes(f.op))
+    return {
+      code: "filter_op",
+      message: `${field.label}: ignoring case only works with "contains" and "starts_with", not "${f.op}"`,
+    };
   // A Min or Max of a column whose kind isn't known here: only the value count is checked.
   const kindKnown = field.role !== "measure" || field.kindKnown;
   if (f.op === "in_period") {

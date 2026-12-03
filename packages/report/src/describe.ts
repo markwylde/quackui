@@ -27,16 +27,19 @@ const OP_TEXT: Record<FilterOp, string> = {
   in_period: "in",
 };
 
+/** Ends the description of a filter that ignores case. */
+export const ANY_CASE = " (any case)";
+
 /** "Year is 2024", "Order date in Last 30 days". */
 export function filterText(
-  f: Pick<Filter, "field" | "op" | "values">,
+  f: Pick<Filter, "field" | "op" | "values" | "ignoreCase">,
   label: (id: string) => string,
 ) {
   const values = (f.values ?? []).map((v) =>
     f.op === "in_period" && typeof v === "string" ? periodLabel(v) : valueLabel(v),
   );
   const text = values.join(f.op === "between" ? " and " : ", ");
-  return `${label(f.field)} ${OP_TEXT[f.op]}${text ? ` ${text}` : ""}`;
+  return `${label(f.field)} ${OP_TEXT[f.op]}${text ? ` ${text}` : ""}${f.ignoreCase ? ANY_CASE : ""}`;
 }
 
 /**
@@ -63,7 +66,7 @@ export function describeContext(
     facts.push({
       label: `Prompt: ${name}`,
       value: values
-        ? filterText({ field: f.field, op: f.op, values }, label)
+        ? filterText({ field: f.field, op: f.op, values, ignoreCase: f.ignoreCase }, label)
         : answer === null
           ? "Cleared"
           : "No answer",

@@ -38,6 +38,9 @@ export const OP_ARITY: Record<FilterOp, [number, number]> = {
   in_period: [1, 1],
 };
 
+/** Operators that take `ignoreCase`. */
+export const CASE_OPS: readonly FilterOp[] = ["contains", "starts_with"];
+
 export const MAX_QUERY_FIELDS = 50;
 export const MAX_QUERY_FILTERS = 50;
 
@@ -49,6 +52,8 @@ export const FilterSchema = z.object({
   field: FieldId,
   op: z.enum(FILTER_OPS),
   values: z.array(FilterValueSchema).max(1000).optional(),
+  /** `contains` and `starts_with` only: match regardless of letter case. Absent means false. */
+  ignoreCase: z.boolean().optional(),
 });
 export type Filter = z.infer<typeof FilterSchema>;
 

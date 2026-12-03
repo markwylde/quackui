@@ -40,6 +40,7 @@ const strip = (f: Filter): Filter => ({
   field: f.field,
   op: f.op,
   ...(f.values ? { values: f.values } : {}),
+  ...(f.ignoreCase ? { ignoreCase: true } : {}),
 });
 
 /** The report filters in effect: plain filters, and one filter per answered or defaulted prompt. */
@@ -56,7 +57,7 @@ export function reportFilters(
     }
     const answer = answers[f.id];
     if (answer === null && !f.prompt.required) continue;
-    if (answer && answer.length > 0) filters.push({ field: f.field, op: f.op, values: answer });
+    if (answer && answer.length > 0) filters.push(strip({ ...f, values: answer }));
     else if (f.values && f.values.length > 0) filters.push(strip(f));
     else if (f.prompt.required) waiting.push(f.id);
   }

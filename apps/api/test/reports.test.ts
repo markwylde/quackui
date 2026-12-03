@@ -285,6 +285,85 @@ describe.skipIf(!hasDb)("reports API", () => {
     expect(JSON.parse(row.definition)).toEqual(stored);
   });
 
+  test("filters that ignore case need the caseInsensitiveFilters write feature and survive a round trip", async () => {
+    const contains = { field: category, op: "contains", values: ["toy"] };
+    const definition = {
+      filters: [{ id: "f", ...contains, ignoreCase: true }],
+      blocks: [
+        {
+          id: "t",
+          type: "table",
+          columns: [category],
+          filters: [{ ...contains, op: "starts_with", ignoreCase: true }],
+        },
+      ],
+    };
+    const refused = await create({ name: "Undeclared case", modelId, definition });
+    expect(refused.status).toBe(409);
+    expect((await readJson(refused)).error).toMatchObject({
+      code: "unsupported_write_features",
+      details: { missing: ["caseInsensitiveFilters"] },
+    });
+    const blockOnly = await create({
+      name: "Undeclared block case",
+      modelId,
+      definition: { ...definition, filters: [] },
+    });
+    expect(blockOnly.status).toBe(409);
+
+    const saved = await create({
+      name: "Declared case",
+      modelId,
+      writeFeatures: ["caseInsensitiveFilters"],
+      definition,
+    });
+    expect(saved.status).toBe(201);
+    const report = (await readJson(saved)).report;
+    expect(report.definition.filters[0]).toMatchObject({ op: "contains", ignoreCase: true });
+    expect(report.definition.blocks[0].filters[0]).toMatchObject({
+      op: "starts_with",
+      ignoreCase: true,
+    });
+
+    // An outdated editor strips the setting it doesn't know; its save over the report is refused.
+    const [before] =
+      await app.sql`SELECT definition, revision FROM reports WHERE id = ${report.id}`;
+    const old = await put(report.id, {
+      name: report.name,
+      revision: report.revision,
+      definition: {
+        filters: [{ id: "f", ...contains }],
+        blocks: [{ id: "t", type: "table", columns: [category], filters: [] }],
+      },
+    });
+    expect(old.status).toBe(409);
+    expect((await readJson(old)).error.code).toBe("unsupported_write_features");
+    const [after] = await app.sql`SELECT definition, revision FROM reports WHERE id = ${report.id}`;
+    expect(after).toEqual(before);
+    const read = await readJson(await app.req(`/api/reports/${report.id}`, { cookie: viewer }));
+    expect(read.report.definition.filters[0].ignoreCase).toBe(true);
+
+    // The setting on another operator is a problem of the filter, not a silent no-op.
+    const wrong = await create({
+      name: "Case on is",
+      modelId,
+      writeFeatures: ["caseInsensitiveFilters"],
+      definition: {
+        filters: [{ id: "f", field: category, op: "eq", values: ["Toys"], ignoreCase: true }],
+        blocks: [],
+      },
+    });
+    expect(wrong.status).toBe(400);
+
+    // Reports without it save as before, false included.
+    const plain = await create({
+      name: "Plain contains",
+      modelId,
+      definition: { filters: [{ id: "f", ...contains, ignoreCase: false }], blocks: [] },
+    });
+    expect(plain.status).toBe(201);
+  });
+
   test("relative dates need the relativeDates write feature; older editors can't save over them", async () => {
     const orderDate = "d:retail.main.dim_date.full_date";
     const periodDef = {

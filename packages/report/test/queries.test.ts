@@ -231,3 +231,47 @@ test("drill replaces the field in chart and crosstab roles", () => {
   const ex = applyDrill(x, sx, model);
   expect(ex.type === "crosstab" && ex.columns).toEqual(["d:quarter"]);
 });
+
+test("filters keep their case setting: report, block, answered and defaulted prompts", () => {
+  const contains = { field: "d:category", op: "contains" as const };
+  const r = report({
+    filters: [
+      { id: "f", ...contains, values: ["a"], ignoreCase: true },
+      { id: "old", ...contains, values: ["b"] },
+      { id: "off", ...contains, values: ["c"], ignoreCase: false },
+      {
+        id: "p",
+        ...contains,
+        values: ["d"],
+        ignoreCase: true,
+        prompt: { label: "Category", required: false },
+      },
+    ],
+    blocks: [
+      {
+        id: "t",
+        type: "table",
+        columns: ["d:category", "m:qty"],
+        filters: [{ ...contains, values: ["e"], ignoreCase: true }],
+      },
+    ],
+  });
+  const fixed = [
+    { ...contains, values: ["a"], ignoreCase: true },
+    { ...contains, values: ["b"] },
+    { ...contains, values: ["c"] },
+  ];
+  expect(reportFilters(r, {}).filters).toEqual([
+    ...fixed,
+    { ...contains, values: ["d"], ignoreCase: true },
+  ]);
+  expect(reportFilters(r, { p: ["z"] }).filters).toEqual([
+    ...fixed,
+    { ...contains, values: ["z"], ignoreCase: true },
+  ]);
+  expect(specOf(blockQueries(r.blocks[0]!, r, model, { answers: { p: ["z"] } })).filters).toEqual([
+    ...fixed,
+    { ...contains, values: ["z"], ignoreCase: true },
+    { ...contains, values: ["e"], ignoreCase: true },
+  ]);
+});

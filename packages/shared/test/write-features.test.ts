@@ -32,3 +32,20 @@ test("conditional formatting in a column or crosstab needs its feature", () => {
     used({ type: "crosstab", measures: ["m:a"], measureFormats: { "m:a": { rules } } }),
   ).toEqual(["conditionalFormatting"]);
 });
+
+test("a report or block filter that ignores case needs its feature", () => {
+  const filter = { field: "d:a", op: "contains", values: ["x"] };
+  expect(writeFeaturesUsed({ filters: [{ id: "f", ...filter }], blocks: [] })).toEqual([]);
+  expect(
+    writeFeaturesUsed({ filters: [{ id: "f", ...filter, ignoreCase: false }], blocks: [] }),
+  ).toEqual([]);
+  expect(
+    writeFeaturesUsed({ filters: [{ id: "f", ...filter, ignoreCase: true }], blocks: [] }),
+  ).toEqual(["caseInsensitiveFilters"]);
+  expect(
+    writeFeaturesUsed({
+      filters: [],
+      blocks: [{ id: "t", type: "table", filters: [{ ...filter, ignoreCase: true }] }],
+    }),
+  ).toEqual(["caseInsensitiveFilters"]);
+});

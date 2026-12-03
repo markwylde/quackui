@@ -111,8 +111,14 @@ export function duplicateLayout(block: Block, mode: "free" | "grid"): BlockLayou
 
 /** Block filters carry no ids; the filter zone needs some. */
 const withIds = (fs: Filter[]): ReportFilter[] => fs.map((f, i) => ({ ...f, id: `bf${i}` }));
-const withoutIds = (fs: ReportFilter[]): Filter[] =>
-  fs.map(({ field, op, values }) => ({ field, op, ...(values ? { values } : {}) }));
+/** Block filters as stored: no id or prompt, the rest of the filter kept. */
+export const withoutIds = (fs: ReportFilter[]): Filter[] =>
+  fs.map(({ field, op, values, ignoreCase }) => ({
+    field,
+    op,
+    ...(values ? { values } : {}),
+    ...(ignoreCase ? { ignoreCase: true } : {}),
+  }));
 
 export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (

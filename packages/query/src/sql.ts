@@ -124,9 +124,11 @@ function filterSql(
     case "between":
       return `${x} BETWEEN ${v(a)} AND ${v(b)}`;
     case "contains":
-      return `strpos(${x}, ${v(a)}) > 0`;
+      return f.ignoreCase ? `strpos(lower(${x}), lower(${v(a)})) > 0` : `strpos(${x}, ${v(a)}) > 0`;
     case "starts_with":
-      return `starts_with(${x}, ${v(a)})`;
+      return f.ignoreCase
+        ? `starts_with(lower(${x}), lower(${v(a)}))`
+        : `starts_with(${x}, ${v(a)})`;
     case "is_null":
       return `${expr} IS NULL`;
     case "not_null":

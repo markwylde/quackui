@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  FilterSchema,
   PutColumnSecurityRequestSchema,
   QuerySpecSchema,
+  ReportDefinitionSchema,
   RunQueryRequestSchema,
 } from "../src/index.ts";
 
@@ -39,4 +41,27 @@ test("a column's grants name each group once", () => {
       { groupId: g.toUpperCase(), level: "full" },
     ]),
   ).toBe(false);
+});
+
+test("a filter takes an optional ignoreCase, as do report and block filters", () => {
+  const filter = { field: "d:a", op: "contains" as const, values: ["x"] };
+  expect(FilterSchema.parse(filter)).toEqual(filter);
+  expect(FilterSchema.parse({ ...filter, ignoreCase: true }).ignoreCase).toBe(true);
+  expect(FilterSchema.parse({ ...filter, ignoreCase: false }).ignoreCase).toBe(false);
+  expect(FilterSchema.safeParse({ ...filter, ignoreCase: "yes" }).success).toBe(false);
+  const def = ReportDefinitionSchema.parse({
+    filters: [{ id: "f", ...filter, ignoreCase: true }],
+    blocks: [
+      {
+        id: "t",
+        type: "table",
+        columns: ["d:a"],
+        filters: [{ ...filter, ignoreCase: true }],
+        layout: { x: 0, y: 0, w: 480, h: 240 },
+      },
+    ],
+  });
+  expect(def.filters[0]?.ignoreCase).toBe(true);
+  const [block] = def.blocks;
+  expect(block && "filters" in block && block.filters[0]?.ignoreCase).toBe(true);
 });

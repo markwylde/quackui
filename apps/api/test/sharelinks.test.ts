@@ -418,6 +418,47 @@ describe.skipIf(!hasDb)("share links", () => {
     expect((await call("GET", "/api/share-links", admin())).status).toBe(200);
   });
 
+  test("an answered prompt whose case setting changes stops the link; old signatures are case-sensitive", async () => {
+    const prompt = {
+      id: "p1",
+      field: team,
+      op: "contains",
+      values: [],
+      prompt: { label: "Team", required: false },
+    };
+    const id = await newReport({
+      filters: [prompt],
+      blocks: [{ id: "s", type: "table", columns: [team, days] }],
+    });
+    const made = await link({ answers: { p1: ["op"] } }, boss, id);
+    // Case-sensitive: "op" isn't in "Ops".
+    expect((await view(made.secret)).body.blocks.s.results.main.rows).toEqual([]);
+    // What a link made before case settings recorded.
+    const [{ prompts }] = await app.sql`SELECT prompts FROM share_links WHERE id = ${made.id}`;
+    expect(typeof prompts === "string" ? JSON.parse(prompts) : prompts).toEqual({
+      p1: { field: team, op: "contains" },
+    });
+    const [{ definition }] = await app.sql`SELECT definition FROM reports WHERE id = ${id}`;
+    const base = typeof definition === "string" ? JSON.parse(definition) : definition;
+    const save = (over: object) =>
+      app.sql`UPDATE reports SET definition = ${JSON.stringify({ ...base, filters: [{ ...base.filters[0], ...over }] })}::jsonb
+        WHERE id = ${id}`;
+    await save({ ignoreCase: false });
+    expect((await view(made.secret)).status).toBe(200);
+    // Ignoring case would show Ops, which wasn't shared.
+    await save({ ignoreCase: true });
+    expect((await view(made.secret)).status).toBe(404);
+    expect((await list(boss, id)).links[0]).toMatchObject({ working: false, stopped: "answers" });
+    // A link made now answers, ignoring case, until the prompt matches case again.
+    const any = await link({ answers: { p1: ["op"] } }, boss, id);
+    const seen = await view(any.secret);
+    expect(seen.body.blocks.s.results.main.rows).toEqual([["Ops", 5]]);
+    expect(JSON.stringify(seen.body.facts)).toContain("contains op (any case)");
+    await save({});
+    expect((await view(any.secret)).status).toBe(404);
+    expect((await view(made.secret)).status).toBe(200);
+  });
+
   test("every link that doesn't work answers the same, and works again when the cause is undone", async () => {
     const made = await link({ groupId: hr, password: "long-password" });
     const unknown = await view("nothing-here");

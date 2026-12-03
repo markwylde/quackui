@@ -429,6 +429,9 @@ export function writeFeaturesUsed(definition: unknown): string[] {
   const usesPeriod =
     filters(def.filters).some((f) => record(f)?.op === "in_period") ||
     blocks.some((b) => filters(record(b)?.filters).some((f) => record(f)?.op === "in_period"));
+  const usesIgnoreCase =
+    filters(def.filters).some((f) => record(f)?.ignoreCase === true) ||
+    blocks.some((b) => filters(record(b)?.filters).some((f) => record(f)?.ignoreCase === true));
   const tabs = filters(def.tabs).map(record);
   const usesContent =
     tabs.length > 1 ||
@@ -441,6 +444,7 @@ export function writeFeaturesUsed(definition: unknown): string[] {
     ...(usesCalcs ? ["calculations"] : []),
     ...(blocks.some(usesConditional) ? ["conditionalFormatting"] : []),
     ...(usesContent ? ["reportContent"] : []),
+    ...(usesIgnoreCase ? ["caseInsensitiveFilters"] : []),
   ];
 }
 
