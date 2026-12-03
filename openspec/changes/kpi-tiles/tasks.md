@@ -41,4 +41,4 @@
 
 ## 6. End to end
 
-- [ ] 6.1 E2E: build a KPI with a target and comparison, view it, export it; capture light and dark screenshots
+- [x] 6.1 E2E: build a KPI with a target and comparison, view it, export it; capture light and dark screenshots
