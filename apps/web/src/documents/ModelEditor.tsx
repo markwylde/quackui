@@ -10,6 +10,7 @@ import {
   DIMENSION_KINDS,
   type Dimension,
   dimensionId,
+  formatFits,
   type Inference,
   type InferenceSuggestion,
   type Measure,
@@ -55,6 +56,7 @@ import { OverlapAlert, overlapsOf } from "@/components/access/RowSecurityDialog"
 import { AddPanel, SourcesPanel } from "@/components/model/AddPanels";
 import { CalculationEditor } from "@/components/model/CalculationEditor";
 import { catalogColumns, removeAlias, removeTable } from "@/components/model/edit";
+import { FormatControl, formatKindsFor } from "@/components/report/FormatControl";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -1555,11 +1557,17 @@ function ItemProperties({
               id={`${id}-kind`}
               value={d.kind}
               onChange={(e) =>
-                set("dimensions", (x) => ({
-                  ...x,
-                  kind: e.target.value as Dimension["kind"],
-                  inference: reviewed(x.inference),
-                }))
+                set("dimensions", (x) => {
+                  const kind = e.target.value as Dimension["kind"];
+                  // A default that no longer fits the kind goes with the old kind.
+                  const { format, ...rest } = x;
+                  return {
+                    ...rest,
+                    kind,
+                    ...(format && formatFits(format, kind) ? { format } : {}),
+                    inference: reviewed(x.inference),
+                  };
+                })
               }
             >
               {DIMENSION_KINDS.map((k) => (
@@ -1567,11 +1575,35 @@ function ItemProperties({
               ))}
             </Select>
           </Field>
+          {/* Shown for a saved default that doesn't fit, so it can be cleared. */}
+          {(formatKindsFor(d.kind).length > 0 || d.format) && (
+            <FormatControl
+              id={`${id}-format`}
+              label="Default format"
+              value={d.format}
+              valueKind={d.kind}
+              onChange={(format) =>
+                set("dimensions", ({ format: _old, ...x }) => ({
+                  ...x,
+                  ...(format ? { format } : {}),
+                }))
+              }
+            />
+          )}
         </>
       );
   } else if (item.kind === "measures") {
     const m = def.measures.find((x) => x.id === item.id);
     if (m) {
+      /** A Min or Max of a date column is a date; every other measure is a number. */
+      const measureValueKind = (x: Measure) => {
+        if (x.column === null || (x.aggregation !== "min" && x.aggregation !== "max"))
+          return "number" as const;
+        const column = catalogColumns(catalogs, x.table).find((c) => c.name === x.column);
+        return column && kindOfType(column.type) === "date"
+          ? ("date" as const)
+          : ("number" as const);
+      };
       const makeDimension = () => {
         if (m.column === null) return;
         const did = dimensionId(m.table, m.column);
@@ -1649,6 +1681,18 @@ function ItemProperties({
               ))}
             </Select>
           </Field>
+          <FormatControl
+            id={`${id}-format`}
+            label="Default format"
+            value={m.format}
+            valueKind={measureValueKind(m)}
+            onChange={(format) =>
+              set(
+                "measures",
+                ({ format: _old, ...x }) => ({ ...x, ...(format ? { format } : {}) }) as Measure,
+              )
+            }
+          />
           {m.column !== null && (
             <Button size="sm" variant="outline" className="self-start" onClick={makeDimension}>
               Make it a dimension

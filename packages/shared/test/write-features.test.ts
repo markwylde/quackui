@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { writeFeaturesUsed } from "../src/index.ts";
+import { modelWriteFeaturesUsed, writeFeaturesUsed } from "../src/index.ts";
 
 test("only field references to model calculations need the calculations feature", () => {
   const blocks = (extra: object) => ({
@@ -48,4 +48,32 @@ test("a report or block filter that ignores case needs its feature", () => {
       blocks: [{ id: "t", type: "table", filters: [{ ...filter, ignoreCase: true }] }],
     }),
   ).toEqual(["caseInsensitiveFilters"]);
+});
+
+test("new format kinds and field formats need the value formats feature", () => {
+  const used = (b: object) => writeFeaturesUsed({ blocks: [b] });
+  const col = (format: object) => ({ type: "table", columns: [{ field: "m:a", format }] });
+  expect(used(col({ kind: "number", decimals: 2, thousands: true }))).toEqual([]);
+  expect(used(col({ kind: "percent", decimals: 1 }))).toEqual([]);
+  expect(used(col({ kind: "currency", currency: "GBP", decimals: 2 }))).toEqual(["valueFormats"]);
+  expect(used(col({ kind: "compact", decimals: 1 }))).toEqual(["valueFormats"]);
+  expect(used(col({ kind: "custom", pattern: "0" }))).toEqual(["valueFormats"]);
+  expect(used({ type: "crosstab", measures: ["m:a"], fieldFormats: {} })).toEqual([]);
+  expect(
+    used({
+      type: "chart",
+      measures: ["m:a"],
+      fieldFormats: { "m:a": { kind: "number", decimals: 0, thousands: true } },
+    }),
+  ).toEqual(["valueFormats"]);
+});
+
+test("model default formats need the value formats feature", () => {
+  expect(modelWriteFeaturesUsed({ dimensions: [{ id: "d" }], measures: [] })).toEqual([]);
+  expect(
+    modelWriteFeaturesUsed({
+      dimensions: [],
+      measures: [{ id: "m", format: { kind: "compact", decimals: 1 } }],
+    }),
+  ).toEqual(["valueFormats"]);
 });

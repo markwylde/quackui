@@ -403,6 +403,7 @@ export const BlockResultView = memo(function BlockResultView({
           label={label}
           drill={drillHandler}
           formatters={formatters}
+          columns={main?.columns}
         />
         {grid.columnsTruncated && (
           <p className="shrink-0 px-3 pt-1 text-xs text-stone-500">

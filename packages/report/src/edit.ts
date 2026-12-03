@@ -11,6 +11,7 @@ import {
   DEFAULT_TABLE_LIMIT,
   defaultChartConfig,
   type Filter,
+  isDataBlock,
   type LayoutMode,
   MAX_BLOCK_FIELDS,
   MAX_REPORT_BLOCKS,
@@ -24,6 +25,7 @@ import {
   type ReportTab,
   type TableColumn,
   type TabSection,
+  type ValueFormat,
 } from "@quackui/shared";
 import { withMeasureFormats } from "./conditional.ts";
 import {
@@ -188,7 +190,38 @@ function otherZoneIds(block: DataBlock, zone: Zone): string[] {
   return BLOCK_ZONES[block.type].filter((z) => z !== zone).flatMap((z) => zoneIds(block, z));
 }
 
+/**
+ * The block with a field's value format set, or cleared with undefined: a table column's format,
+ * else the block's field formats. Returns the block itself when it doesn't show the field.
+ */
+export function setFieldFormat(
+  block: DataBlock,
+  field: string,
+  format: ValueFormat | undefined,
+): DataBlock {
+  if (!blockFields(block).includes(field)) return block;
+  if (block.type === "table") return setColumn(block, field, { format });
+  const { [field]: _old, ...rest } = block.fieldFormats ?? {};
+  const next = format ? { ...rest, [field]: format } : rest;
+  const { fieldFormats: _all, ...without } = block;
+  return Object.keys(next).length ? { ...without, fieldFormats: next } : without;
+}
+
+/** The block without value formats of fields it no longer shows. */
+export function pruneFieldFormats(block: DataBlock): DataBlock {
+  if (block.type === "table" || !block.fieldFormats) return block;
+  const shown = new Set(blockFields(block));
+  const kept = Object.entries(block.fieldFormats).filter(([id]) => shown.has(id));
+  if (kept.length === Object.keys(block.fieldFormats).length) return block;
+  const { fieldFormats: _all, ...rest } = block;
+  return kept.length ? { ...rest, fieldFormats: Object.fromEntries(kept) } : rest;
+}
+
 function withZone(block: DataBlock, zone: Zone, ids: string[]): DataBlock {
+  return pruneFieldFormats(zoneSet(block, zone, ids));
+}
+
+function zoneSet(block: DataBlock, zone: Zone, ids: string[]): DataBlock {
   const kept = new Set([...otherZoneIds(block, zone), ...ids]);
   // Sorts on fields that left the block go with them.
   const sort = block.sort.filter((s) => kept.has(s.field));
@@ -336,6 +369,14 @@ export function setAggregation(
     return {
       ...out,
       columns: out.columns.map((c) => (c.field === from ? { ...c, field: to } : c)),
+    };
+  // A value format follows its field, as it follows a table column.
+  if (out.fieldFormats)
+    out = {
+      ...out,
+      fieldFormats: Object.fromEntries(
+        Object.entries(out.fieldFormats).map(([id, f]) => [swap(id), f]),
+      ),
     };
   // Formatting follows its measure, as it follows a table column.
   if (out.type === "crosstab" && out.measureFormats)
@@ -539,10 +580,12 @@ export function reduce(def: ReportDefinition, a: Action): ReportDefinition {
       return a.definition;
     case "filters":
       return { ...def, filters: a.filters };
-    case "block":
-      return idx < 0
-        ? def
-        : { ...def, blocks: def.blocks.map((b, i) => (i === idx ? a.block : b)) };
+    case "block": {
+      if (idx < 0) return def;
+      // Value formats of fields the block no longer shows go (template chart edits, say).
+      const block = isDataBlock(a.block) ? pruneFieldFormats(a.block) : a.block;
+      return { ...def, blocks: def.blocks.map((b, i) => (i === idx ? block : b)) };
+    }
     case "place": {
       if (blockLimitProblem(def, a.block.tabId)) return def;
       if (!def.tabs.some((t) => t.id === a.block.tabId)) return def;

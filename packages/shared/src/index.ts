@@ -13,6 +13,7 @@ export * from "./conditional.ts";
 export * from "./delivery.ts";
 export * from "./errors.ts";
 export * from "./export.ts";
+export * from "./formats.ts";
 export * from "./health.ts";
 export * from "./inference-identity.ts";
 export * from "./layout.ts";

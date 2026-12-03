@@ -309,3 +309,23 @@ test("calculations merge by id: one-sided edits and additions are kept, clashes 
     "[m:y] + 1",
   );
 });
+
+test("a default format set on one side merges with the other side's edits", () => {
+  const base = draft();
+  const sales = { ...measure("m", "d"), additivity: { kind: "additive" as const } };
+  base.definition.dimensions.push(day("d", "date"));
+  base.definition.measures.push(sales);
+  const local = structuredClone(base);
+  const published = structuredClone(base);
+  const currency = { kind: "currency", currency: "GBP", decimals: 2 } as const;
+  (local.definition.measures[0] as Measure).format = currency;
+  (published.definition.measures[0] as Measure).label = "Net sales";
+  (local.definition.dimensions[0] as Dimension).format = { kind: "date", unit: "month" };
+  const result = mergeModelDrafts(base, local, published);
+  expect(result.conflicts).toEqual([]);
+  expect(result.draft.definition.measures[0]).toMatchObject({
+    label: "Net sales",
+    format: currency,
+  });
+  expect(result.draft.definition.dimensions[0]?.format).toEqual({ kind: "date", unit: "month" });
+});

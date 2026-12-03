@@ -225,7 +225,9 @@ export const TableView = memo(function TableView({
                 <tr key={r}>
                   {cols.map(({ id, i, col, s, align, width, styleOf }) => {
                     const v = row[i] ?? null;
-                    const text = col.masked ? MASK : formatValue(v, col.kind, col.role, s?.format);
+                    const text = col.masked
+                      ? MASK
+                      : formatValue(v, col.kind, col.role, s?.format ?? col.format);
                     const style = styleOf?.(v) ?? null;
                     return (
                       <td

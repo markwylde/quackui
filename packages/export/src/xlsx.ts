@@ -1,6 +1,11 @@
 import { PassThrough } from "node:stream";
 import { type CellStyle, CONDITIONAL_PALETTE } from "@quackui/report";
-import type { ColumnFormat, ExportNotice, ResultValue } from "@quackui/shared";
+import {
+  type ColumnFormat,
+  type ExportNotice,
+  type ResultValue,
+  spreadsheetPattern,
+} from "@quackui/shared";
 import ExcelJS from "exceljs";
 import type { ExportColumn, ExportDocument, ExportTable } from "./document.ts";
 import { ExportError } from "./errors.ts";
@@ -46,7 +51,29 @@ export function numberFormatOf(format: ColumnFormat | undefined): string | undef
   if (format.kind === "number")
     return `${format.thousands ? "#,##0" : "0"}${places(format.decimals)}`;
   if (format.kind === "percent") return `0${places(format.decimals)}%`;
+  // Spreadsheets have no compact notation: a grouped number keeps what the cell holds clear.
+  if (format.kind === "compact") return `#,##0${places(format.decimals)}`;
+  if (format.kind === "custom") return spreadsheetPattern(format.pattern);
+  if (format.kind === "currency") {
+    const symbol = currencySymbol(format.currency);
+    const body = `"${symbol}"#,##0${places(format.decimals)}`;
+    return `${body};-${body}`;
+  }
   return undefined;
+}
+
+/** A currency's symbol in English, spaced from the number when it is letters (CHF 1.00). */
+function currencySymbol(currency: string): string {
+  let symbol = currency;
+  try {
+    symbol =
+      new Intl.NumberFormat("en", { style: "currency", currency })
+        .formatToParts(0)
+        .find((p) => p.type === "currency")?.value ?? currency;
+  } catch {
+    // Unknown to this runtime: the code itself.
+  }
+  return (/\p{L}$/u.test(symbol) ? `${symbol} ` : symbol).replaceAll('"', "");
 }
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(Z)?$/;

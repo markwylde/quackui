@@ -126,7 +126,7 @@ export function PrintTable({
                   >
                     <CellContent
                       style={style}
-                      text={formatValue(value, col.kind, col.role, s.format)}
+                      text={formatValue(value, col.kind, col.role, s.format ?? col.format)}
                     />
                   </td>
                 );

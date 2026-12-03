@@ -1,11 +1,25 @@
-import type { ChartBlock, QueryResult, ResultValue } from "@quackui/shared";
+import type {
+  ChartBlock,
+  QueryResult,
+  ResultColumn,
+  ResultValue,
+  ValueFormat,
+} from "@quackui/shared";
+import { blockFieldFormat, effectiveFormat, formatValue } from "./format.ts";
 import { isCut } from "./truncation.ts";
 
 export const MAX_CHART_CATEGORIES = 100;
 export const MAX_CHART_SERIES = 12;
 
 export type ChartPoint = { value: number | null; text: string };
-export type ChartSeries = { key: string; label: string; value: ResultValue; points: ChartPoint[] };
+export type ChartSeries = {
+  key: string;
+  label: string;
+  value: ResultValue;
+  points: ChartPoint[];
+  /** The effective format of the measure it plots. */
+  format?: ValueFormat;
+};
 
 export type ChartData = {
   categories: { value: ResultValue; label: string }[];
@@ -25,8 +39,17 @@ export type ChartData = {
 export const valueLabel = (v: ResultValue): string =>
   v === null ? "(empty)" : typeof v === "boolean" ? (v ? "Yes" : "No") : String(v);
 
-function point(v: ResultValue): ChartPoint {
-  const text = v === null ? "" : String(v);
+/** A dimension value as a chart names it, in its effective format when it has one. */
+export function chartLabel(
+  v: ResultValue,
+  format?: ValueFormat,
+  kind?: ResultColumn["kind"],
+): string {
+  return v === null || !format ? valueLabel(v) : formatValue(v, kind, "dimension", format);
+}
+
+function point(v: ResultValue, format?: ValueFormat): ChartPoint {
+  const text = v === null ? "" : format ? formatValue(v, "number", "measure", format) : String(v);
   if (typeof v === "number") return { value: Number.isFinite(v) ? v : null, text };
   if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)))
     return { value: Number(v), text };
@@ -39,6 +62,9 @@ export function chartData(block: ChartBlock, result: QueryResult): ChartData {
   const col = (id: string) => pos.get(id) ?? -1;
   const ci = col(block.category ?? "");
   const si = block.series ? col(block.series) : -1;
+  const fmt = (id: string) => effectiveFormat(blockFieldFormat(block, id), result.columns[col(id)]);
+  const catFormat = block.category ? fmt(block.category) : undefined;
+  const serFormat = block.series ? fmt(block.series) : undefined;
   // Only number-kind measures are plotted; the others are named in a note and left out.
   const numeric = (id: string) => result.columns[col(id)]?.kind === "number";
   const plotted = block.measures.filter(numeric);
@@ -69,20 +95,26 @@ export function chartData(block: ChartBlock, result: QueryResult): ChartData {
   if (si >= 0 && plotted.length > 0) {
     const all = [...serKeys];
     totalSeries = all.length;
+    const format = fmt(plotted[0] as string);
     series = all.slice(0, MAX_CHART_SERIES).map(([sk, sv]) => ({
       key: sk,
-      label: valueLabel(sv),
+      label: chartLabel(sv, serFormat, result.columns[si]?.kind),
       value: sv,
-      points: cats.map(([ck]) => point(cells.get(`${ck}|${sk}`)?.[0] ?? null)),
+      points: cats.map(([ck]) => point(cells.get(`${ck}|${sk}`)?.[0] ?? null, format)),
+      ...(format ? { format } : {}),
     }));
   } else {
     totalSeries = plotted.length;
-    series = plotted.slice(0, MAX_CHART_SERIES).map((id, m) => ({
-      key: id,
-      label: result.columns[col(id)]?.label ?? id,
-      value: null,
-      points: cats.map(([ck]) => point(cells.get(`${ck}|null`)?.[m] ?? null)),
-    }));
+    series = plotted.slice(0, MAX_CHART_SERIES).map((id, m) => {
+      const format = fmt(id);
+      return {
+        key: id,
+        label: result.columns[col(id)]?.label ?? id,
+        value: null,
+        points: cats.map(([ck]) => point(cells.get(`${ck}|null`)?.[m] ?? null, format)),
+        ...(format ? { format } : {}),
+      };
+    });
   }
 
   let dropped = 0;
@@ -97,7 +129,10 @@ export function chartData(block: ChartBlock, result: QueryResult): ChartData {
       });
 
   return {
-    categories: cats.map(([, v]) => ({ value: v, label: valueLabel(v) })),
+    categories: cats.map(([, v]) => ({
+      value: v,
+      label: chartLabel(v, catFormat, result.columns[ci]?.kind),
+    })),
     series,
     truncated: allCats.length > cats.length || totalSeries > series.length,
     totalCategories: allCats.length,

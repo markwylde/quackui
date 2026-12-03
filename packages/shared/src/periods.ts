@@ -204,5 +204,6 @@ export const WRITE_FEATURES = [
   "conditionalFormatting",
   "reportContent",
   "caseInsensitiveFilters",
+  "valueFormats",
 ] as const;
 export type WriteFeature = (typeof WRITE_FEATURES)[number];

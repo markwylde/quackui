@@ -152,3 +152,40 @@ test("pass keys can't collide through delimiter characters", async () => {
   expect(out.compiled.sql).not.toContain("undefined");
   expect(out.compiled.sql.match(/\bp\d AS \(/g)).toHaveLength(2);
 });
+
+test("result columns carry the model default formats they inherit", async () => {
+  const f = await edgeModel();
+  const def = structuredClone(f.def);
+  const currency = { kind: "currency", currency: "GBP", decimals: 2 } as const;
+  const month = { kind: "date", unit: "month" } as const;
+  for (const m of def.measures) if (m.id === "m:qty") m.format = currency;
+  for (const d of def.dimensions) if (d.id === "d:snapd") d.format = month;
+  const columns = (input: QuerySpecInput) => {
+    const out = compile(def, f.catalogs, QuerySpecSchema.parse(input), {
+      maxRows: 10,
+      rowFilter: UNRESTRICTED,
+      columns: ALL_COLUMNS,
+    });
+    if (!("compiled" in out)) throw new Error(JSON.stringify(out));
+    return Object.fromEntries(out.compiled.columns.map((c) => [c.id, c.format]));
+  };
+  expect(
+    columns({ measures: ["m:qty", "m:qty~avg", "m:qty~count", "m:qty~count_distinct"] }),
+  ).toEqual({
+    "m:qty": currency,
+    "m:qty~avg": currency,
+    "m:qty~count": undefined,
+    "m:qty~count_distinct": undefined,
+  });
+  expect(columns({ dimensions: ["d:snapd"] })).toEqual({ "d:snapd": month });
+  expect(columns({ measures: ["d:snapd~max", "d:snapd~count"] })).toEqual({
+    "d:snapd~max": month,
+    "d:snapd~count": undefined,
+  });
+  expect(
+    columns({
+      measures: ["rc:twice"],
+      calculations: [{ id: "rc:twice", role: "measure", formula: "[m:qty] * 2", label: "Twice" }],
+    }),
+  ).toEqual({ "rc:twice": undefined });
+});

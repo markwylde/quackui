@@ -4,9 +4,11 @@ import {
   compareTuples,
   crosstabFormatters,
   cutByServer,
+  formatValue,
   type Grid,
   maskResults,
   pivot,
+  resultFieldFormat,
   scaleRows,
   sectionKey,
   sectionSplitter,
@@ -120,7 +122,8 @@ function tableData(block: TableBlock, main: QueryResult): ExportTable {
   return {
     columns: cols.map(({ c, i }) => {
       const rc = main.columns[i] as ResultColumn;
-      return { kind: rc.kind, role: rc.role, ...(c.format ? { format: c.format } : {}) };
+      const format = c.format ?? rc.format;
+      return { kind: rc.kind, role: rc.role, ...(format ? { format } : {}) };
     }),
     header: [cols.map(({ c, i }) => c.label?.trim() || (main.columns[i] as ResultColumn).label)],
     rows: main.rows.map((row) => cols.map(({ i }) => row[i] ?? null)),
@@ -142,7 +145,8 @@ function chartData(block: DataBlock, main: QueryResult, lead: string[] = []): Ex
   return {
     columns: idx.map((i) => {
       const rc = main.columns[i] as ResultColumn;
-      return { kind: rc.kind, role: rc.role };
+      const format = resultFieldFormat(block, main, rc.id);
+      return { kind: rc.kind, role: rc.role, ...(format ? { format } : {}) };
     }),
     header: [idx.map((i) => (main.columns[i] as ResultColumn).label)],
     rows: main.rows.map((row) => idx.map((i) => row[i] ?? null)),
@@ -209,8 +213,23 @@ function crosstabData(
   const levels = block.columns.length;
   const heads = [...lead, ...block.rows];
 
-  const rowCols: ExportColumn[] = heads.map((id) => ({ kind: kindOf(id), role: "dimension" }));
-  const measureCol = (m: string): ExportColumn => ({ kind: kindOf(m), role: "measure" });
+  const formatOf = (id: string) => resultFieldFormat(block, main, id);
+  const withFormat = (id: string, column: ExportColumn): ExportColumn => {
+    const format = formatOf(id);
+    return format ? { ...column, format } : column;
+  };
+  const rowCols: ExportColumn[] = heads.map((id) =>
+    withFormat(id, { kind: kindOf(id), role: "dimension" }),
+  );
+  const measureCol = (m: string): ExportColumn =>
+    withFormat(m, { kind: kindOf(m), role: "measure" });
+  /** A column header's text, in its dimension's effective format. */
+  const headText = (id: string | undefined, v: ResultValue) => {
+    const format = id === undefined ? undefined : formatOf(id);
+    return v === null || !format || !id
+      ? valueLabel(v)
+      : formatValue(v, kindOf(id), "dimension", format);
+  };
   const columns: ExportColumn[] = [
     ...rowCols,
     ...colKeys.flatMap(() => block.measures.map(measureCol)),
@@ -221,7 +240,9 @@ function crosstabData(
   for (let level = 0; level < levels; level++) {
     header.push([
       ...heads.map(() => ""),
-      ...colKeys.flatMap((k) => block.measures.map(() => valueLabel(k[level] ?? null))),
+      ...colKeys.flatMap((k) =>
+        block.measures.map(() => headText(block.columns[level], k[level] ?? null)),
+      ),
       ...(showRowTotal ? block.measures.map(() => (level === 0 ? "Total" : "")) : []),
     ]);
   }

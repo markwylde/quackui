@@ -9,11 +9,13 @@ import {
   defaultChartConfig,
   type Filter,
   isLegacyChartType,
+  type ValueFormat,
 } from "@quackui/shared";
 import { chartRoleSlots, dropChartRole } from "./chart-edit.ts";
 import { chartRoleFields } from "./chart-roles.ts";
 import { formattedFields, withMeasureFormats } from "./conditional.ts";
 import { type FieldInfo, tableFields } from "./fields.ts";
+import { blockFieldFormat } from "./format.ts";
 
 export type TurnTarget = { type: DataBlockType; chart?: ChartTemplateId };
 
@@ -203,6 +205,13 @@ export function turnInto(
     next = converted;
   }
   const shown = new Set(sourceOrder(next));
+  next = withValueFormats(
+    next,
+    order.flatMap((id) => {
+      const format = blockFieldFormat(block, id);
+      return format && shown.has(id) ? [[id, format] as const] : [];
+    }),
+  );
   const dropped = order.filter((id) => !shown.has(id)).map(label);
   const formatted = new Set(formattedFields(next).map((f) => f.field));
   for (const id of formats.keys())
@@ -243,4 +252,22 @@ export function turnInto(
   if (block.type !== "chart" && next.type !== "chart" && block.pageSize !== undefined)
     next.pageSize = block.pageSize;
   return { block: next, dropped };
+}
+
+/** The block with these fields' value formats: table column formats, else field formats. */
+function withValueFormats(
+  block: DataBlock,
+  formats: readonly (readonly [string, ValueFormat])[],
+): DataBlock {
+  if (!formats.length) return block;
+  const byField = new Map(formats);
+  if (block.type === "table")
+    return {
+      ...block,
+      columns: block.columns.map((c) => {
+        const format = byField.get(c.field);
+        return format ? { ...c, format } : c;
+      }),
+    };
+  return { ...block, fieldFormats: Object.fromEntries(byField) };
 }

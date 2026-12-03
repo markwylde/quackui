@@ -9,7 +9,7 @@ import type {
   ModelTable,
   Problem,
 } from "@quackui/shared";
-import { aggregationsFor, tableKey, unreviewedItems } from "@quackui/shared";
+import { aggregationsFor, formatFits, tableKey, unreviewedItems } from "@quackui/shared";
 import { joinGraphProblems, reachable, refKey } from "./graph.ts";
 import { joinCompatible, kindOfType } from "./types.ts";
 
@@ -82,6 +82,12 @@ export function validate(def: ModelDefinition, sources: SourceCatalogs): Problem
   // Dimensions.
   const dimById = new Map(def.dimensions.map((d) => [d.id, d]));
   for (const d of def.dimensions) {
+    if (d.format && !formatFits(d.format, d.kind))
+      add(
+        "format_mismatch",
+        `${d.label} is a ${d.kind} dimension, so its default format must ${d.kind === "date" ? "be a date format" : d.kind === "number" ? "be a number format" : "be left as Automatic"}`,
+        d.id,
+      );
     const t = useTable(d.table, d.id);
     if (!t) continue;
     const col = columnOf(t, d.column);
