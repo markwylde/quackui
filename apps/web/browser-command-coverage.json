@@ -135,6 +135,7 @@
     "charts.add",
     "charts.setOptions",
     "crosstabs.add",
+    "kpis.add",
     "blocks.duplicate",
     "blocks.remove",
     "blocks.convert",

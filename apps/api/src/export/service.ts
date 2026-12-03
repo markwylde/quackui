@@ -672,7 +672,7 @@ export class ExportService {
       const sections = sectioned.get(b.id);
       const block = ctx.definition.blocks.find((x) => x.id === b.id);
       if (sections && block && isDataBlock(block)) {
-        if (block.type === "chart") return [];
+        if (block.type === "chart" || block.type === "kpi") return [];
         const cut = sections.values.filter((value) => {
           const part = sections.results(b.id, value);
           if (!part?.main) return false;
@@ -693,7 +693,7 @@ export class ExportService {
           : [];
       }
       const rows = (b.table?.rows.length ?? 0) - (b.table?.footerRows ?? 0);
-      if (b.type === "chart" || rows <= this.config.pdfMaxRows) return [];
+      if (b.type === "chart" || b.type === "kpi" || rows <= this.config.pdfMaxRows) return [];
       return [
         {
           code: "pdf_row_limit" as const,

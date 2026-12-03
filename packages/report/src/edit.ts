@@ -154,6 +154,8 @@ export function newBlock(type: BlockType, id: string, layout: BlockLayout, tabId
         measures: [],
         totals: { rows: true, columns: true, grand: true },
       };
+    case "kpi":
+      return { ...base, type, measure: null };
     case "text":
       return { ...content, type, markdown: "" };
     case "image":
@@ -166,6 +168,7 @@ export const BLOCK_ZONES: Record<DataBlockType, Zone[]> = {
   table: ["columns"],
   chart: ["category", "series", "measures"],
   crosstab: ["rows", "crossColumns", "measures"],
+  kpi: ["value"],
 };
 
 /** The ids in a zone. */
@@ -183,6 +186,8 @@ export function zoneIds(block: DataBlock, zone: Zone): string[] {
       return block.type === "crosstab" ? block.rows : [];
     case "crossColumns":
       return block.type === "crosstab" ? block.columns : [];
+    case "value":
+      return block.type === "kpi" && block.measure ? [block.measure] : [];
   }
 }
 
@@ -201,6 +206,11 @@ export function setFieldFormat(
 ): DataBlock {
   if (!blockFields(block).includes(field)) return block;
   if (block.type === "table") return setColumn(block, field, { format });
+  if (block.type === "kpi") {
+    if (field !== block.measure) return block;
+    const { format: _old, ...rest } = block;
+    return format ? { ...rest, format } : rest;
+  }
   const { [field]: _old, ...rest } = block.fieldFormats ?? {};
   const next = format ? { ...rest, [field]: format } : rest;
   const { fieldFormats: _all, ...without } = block;
@@ -209,7 +219,7 @@ export function setFieldFormat(
 
 /** The block without value formats of fields it no longer shows. */
 export function pruneFieldFormats(block: DataBlock): DataBlock {
-  if (block.type === "table" || !block.fieldFormats) return block;
+  if (block.type === "table" || block.type === "kpi" || !block.fieldFormats) return block;
   const shown = new Set(blockFields(block));
   const kept = Object.entries(block.fieldFormats).filter(([id]) => shown.has(id));
   if (kept.length === Object.keys(block.fieldFormats).length) return block;
@@ -246,10 +256,18 @@ function zoneSet(block: DataBlock, zone: Zone, ids: string[]): DataBlock {
       return block.type === "crosstab" ? { ...block, sort, rows: ids } : block;
     case "crossColumns":
       return block.type === "crosstab" ? { ...block, sort, columns: ids } : block;
+    case "value": {
+      if (block.type !== "kpi") return block;
+      const measure = ids[0] ?? null;
+      if (measure === block.measure) return block;
+      // A format and rules were written for the old measure's values.
+      const { format: _format, conditional: _rules, ...rest } = block;
+      return { ...rest, sort: [], measure };
+    }
   }
 }
 
-export const ZONE_CAP: Partial<Record<Zone, number>> = { category: 1, series: 1 };
+export const ZONE_CAP: Partial<Record<Zone, number>> = { category: 1, series: 1, value: 1 };
 
 /** Why a field can't go in a zone, or null when it can. */
 export function refuseDrop(
@@ -261,7 +279,7 @@ export function refuseDrop(
   const role = ZONE_ROLE[zone];
   const zoneName = ZONE_LABEL[zone];
   if (role !== "any" && field.role !== role)
-    return `${zoneName} take ${role === "dimension" ? "dimensions" : "measures"}; ${label} is a ${field.role}`;
+    return `${zoneName} ${zone === "value" ? "takes" : "take"} ${role === "dimension" ? "dimensions" : "measures"}; ${label} is a ${field.role}`;
   if (zoneIds(block, zone).includes(field.id)) return `${label} is already there`;
   if (otherZoneIds(block, zone).includes(field.id)) return `${label} is already in this block`;
   const replaces = ZONE_CAP[zone] === 1 && zoneIds(block, zone).length > 0;
@@ -364,6 +382,18 @@ export function setAggregation(
       ? block.filters.map((f: Filter) => (f.field === from ? { ...f, field: to } : f))
       : block.filters,
   };
+  if (out.type === "kpi")
+    // The measure keeps its format and rules; a target or comparison field follows too.
+    return {
+      ...out,
+      measure: out.measure && swap(out.measure),
+      ...(out.target?.kind === "measure"
+        ? { target: { ...out.target, field: swap(out.target.field) } }
+        : {}),
+      ...(out.comparison
+        ? { comparison: { ...out.comparison, field: swap(out.comparison.field) } }
+        : {}),
+    };
   if (out.type === "table")
     // The column keeps its header text, width, format, alignment and formatting.
     return {
@@ -467,6 +497,8 @@ export function dropOn(
       return into("columns");
     case "crosstab":
       return into(field.role === "measure" ? "measures" : "rows");
+    case "kpi":
+      return into("value");
     case "chart": {
       if (field.role === "measure") return into("measures");
       if (!block.category) return into("category");

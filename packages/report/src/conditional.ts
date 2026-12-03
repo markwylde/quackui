@@ -417,6 +417,7 @@ export function crosstabFormatters(
 /** A table column's or crosstab measure's formatting. */
 export function conditionalOf(block: DataBlock, field: string): Conditional | undefined {
   if (block.type === "table") return block.columns.find((c) => c.field === field)?.conditional;
+  if (block.type === "kpi") return field === block.measure ? block.conditional : undefined;
   if (
     block.type === "crosstab" &&
     block.measureFormats &&
@@ -436,6 +437,8 @@ export function formattedFields(block: DataBlock): { field: string; conditional:
       field,
       conditional,
     }));
+  if (block.type === "kpi" && block.measure && block.conditional)
+    return [{ field: block.measure, conditional: block.conditional }];
   return [];
 }
 
@@ -468,6 +471,12 @@ export function setConditional(
       block,
       next && !isBlank(next) ? { ...others, [field]: next } : others,
     );
+  }
+  if (block.type === "kpi") {
+    if (field !== block.measure) return block;
+    const { conditional: _old, ...rest } = block;
+    // One value has no range: a KPI keeps rules only (kpi-tiles D5).
+    return next?.rules.length ? { ...rest, conditional: { rules: next.rules } } : rest;
   }
   return block;
 }

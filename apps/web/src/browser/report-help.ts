@@ -77,6 +77,11 @@ export const periodNotes = [
   'Date dimensions take op "in_period" with one value: "today", "yesterday", "this:<unit>", "previous:<unit>", "todate:<unit>" (unit week, month, quarter or year), "last:<n>:<unit>" (n 1-1000, unit day, week, month, quarter or year) or "range:<YYYY-MM-DD>:<YYYY-MM-DD>". Weeks start on Monday; both end days are included.',
   "Periods resolve when queries run, in the report time zone (reports.setTimeZone), or the schedule's zone for scheduled runs. Results and runs state resolvedPeriods: field, period, timeZone, start and end.",
 ];
+/** KPI blocks (kpi-tiles), for command help. */
+export const kpiNotes = [
+  'A KPI shows one measure: blocks.setFields with measure. blocks.setProperties sets target ({kind: "value", value} or {kind: "measure", field}), comparison ({field: a date dimension, period?: a relative period, against: "period" or "year"}) and better ("higher" or "lower"); null removes one.',
+  "Without its own period, a comparison shifts the report's and block's in_period filters on its field; with none, the KPI shows no comparison. KPI highlight rules take no colour scale.",
+];
 export const fieldNotes = [
   "Use the id returned by reports.fields for filters, sorts, columns and chart zones. Use the blockId returned by an add command or def.blocks[].id from reports.inspectDraft for an existing block.",
 ];

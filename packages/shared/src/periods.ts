@@ -161,6 +161,87 @@ export function resolvePeriod(token: string, instant: Date, zone = "UTC"): Resol
   return p ? resolvePeriodOn(p, todayIn(instant, zone)) : null;
 }
 
+/** How a derived period moves its base back (kpi-tiles D3). */
+export const SHIFTS = ["prior", "yearago"] as const;
+export type Shift = (typeof SHIFTS)[number];
+
+/** A period, or one derived from it: the period before, or the same period a year earlier. */
+export type QueryPeriod = Period | { kind: "shifted"; shift: Shift; base: Period };
+
+/**
+ * Parse a token the query engine accepts: any period token, or `prior:<token>` /
+ * `yearago:<token>`. Only the engine uses this; saved filters and pickers use `parsePeriod`.
+ */
+export function parseQueryPeriod(token: unknown): QueryPeriod | null {
+  if (typeof token !== "string") return null;
+  for (const shift of SHIFTS) {
+    const prefix = `${shift}:`;
+    if (!token.startsWith(prefix)) continue;
+    const base = parsePeriod(token.slice(prefix.length));
+    return base ? { kind: "shifted", shift, base } : null;
+  }
+  return parsePeriod(token);
+}
+
+/** The token for `base` shifted back: the period before, or a year earlier. */
+export const shiftedToken = (base: string, shift: Shift): string => `${shift}:${base}`;
+
+const daysBetween = (a: string, b: string) =>
+  Math.round((toDate(b).getTime() - toDate(a).getTime()) / 86_400_000);
+
+/** `day` moved by `months` whole months, the day clamped to the target month's end. */
+function addMonths(day: string, months: number): string {
+  const d = toDate(day);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth() + months;
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return ymd(y, m, Math.min(d.getUTCDate(), last));
+}
+
+const UNIT_MONTHS: Record<Exclude<PeriodUnit, "week">, number> = { month: 1, quarter: 3, year: 12 };
+
+/** `day` moved back `n` of `unit`. */
+function back(day: string, unit: LastUnit, n: number): string {
+  if (unit === "day") return addDays(day, -n);
+  if (unit === "week") return addDays(day, -7 * n);
+  return addMonths(day, -UNIT_MONTHS[unit] * n);
+}
+
+const isWeekly = (p: Period) => "unit" in p && p.unit === "week";
+
+/** Resolve a query period against `today`; a shifted one resolves its base on a shifted day. */
+export function resolveQueryPeriodOn(period: QueryPeriod, today: string): ResolvedDates {
+  if (period.kind !== "shifted") return resolvePeriodOn(period, today);
+  const { base, shift } = period;
+  if (base.kind === "range") {
+    if (shift === "yearago")
+      return { start: addMonths(base.start, -12), end: addMonths(base.end, -12) };
+    const days = daysBetween(base.start, base.end) + 1;
+    return { start: addDays(base.start, -days), end: addDays(base.end, -days) };
+  }
+  if (shift === "yearago")
+    return resolvePeriodOn(base, isWeekly(base) ? addDays(today, -364) : addMonths(today, -12));
+  switch (base.kind) {
+    case "today":
+    case "yesterday":
+      return resolvePeriodOn(base, addDays(today, -1));
+    case "last":
+      return resolvePeriodOn(base, back(today, base.unit, base.n));
+    default:
+      return resolvePeriodOn(base, back(today, base.unit, 1));
+  }
+}
+
+/** Resolve a query token at `instant` in `zone`; null when the token is invalid. */
+export function resolveQueryPeriod(
+  token: string,
+  instant: Date,
+  zone = "UTC",
+): ResolvedDates | null {
+  const p = parseQueryPeriod(token);
+  return p ? resolveQueryPeriodOn(p, todayIn(instant, zone)) : null;
+}
+
 const UNIT_LABEL: Record<LastUnit, [string, string]> = {
   day: ["day", "days"],
   week: ["week", "weeks"],
@@ -171,6 +252,11 @@ const UNIT_LABEL: Record<LastUnit, [string, string]> = {
 
 /** Human label: "Last 30 days", "This month", "Year to date", "2026-01-01 to 2026-03-31". */
 export function periodLabel(token: string): string {
+  const q = parseQueryPeriod(token);
+  if (q?.kind === "shifted") {
+    const base = periodLabel(formatPeriod(q.base));
+    return q.shift === "prior" ? `${base}, period before` : `${base}, a year earlier`;
+  }
   const p = parsePeriod(token);
   if (!p) return token;
   switch (p.kind) {
@@ -205,5 +291,6 @@ export const WRITE_FEATURES = [
   "reportContent",
   "caseInsensitiveFilters",
   "valueFormats",
+  "kpiTiles",
 ] as const;
 export type WriteFeature = (typeof WRITE_FEATURES)[number];

@@ -7,6 +7,7 @@ import {
   type ReportDefinition,
   type ReportTab,
   type ResultValue,
+  RUN_PARTS,
   type TabSection,
 } from "@quackui/shared";
 import { type ReactNode, useMemo } from "react";
@@ -33,9 +34,7 @@ export function useTabSections(
       ...list.flatMap(({ id, load }) => [
         id,
         load.q.block,
-        ...(["main", "rowTotals", "colTotals", "grand"] as const).map(
-          (part) => load.state.results[part],
-        ),
+        ...RUN_PARTS.map((part) => load.state.results[part]),
       ]),
     ],
     () =>

@@ -112,3 +112,35 @@ test("timestamps match by their UTC day", async () => {
   const rows = await runSql(f, out.compiled.sql, out.compiled.params);
   expect(rows.map((r) => r[0])).toEqual(["a", "b"]);
 });
+
+test("a KPI's earlier period resolves on the same clock and is recorded (kpi-tiles D3)", async () => {
+  const out = await compileAt(
+    {
+      dimensions: ["d:snapd"],
+      filters: [{ field: "d:snapd", op: "in_period", values: ["prior:this:week"] }],
+      timeZone: "Australia/Sydney",
+    },
+    "2024-01-14T20:00:00Z", // Monday 2024-01-15 in Sydney
+  );
+  if (!("compiled" in out)) throw new Error(JSON.stringify(out));
+  expect(out.spec.filters).toEqual([
+    { field: "d:snapd", op: "between", values: ["2024-01-08", "2024-01-14"] },
+  ]);
+  expect(out.resolvedPeriods).toEqual([
+    {
+      field: "d:snapd",
+      period: "prior:this:week",
+      timeZone: "Australia/Sydney",
+      start: "2024-01-08",
+      end: "2024-01-14",
+    },
+  ]);
+  const bad = await compileAt(
+    {
+      dimensions: ["d:snapd"],
+      filters: [{ field: "d:snapd", op: "in_period", values: ["prior:prior:today"] }],
+    },
+    "2024-01-14T20:00:00Z",
+  );
+  expect("problems" in bad && bad.problems.map((p) => p.code)).toEqual(["filter_value"]);
+});

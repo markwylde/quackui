@@ -456,7 +456,7 @@ test("value formats follow their field through turn into, aggregation, replace a
     { type: "chart", chart: "pie" },
     fields,
   ).block;
-  expect(pie.type !== "table" && pie.fieldFormats).toBeFalsy();
+  expect(pie.type === "chart" && pie.fieldFormats).toBeFalsy();
 
   // Aggregation change: the format follows the new ref.
   const xb = block({
