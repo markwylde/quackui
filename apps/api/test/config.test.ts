@@ -190,3 +190,12 @@ describe("export settings", () => {
     expect(() => loadConfig({ QUACKUI_RENDERER_TOKEN: "short" })).toThrow(/QUACKUI_RENDERER_TOKEN/);
   });
 });
+
+test("report revisions kept: default 50, from 1 to 1000", () => {
+  expect(loadConfig({}).reportRevisions).toBe(50);
+  expect(loadConfig({ QUACKUI_REPORT_REVISIONS: "3" }).reportRevisions).toBe(3);
+  expect(() => loadConfig({ QUACKUI_REPORT_REVISIONS: "0" })).toThrow(/QUACKUI_REPORT_REVISIONS/);
+  expect(() => loadConfig({ QUACKUI_REPORT_REVISIONS: "1001" })).toThrow(
+    /QUACKUI_REPORT_REVISIONS/,
+  );
+});

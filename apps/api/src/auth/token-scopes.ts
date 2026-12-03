@@ -21,6 +21,9 @@ export const TOKEN_ROUTES: Record<string, RouteScope> = {
   "DELETE /api/reports/:id": "reports:write",
   "POST /api/reports/:id/duplicate": "reports:write",
   "POST /api/reports/:id/move": "reports:write",
+  "GET /api/reports/:id/revisions": "reports:read",
+  "GET /api/reports/:id/revisions/:revision": "reports:read",
+  "POST /api/reports/:id/revisions/:revision/restore": "reports:write",
   "POST /api/reports/:id/images": "reports:write",
   "GET /api/reports/:id/images/:imageId": "reports:read",
 

@@ -402,8 +402,48 @@ describe.skipIf(!hasDb)("report tabs and content", () => {
       expect(new Set(await stored(id))).toEqual(new Set([inUse, inRun, draft]));
       expect((await get(id, old)).status).toBe(404);
       await app.sql`DELETE FROM report_runs WHERE id = ${r.id}`;
+      // The revision that used it is still kept.
+      await purgeImages(app.sql);
+      expect(new Set(await stored(id))).toEqual(new Set([inUse, inRun, draft]));
+      await app.sql`DELETE FROM report_revisions WHERE report_id = ${id}
+        AND revision < (SELECT revision FROM reports WHERE id = ${id})`;
       await purgeImages(app.sql);
       expect(new Set(await stored(id))).toEqual(new Set([inUse, draft]));
+    });
+
+    test("a kept revision keeps its image, so restoring it shows the image", async () => {
+      const id = await create({ blocks: [table("a", "tab1")] });
+      const logo = await uploaded(id);
+      expect(
+        (await update(id, { blocks: [table("a", "tab1"), image("i", "tab1", logo)] })).status,
+      ).toBe(200);
+      expect((await update(id, { blocks: [table("a", "tab1")] })).status).toBe(200);
+      await app.sql`UPDATE report_images SET created_at = now() - interval '25 hours'
+        WHERE report_id = ${id}`;
+      await purgeImages(app.sql);
+      expect(await stored(id)).toEqual([logo]);
+      const restored = await app.req(`/api/reports/${id}/revisions/2/restore`, {
+        json: { baseRevision: 3 },
+        cookie: editor,
+      });
+      expect(restored.status).toBe(200);
+      const blocks = (await readJson(restored)).report.definition.blocks;
+      expect(blocks.find((b: { type: string }) => b.type === "image").imageId).toBe(logo);
+      expect((await get(id, logo)).status).toBe(200);
+    });
+
+    test("images kept only for history don't count toward the upload limits", async () => {
+      const id = await create({ blocks: [] });
+      const first = await uploaded(id);
+      await app.sql`
+        INSERT INTO report_images (report_id, mime, bytes, width, height, size)
+        SELECT report_id, mime, bytes, width, height, size FROM report_images,
+          generate_series(1, ${MAX_REPORT_IMAGES - 1}) WHERE id = ${first}`;
+      expect(await codeOf(await upload(id))).toBe("image_quota");
+      // Past the grace period, unused by the report: only history could keep them.
+      await app.sql`UPDATE report_images SET created_at = now() - interval '25 hours'
+        WHERE report_id = ${id}`;
+      expect((await upload(id)).status).toBe(201);
     });
 
     test("a copy of a report has the images it uses; deleting a report deletes its own", async () => {

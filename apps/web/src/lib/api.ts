@@ -68,6 +68,8 @@ import {
   ReportImageResponseSchema,
   ReportListResponseSchema,
   ReportResponseSchema,
+  ReportRevisionListSchema,
+  ReportRevisionResponseSchema,
   ReportShareLinksResponseSchema,
   type ResetByLinkRequest,
   RowPreviewResponseSchema,
@@ -363,6 +365,18 @@ export const api = {
       await request(`/api/reports/${id}/duplicate`, ReportResponseSchema, {
         method: "POST",
         ...(folderId ? { body: { folderId } } : {}),
+      })
+    ).report,
+  reportRevisions: (id: string) =>
+    request(`/api/reports/${id}/revisions`, ReportRevisionListSchema),
+  reportRevision: async (id: string, revision: number) =>
+    (await request(`/api/reports/${id}/revisions/${revision}`, ReportRevisionResponseSchema))
+      .revision,
+  /** Saves a kept revision as a new one, given the current revision the caller saw. */
+  restoreReportRevision: async (id: string, revision: number, baseRevision: number) =>
+    (
+      await request(`/api/reports/${id}/revisions/${revision}/restore`, ReportResponseSchema, {
+        body: { baseRevision },
       })
     ).report,
   moveReport: async (id: string, folderId: string) =>

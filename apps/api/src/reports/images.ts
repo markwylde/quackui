@@ -192,7 +192,7 @@ export async function copyImages(sql: SQL, from: string, to: string, def: Report
 /** How long an image no definition names is kept, for unsaved drafts and undo. */
 export const IMAGE_GRACE_HOURS = 24;
 
-/** Deletes old images that neither their report nor any of its retained runs uses. */
+/** Deletes old images that neither their report, its retained runs nor its kept revisions use. */
 export async function purgeImages(sql: SQL, graceHours = IMAGE_GRACE_HOURS): Promise<number> {
   const grace = `${graceHours} hours`;
   const reports: { id: string }[] = await sql`
@@ -210,6 +210,7 @@ export async function purgeImages(sql: SQL, graceHours = IMAGE_GRACE_HOURS): Pro
             SELECT 1 FROM (
               SELECT definition FROM reports WHERE id = ${id}
               UNION ALL SELECT definition FROM report_runs WHERE report_id = ${id}
+              UNION ALL SELECT definition FROM report_revisions WHERE report_id = ${id}
             ) d
             WHERE strpos(d.definition::text, i.id::text) > 0)
         RETURNING i.id`;
@@ -245,9 +246,15 @@ export function imageRoutes(handler: Handler) {
           // Uploads to one report wait for each other, so the limits hold.
           await tx`SELECT 1 FROM reports WHERE id = ${id} FOR UPDATE`;
           await requireReport(tx, a, id, "edit");
+          // Images kept only for runs or past revisions don't count: those the report uses now
+          // and recent uploads (not yet purgeable) do.
           const [used]: { n: number; bytes: number }[] = await tx`
-            SELECT count(*)::int AS n, coalesce(sum(size), 0)::int AS bytes
-            FROM report_images WHERE report_id = ${id}`;
+            SELECT count(*)::int AS n, coalesce(sum(i.size), 0)::int AS bytes
+            FROM report_images i
+            WHERE i.report_id = ${id}
+              AND (i.created_at >= now() - ${`${IMAGE_GRACE_HOURS} hours`}::interval
+                OR EXISTS (SELECT 1 FROM reports r WHERE r.id = ${id}
+                  AND strpos(r.definition::text, i.id::text) > 0))`;
           if ((used?.n ?? 0) >= MAX_REPORT_IMAGES)
             throw new HttpError(
               409,

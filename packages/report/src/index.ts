@@ -13,6 +13,7 @@ export type {
 export * from "./chart-prepared";
 export * from "./chart-primary-dataset";
 export * from "./chart-roles.ts";
+export * from "./compare.ts";
 export * from "./conditional.ts";
 export * from "./conditional-palette.ts";
 export * from "./describe.ts";

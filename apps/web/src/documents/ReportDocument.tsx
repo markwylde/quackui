@@ -16,7 +16,7 @@ import {
   type ReportDetail,
   type ReportFilter,
 } from "@quackui/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Boxes,
   CalendarClock,
@@ -69,7 +69,14 @@ import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { canEditReport } from "@/lib/folders";
 import { timeAgo } from "@/lib/format";
-import { FOLDERS_KEY, RUNS_KEY, schedulesKey, shareLinksKey } from "@/lib/keys";
+import {
+  FOLDERS_KEY,
+  RUNS_KEY,
+  restoredKey,
+  revisionsKey,
+  schedulesKey,
+  shareLinksKey,
+} from "@/lib/keys";
 import { useShell } from "@/shell/context";
 import {
   DocBody,
@@ -136,19 +143,30 @@ export function ReportDocument() {
       reportKey(doc.ref),
       schedulesKey(doc.ref),
       shareLinksKey(doc.ref),
+      revisionsKey(doc.ref),
       [...RUNS_KEY, { reportId: doc.ref, limit: 10 }],
       ...(model.error ? [["model", report.data?.model.id]] : []),
     ],
   );
   useDocTitle(report.data?.name);
   const canEdit = !!report.data && canEditReport(shell.user, report.data);
+  const dirty = useWorkspaceState((s) => !!s.dirty[doc.id]);
+  const restores =
+    useQuery({
+      queryKey: restoredKey(doc.ref),
+      queryFn: () => 0,
+      initialData: 0,
+      staleTime: Number.POSITIVE_INFINITY,
+    }).data ?? 0;
   const [publication, setPublication] = useState<RefreshPublication | null>(null);
   const [params, setParams] = useDocSearch();
-  const bottom: BottomTab = params.get("pane") === "schedules" ? "schedules" : "history";
+  const paneParam = params.get("pane");
+  const bottom: BottomTab =
+    paneParam === "schedules" || (paneParam === "versions" && canEdit) ? paneParam : "history";
   const setBottom = useCallback(
     (t: BottomTab) => {
       const p = new URLSearchParams(params);
-      if (t === "schedules") p.set("pane", "schedules");
+      if (t !== "history") p.set("pane", t);
       else p.delete("pane");
       setParams(p);
     },
@@ -187,6 +205,8 @@ export function ReportDocument() {
 
   const pane = (
     <ReportBottomPane
+      report={r}
+      dirty={dirty}
       reportId={r.id}
       reportName={r.name}
       modelId={r.model.id}
@@ -202,9 +222,10 @@ export function ReportDocument() {
     return (
       <ReportCalculations.Provider value={saved}>
         {pane}
-        {/* Keyed by report only: a newer revision never replaces the draft without asking. */}
+        {/* Keyed by report and restores only: a newer revision never replaces the draft without
+            asking, while a restore (allowed only without unsaved changes) reloads it. */}
         <ReportEditing
-          key={r.id}
+          key={`${r.id}:${restores}`}
           initial={r}
           model={modelDef}
           sources={modelVersion.sources}

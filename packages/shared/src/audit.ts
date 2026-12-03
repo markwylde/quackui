@@ -38,6 +38,7 @@ export const AUDIT_ACTIONS = {
   edit: [
     "report.create",
     "report.update",
+    "report.restore",
     "report.duplicate",
     "report.move",
     "report.delete",

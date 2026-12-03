@@ -220,6 +220,12 @@
     "destinations.delete",
     "workspace.openFile"
   ],
+  "Report versions": [
+    "reports.revisions",
+    "reports.compareRevision",
+    "reports.restoreRevision",
+    "workspace.setPane"
+  ],
   "Share links": [
     "reports.shareLinks",
     "reports.revokeShareLink",

@@ -506,6 +506,37 @@ export type ReportDetail = z.infer<typeof ReportDetailSchema>;
 export const ReportResponseSchema = z.object({ report: ReportDetailSchema });
 export const ReportListResponseSchema = z.object({ reports: z.array(ReportSummarySchema) });
 
+/** A kept revision of a report (report-version-history), without its definition. */
+export const ReportRevisionSummarySchema = z.object({
+  revision: z.number().int(),
+  name: z.string(),
+  createdBy: Person,
+  createdAt: z.string(),
+  /** The report's current revision. */
+  current: z.boolean(),
+});
+export type ReportRevisionSummary = z.infer<typeof ReportRevisionSummarySchema>;
+
+/** Kept revisions, newest first, and how many a report keeps. */
+export const ReportRevisionListSchema = z.object({
+  revisions: z.array(ReportRevisionSummarySchema),
+  limit: z.number().int(),
+});
+export type ReportRevisionList = z.infer<typeof ReportRevisionListSchema>;
+
+export const ReportRevisionSchema = ReportRevisionSummarySchema.extend({
+  description: z.string().nullable(),
+  definition: ReportDefinitionReadSchema,
+});
+export type ReportRevision = z.infer<typeof ReportRevisionSchema>;
+export const ReportRevisionResponseSchema = z.object({ revision: ReportRevisionSchema });
+
+/** Restore a kept revision as a new one, given the current revision the editor saw. */
+export const RestoreReportRevisionRequestSchema = z.object({
+  baseRevision: z.number().int().min(1),
+});
+export type RestoreReportRevisionRequest = z.infer<typeof RestoreReportRevisionRequestSchema>;
+
 /** Prompt answers as carried in a viewer URL: values, or null to clear an optional prompt. */
 export const PromptAnswerSchema = z.array(FilterValueSchema).max(1000).nullable();
 export type PromptAnswer = z.infer<typeof PromptAnswerSchema>;
