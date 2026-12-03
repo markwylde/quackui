@@ -291,11 +291,15 @@ A free-form report SHALL keep its layout at every width. When its page is wider 
 - **THEN** the left block shows above the right one, each the full width
 
 ### Requirement: Turn into
-An editor SHALL be able to turn a block into a table, a crosstab, or a column, bar, line or pie chart, from its context menu or the properties panel. The block SHALL keep its title, position, size, and the filters and settings the new type allows. The change can be undone.
+An editor SHALL be able to turn a block into a table, a crosstab, or a column, bar, line or pie chart, from its context menu or the properties panel. The block SHALL keep its title, position, size, and the filters and settings the new type allows. The change can be undone. KPI blocks SHALL NOT offer Turn into, and no block SHALL turn into a KPI.
 
 #### Scenario: Table to column chart
 - **WHEN** an editor turns a table of Category, Year and Net amount into a column chart
 - **THEN** the chart has Category as its axis, Year as its series and Net amount as its value
+
+#### Scenario: KPI has no Turn into
+- **WHEN** an editor opens a KPI block's context menu
+- **THEN** it offers no Turn into
 
 ### Requirement: Turn into keeps fields
 Turning a block into another type SHALL keep every field the new type can hold:
