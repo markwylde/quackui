@@ -38,6 +38,9 @@ The web service sends a Content Security Policy, `X-Content-Type-Options: nosnif
 `Referrer-Policy: same-origin` with every response it serves or proxies. Scripts come only from
 QuackUI itself, and no site, including your own, can show QuackUI in a frame.
 
+The UI's scripts, styles and other text files are compressed when the image is built, and sent
+Brotli- or gzip-encoded to browsers that accept it. API responses are passed through as they are.
+
 ### Behind a reverse proxy
 
 Set `QUACKUI_PUBLIC_URL` to the address browsers use, and `QUACKUI_TRUSTED_PROXIES` to the proxy's

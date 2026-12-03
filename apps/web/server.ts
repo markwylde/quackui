@@ -78,6 +78,31 @@ export function maxBodyFromEnv(env: Record<string, string | undefined> = process
   return (Number.isFinite(mb) && mb > 0 ? mb : DEFAULT_MAX_UPLOAD_MB) * 1024 * 1024 + 1024 * 1024;
 }
 
+/** Encodings the build leaves beside a file (precompress.ts), best first. */
+const ENCODED_COPIES = [
+  { encoding: "br", extension: ".br" },
+  { encoding: "gzip", extension: ".gz" },
+] as const;
+
+/**
+ * Whether an `Accept-Encoding` header allows an encoding: named with a weight above 0, or covered
+ * by `*`. Weights only rule encodings in or out; the server picks between those allowed.
+ */
+export function acceptsEncoding(header: string | null, encoding: string): boolean {
+  if (!header) return false;
+  let wildcard = false;
+  for (const part of header.split(",")) {
+    const [raw, ...params] = part.split(";").map((s) => s.trim().toLowerCase());
+    // RFC 9110 §8.4.1.3: x-gzip is an alias of gzip.
+    const name = raw === "x-gzip" ? "gzip" : raw;
+    const weight = params.find((p) => /^q\s*=/.test(p));
+    const allowed = weight === undefined || Number(weight.replace(/^q\s*=\s*/, "")) > 0;
+    if (name === encoding) return allowed;
+    if (name === "*") wildcard = allowed;
+  }
+  return wildcard;
+}
+
 export function createWebServer(opts: WebServerOptions) {
   const staticRoot = resolve(opts.staticDir);
   const apiBase = opts.apiUrl.replace(/\/+$/, "");
@@ -116,7 +141,39 @@ export function createWebServer(opts: WebServerOptions) {
     }
   }
 
-  async function serveStatic(pathname: string): Promise<Response | null> {
+  /**
+   * A file of the built UI, or its Brotli or gzip copy when the request accepts one. A request
+   * for a range gets the file itself: a range of a copy is not a range of the file.
+   */
+  async function sendFile(
+    req: Request,
+    path: string,
+    headers: Record<string, string>,
+  ): Promise<Response> {
+    const file = Bun.file(path);
+    const ranged = req.headers.has("range");
+    const accept = req.headers.get("accept-encoding");
+    let copies = false;
+    for (const { encoding, extension } of ENCODED_COPIES) {
+      const copy = Bun.file(path + extension);
+      if (!(await copy.exists())) continue;
+      copies = true;
+      if (ranged || !acceptsEncoding(accept, encoding)) continue;
+      return new Response(copy, {
+        headers: {
+          "content-type": file.type,
+          ...headers,
+          "content-encoding": encoding,
+          vary: "Accept-Encoding",
+        },
+      });
+    }
+    return new Response(file, {
+      headers: copies ? { ...headers, vary: "Accept-Encoding" } : headers,
+    });
+  }
+
+  async function serveStatic(req: Request, pathname: string): Promise<Response | null> {
     let decoded: string;
     try {
       decoded = decodeURIComponent(pathname);
@@ -125,19 +182,19 @@ export function createWebServer(opts: WebServerOptions) {
     }
     const target = resolve(staticRoot, `.${normalize(`/${decoded}`)}`);
     if (target !== staticRoot && !target.startsWith(staticRoot + sep)) return null;
-    const file = Bun.file(target);
-    if (!(await file.exists()) || target === staticRoot) return null;
+    if (!(await Bun.file(target).exists()) || target === staticRoot) return null;
     const immutable = pathname.startsWith("/assets/");
-    return new Response(file, {
-      headers: { "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache" },
+    return sendFile(req, target, {
+      "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
     });
   }
 
-  async function index(): Promise<Response> {
-    const file = Bun.file(resolve(staticRoot, "index.html"));
-    if (!(await file.exists())) return new Response("UI not built", { status: 503 });
-    return new Response(file, {
-      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+  async function index(req: Request): Promise<Response> {
+    const path = resolve(staticRoot, "index.html");
+    if (!(await Bun.file(path).exists())) return new Response("UI not built", { status: 503 });
+    return sendFile(req, path, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-cache",
     });
   }
 
@@ -157,11 +214,11 @@ export function createWebServer(opts: WebServerOptions) {
     if (url.pathname === "/healthz") return new Response("ok");
     if (req.method !== "GET" && req.method !== "HEAD")
       return new Response("Method Not Allowed", { status: 405 });
-    const file = await serveStatic(url.pathname);
+    const file = await serveStatic(req, url.pathname);
     if (file) return file;
     // Missing build assets are real 404s; everything else is a client-side route.
     if (url.pathname.startsWith("/assets/")) return new Response("Not Found", { status: 404 });
-    return index();
+    return index(req);
   }
 
   return Bun.serve({
