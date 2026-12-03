@@ -1256,6 +1256,7 @@ export function ReportEditing({
                 definition={model}
                 draggable
                 stateKey={initial.model.id}
+                sources={sources}
                 calculations={calcs}
                 problems={calcProblems}
                 addCalculation={() => setEditingCalc("new")}

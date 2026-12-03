@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
 import { AcknowledgeOverlapSchema } from "./overlap.ts";
 import { RowScopeSchema } from "./query.ts";
-import { keyPart } from "./sources.ts";
+import { keyPart, SourceLocationSchema } from "./sources.ts";
 
 export const ALIAS_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
 export const AliasSchema = z.string().regex(ALIAS_PATTERN, "Use a lowercase identifier");
@@ -176,6 +176,9 @@ export const VersionSourceSchema = z.object({
   sourceId: z.string(),
   sourceName: z.string(),
   fingerprint: z.string(),
+  /** Where the source file lives, for grouping its tables by directory. */
+  sourceLocation: SourceLocationSchema.optional(),
+  sourcePath: z.string().optional(),
 });
 export type VersionSource = z.infer<typeof VersionSourceSchema>;
 

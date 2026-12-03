@@ -213,7 +213,12 @@ function ModelReading({ mode }: { mode: ModeControl }) {
             label: "Fields",
             count: def.dimensions.length + def.measures.length + (def.calculations?.length ?? 0),
             content: (
-              <FieldTree definition={def} problems={problemMap} onCalculation={setViewing} />
+              <FieldTree
+                definition={def}
+                sources={version.sources}
+                problems={problemMap}
+                onCalculation={setViewing}
+              />
             ),
           },
         ]}
