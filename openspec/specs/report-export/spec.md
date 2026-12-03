@@ -26,7 +26,7 @@ A signed-in user SHALL be able to export or print exactly what they are allowed 
 - **THEN** the file holds only their rows, and an XLSX or PDF says the data is limited
 
 ### Requirement: Block export
-Each table, crosstab and chart block with data SHALL offer export as CSV and as XLSX. A table SHALL export its columns in order with their header text, and a crosstab its pivoted grid with the totals it shows.
+Each table, crosstab, chart and KPI block with data SHALL offer export as CSV and as XLSX. A table SHALL export its columns in order with their header text, and a crosstab its pivoted grid with the totals it shows.
 
 #### Scenario: Table as CSV
 - **WHEN** a user exports a table titled "Sales by country" as CSV
@@ -35,6 +35,10 @@ Each table, crosstab and chart block with data SHALL offer export as CSV and as 
 #### Scenario: Crosstab with totals
 - **WHEN** a user exports a crosstab with row, column and grand totals
 - **THEN** the file holds the grid with row and column headers and the engine-computed totals
+
+#### Scenario: KPI as CSV
+- **WHEN** a user exports a KPI block as CSV
+- **THEN** the file holds one header row and one row with the KPI's values
 
 ### Requirement: Exported data is not limited by drawing
 A chart of any type SHALL export the returned values of the fields it uses as a flat table. Display limits and drawing omissions, including a crosstab's displayed-column cap, SHALL NOT remove data. Data typed into chart settings SHALL NOT be exported. A chart this version can't read SHALL be reported as unavailable.
