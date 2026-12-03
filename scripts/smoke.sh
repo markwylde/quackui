@@ -69,6 +69,15 @@ code="$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/api/users")"
 echo "==> UI is served"
 curl -fsS "$BASE/login" | grep -q '<div id="root">' || fail "UI not served"
 
+echo "==> UI files are served compressed"
+script="$(curl -fsS "$BASE/login" | grep -o '/assets/[^"]*\.js' | head -n 1 || true)"
+[ -n "$script" ] || fail "no script in the page"
+for encoding in br gzip; do
+  headers="$(curl -fsS -o /dev/null -D - -H "Accept-Encoding: $encoding" "$BASE$script" | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
+  grep -qx "content-encoding: $encoding" <<<"$headers" || fail "$script not served as $encoding"
+  grep -qx "vary: accept-encoding" <<<"$headers" || fail "$script served without Vary: Accept-Encoding"
+done
+
 if [ "$SAMPLES" != "false" ]; then
   echo "==> sample files exist"
   for f in retail.duckdb web_analytics.duckdb; do

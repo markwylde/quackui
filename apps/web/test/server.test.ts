@@ -2,8 +2,16 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { parseTrustedProxies } from "../forwarded.ts";
-import { createWebServer, longRouteTimeout, maxBodyFromEnv, secondsFromEnv } from "../server.ts";
+import { precompressDir } from "../precompress.ts";
+import {
+  acceptsEncoding,
+  createWebServer,
+  longRouteTimeout,
+  maxBodyFromEnv,
+  secondsFromEnv,
+} from "../server.ts";
 
 let dir: string;
 let api: ReturnType<typeof Bun.serve>;
@@ -308,4 +316,175 @@ describe("api proxy", () => {
       slow.stop(true);
     }
   }, 30_000);
+});
+
+describe("compressed static files", () => {
+  const SCRIPT = `export const rows = [${'"duck", '.repeat(5000)}];\n`;
+  const PAGE = `<!doctype html><div id=root></div>${"<!-- quack -->".repeat(200)}`;
+  let root: string;
+  let server: ReturnType<typeof createWebServer>;
+  let origin: string;
+
+  /** A request whose response body is left as the server sent it. */
+  const get = (path: string, headers: Record<string, string> = {}, method = "GET") =>
+    fetch(`${origin}${path}`, { method, headers, decompress: false } as RequestInit);
+  const sizeOf = (name: string) => Bun.file(join(root, name)).size;
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "web-compressed-"));
+    mkdirSync(join(root, "assets"));
+    writeFileSync(join(root, "index.html"), PAGE);
+    writeFileSync(join(root, "assets", "app.js"), SCRIPT);
+    writeFileSync(join(root, "assets", "gzip-only.js"), SCRIPT);
+    writeFileSync(join(root, "assets", "tiny.js"), "console.log(1)");
+    writeFileSync(join(root, "logo.png"), "p".repeat(5000));
+    precompressDir(root);
+    rmSync(join(root, "assets", "gzip-only.js.br"));
+    server = createWebServer({
+      apiUrl: "http://127.0.0.1:9",
+      staticDir: root,
+      port: 0,
+      hostname: "127.0.0.1",
+    });
+    origin = `http://127.0.0.1:${server.port}`;
+  });
+
+  afterAll(() => {
+    server.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("Brotli for a browser that accepts Brotli and gzip", async () => {
+    const r = await get("/assets/app.js", { "accept-encoding": "gzip, br" });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-encoding")).toBe("br");
+    expect(r.headers.get("content-type")).toContain("javascript");
+    expect(r.headers.get("vary")).toBe("Accept-Encoding");
+    expect(r.headers.get("content-length")).toBe(String(sizeOf("assets/app.js.br")));
+    const body = Buffer.from(await r.arrayBuffer());
+    expect(body.length).toBeLessThan(SCRIPT.length);
+    expect(brotliDecompressSync(body).toString()).toBe(SCRIPT);
+  });
+
+  test("gzip for a client that accepts only gzip", async () => {
+    const r = await get("/assets/app.js", { "accept-encoding": "gzip" });
+    expect(r.headers.get("content-encoding")).toBe("gzip");
+    expect(r.headers.get("content-type")).toContain("javascript");
+    expect(r.headers.get("vary")).toBe("Accept-Encoding");
+    expect(gunzipSync(Buffer.from(await r.arrayBuffer())).toString()).toBe(SCRIPT);
+  });
+
+  test("the original for a client that accepts no encoding, still with Vary", async () => {
+    const none: Record<string, string>[] = [
+      {},
+      { "accept-encoding": "identity" },
+      { "accept-encoding": "" },
+    ];
+    for (const headers of none) {
+      const r = await get("/assets/app.js", headers);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-encoding")).toBeNull();
+      expect(r.headers.get("vary")).toBe("Accept-Encoding");
+      expect(await r.text()).toBe(SCRIPT);
+    }
+  });
+
+  test("weights rule encodings out, and the server prefers Brotli among the rest", async () => {
+    const encodingFor = async (accept: string) =>
+      (await get("/assets/app.js", { "accept-encoding": accept })).headers.get("content-encoding");
+    expect(await encodingFor("br;q=0, gzip")).toBe("gzip");
+    expect(await encodingFor("*")).toBe("br");
+    expect(await encodingFor("gzip, *;q=0")).toBe("gzip");
+    expect(await encodingFor("gzip;q=1, br;q=0.5")).toBe("br");
+    expect(await encodingFor("GZIP ; Q=0.8 , deflate")).toBe("gzip");
+    expect(await encodingFor("deflate, zstd")).toBeNull();
+  });
+
+  test("the original, with 200, when every encoding is refused", async () => {
+    for (const accept of ["identity;q=0", "*;q=0", "br;q=0, gzip;q=0, identity;q=0"]) {
+      const r = await get("/assets/app.js", { "accept-encoding": accept });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-encoding")).toBeNull();
+      expect(await r.text()).toBe(SCRIPT);
+    }
+  });
+
+  test("gzip when only a gzip copy exists", async () => {
+    const r = await get("/assets/gzip-only.js", { "accept-encoding": "gzip, br" });
+    expect(r.headers.get("content-encoding")).toBe("gzip");
+    expect(r.headers.get("vary")).toBe("Accept-Encoding");
+    const brotliOnly = await get("/assets/gzip-only.js", { "accept-encoding": "br" });
+    expect(brotliOnly.headers.get("content-encoding")).toBeNull();
+    expect(brotliOnly.headers.get("vary")).toBe("Accept-Encoding");
+    expect(await brotliOnly.text()).toBe(SCRIPT);
+  });
+
+  test("HEAD has the copy's headers and no body", async () => {
+    const r = await get("/assets/app.js", { "accept-encoding": "br" }, "HEAD");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-encoding")).toBe("br");
+    expect(r.headers.get("content-length")).toBe(String(sizeOf("assets/app.js.br")));
+    expect((await r.arrayBuffer()).byteLength).toBe(0);
+  });
+
+  test("the page of a client-side route is encoded", async () => {
+    for (const path of ["/", "/login", "/reports/123"]) {
+      const r = await get(path, { "accept-encoding": "gzip, br" });
+      expect(r.headers.get("content-encoding")).toBe("br");
+      expect(r.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(r.headers.get("cache-control")).toBe("no-cache");
+      expect(r.headers.get("vary")).toBe("Accept-Encoding");
+      expect(brotliDecompressSync(Buffer.from(await r.arrayBuffer())).toString()).toBe(PAGE);
+    }
+  });
+
+  test("files with no copy are sent as they are", async () => {
+    for (const [path, type] of [
+      ["/logo.png", "image/png"],
+      ["/assets/tiny.js", "javascript"],
+    ] as const) {
+      const r = await get(path, { "accept-encoding": "gzip, br" });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-encoding")).toBeNull();
+      expect(r.headers.get("vary")).toBeNull();
+      expect(r.headers.get("content-type")).toContain(type);
+    }
+  });
+
+  test("a range request is answered from the original file", async () => {
+    const plain = await get("/assets/app.js", { range: "bytes=0-9" });
+    const r = await get("/assets/app.js", { range: "bytes=0-9", "accept-encoding": "gzip, br" });
+    expect(r.status).toBe(plain.status);
+    expect(r.headers.get("content-encoding")).toBeNull();
+    expect(r.headers.get("vary")).toBe("Accept-Encoding");
+    expect(await r.text()).toBe(await plain.text());
+  });
+
+  test("an encoded asset keeps its caching and the security headers", async () => {
+    const r = await get("/assets/app.js", { "accept-encoding": "br" });
+    expect(r.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(r.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("referrer-policy")).toBe("same-origin");
+  });
+
+  test("a browser decodes the response to the original", async () => {
+    const r = await fetch(`${origin}/assets/app.js`, { headers: { "accept-encoding": "br" } });
+    expect(await r.text()).toBe(SCRIPT);
+  });
+
+  test("acceptsEncoding reads names, weights and the wildcard", () => {
+    expect(acceptsEncoding(null, "br")).toBe(false);
+    expect(acceptsEncoding("", "br")).toBe(false);
+    expect(acceptsEncoding("gzip, br", "br")).toBe(true);
+    expect(acceptsEncoding("gzip", "br")).toBe(false);
+    expect(acceptsEncoding("br;q=0", "br")).toBe(false);
+    expect(acceptsEncoding("br;q=0.001", "br")).toBe(true);
+    expect(acceptsEncoding("*", "gzip")).toBe(true);
+    expect(acceptsEncoding("*, gzip;q=0", "gzip")).toBe(false);
+    expect(acceptsEncoding("gzip;q=0, *", "gzip")).toBe(false);
+    expect(acceptsEncoding("*;q=0, gzip", "gzip")).toBe(true);
+    expect(acceptsEncoding("br;q=nonsense", "br")).toBe(false);
+    expect(acceptsEncoding("x-gzip", "gzip")).toBe(true);
+  });
 });

@@ -1,8 +1,11 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type ProxyOptions } from "vite";
+import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 import { FORWARDING_HEADERS, forwardingHeaders } from "./forwarded.ts";
+import { precompressDir } from "./precompress.ts";
 
 /** Extra time past the API's own limit, so the API answers with its error first (as server.ts). */
 const MARGIN_S = 10;
@@ -32,8 +35,24 @@ const api = (extra: ProxyOptions = {}): ProxyOptions => ({
   },
 });
 
+/** Writes Brotli and gzip copies of the built files, which server.ts sends to browsers that accept them. */
+function precompress(): Plugin {
+  let outDir: string | null = null;
+  return {
+    name: "quackui-precompress",
+    apply: "build",
+    configResolved(config) {
+      // A build that writes nothing (`build.write: false`) leaves nothing to compress.
+      outDir = config.build.write ? resolve(config.root, config.build.outDir) : null;
+    },
+    closeBundle() {
+      if (outDir && existsSync(outDir)) precompressDir(outDir);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), precompress()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   build: {
     rollupOptions: {
