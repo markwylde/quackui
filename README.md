@@ -32,7 +32,8 @@ reset passwords set in File › Users must also be changed at the next password 
 then the API answers 403 `password_change_required`.
 
 Put your own `.duckdb` or `.parquet` files in `./data`, or upload them in File › Sources. Each
-Parquet file is a source with one table. Settings are in [`.env.example`](.env.example).
+Parquet file is a source with one table. Subfolders of `./data` show as folders in File › Sources,
+and uploads sit in an `uploads/` folder. Settings are in [`.env.example`](.env.example).
 
 The web service sends a Content Security Policy, `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: same-origin` with every response it serves or proxies. Scripts come only from

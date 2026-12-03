@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { Source } from "@quackui/shared";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { browserCommands } from "./browser/commands";
 import { POLL_MS, sourcesPollInterval } from "./lib/keys";
 import { admin, healthReady, mockApi, renderApp, viewer } from "./test/utils";
 
@@ -402,5 +403,213 @@ describe("Sources", () => {
     expect(await screen.findByText("Product sold")).toBeTruthy();
     expect(screen.getAllByText(/dim_product\.product_id/).length).toBeGreaterThan(0);
     expect(screen.getByText("PK")).toBeTruthy();
+  });
+});
+
+describe("Sources folders", () => {
+  const at = (id: number, relativePath: string, over: Partial<Source> = {}): Source => ({
+    ...base,
+    id: `44444444-4444-4444-8444-${String(id).padStart(12, "0")}`,
+    name: relativePath.split("/").at(-1) as string,
+    relativePath,
+    ...over,
+  });
+  const geocodes = at(1, "silver/dnb/country=BE/be_geocodes_dnb.parquet", { sizeBytes: 2048 });
+  const prepared = at(2, "silver/dnb/country=BE/be_prepared_dnb.parquet", { sizeBytes: 1024 });
+  const gold = at(3, "gold/company/country=LU/lu_gold_company.parquet", { sizeBytes: 512 });
+  const lake = [geocodes, prepared, gold, broken, upload];
+  const row = (name: string) => screen.getByRole("row", { name: new RegExp(`^${name}`) });
+  const rows = () =>
+    screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => r.getAttribute("aria-label")?.split(",")[0]);
+  const preview = () => screen.getByRole("complementary", { name: "Preview" });
+  const serve = (user = admin) =>
+    mockApi({
+      "GET /api/auth/me": { body: { user } },
+      "GET /api/health": healthReady,
+      "GET /api/sources": { body: { sources: lake, scanning: false } },
+    });
+  afterEach(() => {
+    for (const k of Object.keys(localStorage))
+      if (k.startsWith("quackui.sources.")) localStorage.removeItem(k);
+  });
+
+  test("groups files into nested folders with counts and sizes, uploads last", async () => {
+    serve();
+    renderApp("/sources");
+    await screen.findByRole("treegrid", { name: "Sources" });
+    expect(rows()).toEqual([
+      "gold/",
+      "company/",
+      "country=LU/",
+      "lu_gold_company.parquet",
+      "silver/",
+      "dnb/",
+      "country=BE/",
+      "be_geocodes_dnb.parquet",
+      "be_prepared_dnb.parquet",
+      "broken.duckdb",
+      "uploads/",
+      "mine.duckdb",
+    ]);
+    const silver = row("silver/");
+    expect(silver.getAttribute("aria-label")).toBe("silver/, 2 files");
+    expect(silver.getAttribute("aria-level")).toBe("1");
+    expect(silver.getAttribute("aria-expanded")).toBe("true");
+    expect(silver.textContent).toContain("3.0 KB");
+    expect(row("be_geocodes_dnb.parquet").getAttribute("aria-level")).toBe("4");
+    expect(row("be_geocodes_dnb.parquet").hasAttribute("aria-expanded")).toBe(false);
+    // The first file is still selected by default.
+    expect(
+      within(preview()).getByRole("heading", { name: "lu_gold_company.parquet" }),
+    ).toBeTruthy();
+    await userEvent.click(row("dnb/"));
+    expect(within(preview()).getByRole("heading", { name: "dnb/" })).toBeTruthy();
+    expect(preview().textContent).toContain("data/silver/dnb/ · 2 files · 3.0 KB");
+    await userEvent.click(row("uploads/"));
+    expect(preview().textContent).toContain("Uploads · 1 file");
+  });
+
+  test("collapsed folders are remembered per user", async () => {
+    serve();
+    renderApp("/sources");
+    await screen.findByRole("treegrid", { name: "Sources" });
+    await userEvent.click(screen.getByRole("button", { name: "Collapse silver" }));
+    expect(row("silver/").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("row", { name: /^dnb\// })).toBeNull();
+    cleanup();
+
+    serve();
+    renderApp("/sources");
+    await screen.findByRole("treegrid", { name: "Sources" });
+    expect(row("silver/").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("row", { name: /^be_geocodes/ })).toBeNull();
+    cleanup();
+
+    serve(viewer);
+    renderApp("/sources");
+    await screen.findByRole("treegrid", { name: "Sources" });
+    expect(row("silver/").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  test("the filter shows matches with their folders, and leaves collapsed folders alone", async () => {
+    serve();
+    renderApp("/sources");
+    await screen.findByRole("treegrid", { name: "Sources" });
+    await userEvent.click(screen.getByRole("button", { name: "Collapse silver" }));
+    await userEvent.type(screen.getByLabelText("Filter sources"), "geocodes");
+    await waitFor(() =>
+      expect(rows()).toEqual(["silver/", "dnb/", "country=BE/", "be_geocodes_dnb.parquet"]),
+    );
+    expect(row("silver/").getAttribute("aria-label")).toBe("silver/, 1 file");
+    await userEvent.click(row("be_geocodes_dnb.parquet"));
+    expect(
+      (screen.getByRole("button", { name: "Collapse silver" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await userEvent.clear(screen.getByLabelText("Filter sources"));
+    await waitFor(() => expect(row("silver/").getAttribute("aria-expanded")).toBe("false"));
+    expect(
+      JSON.parse(localStorage.getItem(`quackui.sources.collapsed.${admin.id}`) ?? "[]"),
+    ).toEqual(["folder:data/silver"]);
+    // Spaces alone are no filter: folders still toggle.
+    await userEvent.type(screen.getByLabelText("Filter sources"), "  ");
+    await userEvent.click(screen.getByRole("button", { name: "Expand silver" }));
+    expect(row("silver/").getAttribute("aria-expanded")).toBe("true");
+    await userEvent.clear(screen.getByLabelText("Filter sources"));
+    // Folder paths match too.
+    await userEvent.type(screen.getByLabelText("Filter sources"), "country=LU");
+    await waitFor(() => expect(rows().at(-1)).toBe("lu_gold_company.parquet"));
+    expect(rows()).toHaveLength(4);
+  });
+
+  test("keyboard and double-click open and close folders; collapsing selects the folder", async () => {
+    serve();
+    renderApp(`/sources?selected=${geocodes.id}`);
+    await screen.findByRole("treegrid", { name: "Sources" });
+    const user = userEvent.setup();
+    expect(row("be_geocodes_dnb.parquet").getAttribute("aria-selected")).toBe("true");
+    row("be_geocodes_dnb.parquet").focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(row("country=BE/").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(row("country=BE/"));
+    await user.keyboard("{ArrowLeft}");
+    expect(row("country=BE/").getAttribute("aria-expanded")).toBe("false");
+    await user.keyboard("{ArrowRight}");
+    expect(row("country=BE/").getAttribute("aria-expanded")).toBe("true");
+    await user.keyboard("{ArrowRight}");
+    expect(row("be_geocodes_dnb.parquet").getAttribute("aria-selected")).toBe("true");
+    await user.keyboard("{ArrowLeft}{Enter}");
+    expect(row("country=BE/").getAttribute("aria-expanded")).toBe("false");
+    await user.dblClick(row("country=BE/"));
+    expect(row("country=BE/").getAttribute("aria-expanded")).toBe("true");
+    await user.dblClick(screen.getByRole("button", { name: "Collapse country=BE" }));
+    expect(row("country=BE/").getAttribute("aria-expanded")).toBe("true");
+    row("country=BE/").focus();
+    await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+    expect(row("country=BE/").getAttribute("aria-expanded")).toBe("true");
+
+    // Collapsing an outer folder that hides the selected file selects that folder.
+    await user.click(row("be_prepared_dnb.parquet"));
+    await user.click(screen.getByRole("button", { name: "Collapse silver" }));
+    expect(row("silver/").getAttribute("aria-selected")).toBe("true");
+    expect(within(preview()).getByRole("heading", { name: "silver/" })).toBeTruthy();
+    await user.click(within(preview()).getByRole("button", { name: "Expand" }));
+    expect(row("silver/").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  test("a file selected inside collapsed folders opens them, by link or by command", async () => {
+    localStorage.setItem(
+      `quackui.sources.collapsed.${admin.id}`,
+      JSON.stringify(["folder:data/silver", "folder:data/gold", "folder:uploads"]),
+    );
+    serve();
+    const { router } = renderApp(`/sources?selected=${prepared.id}`);
+    await waitFor(() =>
+      expect(row("be_prepared_dnb.parquet").getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(row("silver/").getAttribute("aria-expanded")).toBe("true");
+    expect(row("gold/").getAttribute("aria-expanded")).toBe("false");
+
+    const { invoke } = browserCommands.facade;
+    const state = await invoke("workspace.listState");
+    expect(state).toMatchObject({
+      ok: true,
+      value: {
+        ids: [gold.id, geocodes.id, prepared.id, broken.id, upload.id],
+        selected: prepared.id,
+      },
+    });
+    expect(await invoke("workspace.selectRecord", { id: upload.id })).toMatchObject({ ok: true });
+    await waitFor(() => expect(row("mine.duckdb").getAttribute("aria-selected")).toBe("true"));
+    expect(row("uploads/").getAttribute("aria-expanded")).toBe("true");
+
+    await act(() => router.navigate(`/sources?selected=folder:data/gold`));
+    await waitFor(() => expect(row("gold/").getAttribute("aria-selected")).toBe("true"));
+    expect(await invoke("workspace.listState")).toMatchObject({ value: { selected: null } });
+    expect(await invoke("workspace.inspect")).toMatchObject({
+      value: { selection: "folder:data/gold" },
+    });
+  });
+
+  test("an upload into a collapsed uploads folder opens it", async () => {
+    localStorage.setItem(
+      `quackui.sources.collapsed.${admin.id}`,
+      JSON.stringify(["folder:uploads"]),
+    );
+    const transfers = interceptUploads();
+    mockApi({
+      "GET /api/auth/me": { body: { user: admin } },
+      "GET /api/health": healthReady,
+      "GET /api/sources": { body: { sources: [base, upload], scanning: false } },
+    });
+    renderApp("/sources");
+    await screen.findByRole("row", { name: /^retail.duckdb/ });
+    expect(screen.queryByRole("row", { name: /^mine.duckdb/ })).toBeNull();
+    chooseUpload();
+    await act(async () => transfers[0]?.respond({ source: { ...upload, status: "pending" } }));
+    await waitFor(() => expect(row("mine.duckdb").getAttribute("aria-selected")).toBe("true"));
+    expect(row("uploads/").getAttribute("aria-expanded")).toBe("true");
   });
 });

@@ -98,6 +98,8 @@ export function DataGrid<T>({
   loading,
   empty,
   footer,
+  rowAttrs,
+  onRowKey,
 }: {
   label: string;
   columns: Column<T>[];
@@ -110,18 +112,34 @@ export function DataGrid<T>({
   loading?: boolean;
   empty?: ReactNode;
   footer?: ReactNode;
+  /** Makes the grid a tree: each row's nesting level and, for a folder, whether it is open. */
+  rowAttrs?: (row: T) => { level: number; expanded?: boolean };
+  /** Handles a key on a row first; return true to skip the default Up/Down/Enter handling. */
+  onRowKey?: (e: KeyboardEvent, row: T, focus: (id: string) => void) => boolean;
 }) {
   const template = columns.map((c) => c.width).join(" ");
   const refs = useRef(new Map<string, HTMLTableRowElement>());
   const keys = useMemo(() => rows.map(rowKey), [rows, rowKey]);
   const focusRow = (id: string) => refs.current.get(id)?.focus();
 
-  // Keep the selected row in view as the selection moves.
+  // Keep the selected row in view as the selection moves, including once a row it names appears
+  // (a tree folder opening to show it).
+  const scrolledTo = useRef<string | null>(null);
   useEffect(() => {
-    if (selected) refs.current.get(selected)?.scrollIntoView?.({ block: "nearest" });
-  }, [selected]);
+    if (!keys.length) return;
+    if (!selected) {
+      scrolledTo.current = null;
+      return;
+    }
+    if (scrolledTo.current === selected) return;
+    const el = refs.current.get(selected);
+    if (!el) return;
+    scrolledTo.current = selected;
+    el.scrollIntoView?.({ block: "nearest" });
+  }, [selected, keys]);
 
   const onKey = (e: KeyboardEvent, row: T, i: number) => {
+    if (onRowKey?.(e, row, focusRow)) return;
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
     if (step) {
       e.preventDefault();
@@ -140,7 +158,12 @@ export function DataGrid<T>({
   return (
     <div className="border border-line bg-surface">
       {/* A real table laid out with CSS grid: rows keep table semantics, columns share one template. */}
-      <table aria-label={label} aria-busy={loading || undefined} className="block w-full">
+      <table
+        aria-label={label}
+        aria-busy={loading || undefined}
+        role={rowAttrs ? "treegrid" : undefined}
+        className="block w-full"
+      >
         <thead className="block">
           <tr
             className="grid gap-x-4 bg-chrome px-3.5 py-2 text-left text-xs font-semibold text-fg-2"
@@ -173,6 +196,7 @@ export function DataGrid<T>({
           {rows.map((row, i) => {
             const id = keys[i] as string;
             const on = id === selected;
+            const tree = rowAttrs?.(row);
             return (
               <tr
                 key={id}
@@ -181,6 +205,8 @@ export function DataGrid<T>({
                   else refs.current.delete(id);
                 }}
                 aria-selected={on}
+                aria-level={tree?.level}
+                aria-expanded={tree?.expanded}
                 aria-label={rowLabel?.(row)}
                 tabIndex={on || (!selected && i === 0) ? 0 : -1}
                 onClick={() => onSelect(id)}
