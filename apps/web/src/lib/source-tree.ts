@@ -191,3 +191,21 @@ export function writeCollapsed(userId: string | undefined, collapsed: ReadonlySe
     // Storage may be full or blocked; the tree still works for this visit.
   }
 }
+
+/**
+ * Sources grouped by the directory that holds them, in File › Sources order: one group per
+ * folder labelled with its path (`data/silver/dnb/`), `data/` for top-level files, `uploads/`
+ * for uploads. For flat lists such as a native select's option groups.
+ */
+export function sourceGroups(sources: Source[]): { label: string; sources: Source[] }[] {
+  const tree = buildSourceTree(sources, { collapsed: new Set() });
+  const groups: { label: string; sources: Source[] }[] = [];
+  for (const row of tree.rows) {
+    if (row.kind !== "source") continue;
+    const label = row.parentId ? (tree.folders.get(row.parentId)?.path ?? "data/") : "data/";
+    const last = groups.at(-1);
+    if (last?.label === label) last.sources.push(row.source);
+    else groups.push({ label, sources: [row.source] });
+  }
+  return groups;
+}
