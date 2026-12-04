@@ -6,7 +6,9 @@ test.describe.configure({ mode: "serial" });
 
 const tree = (page: Page, name: string) =>
   page.getByRole("list", { name: "Fields" }).getByRole("button", { name, exact: true }).first();
-const blocks = (page: Page) => page.locator("[data-block-id]");
+/** The shown report's canvas; other open reports keep theirs, hidden. */
+const canvas = (page: Page) => page.getByTestId("report-page").filter({ visible: true });
+const blocks = (page: Page) => canvas(page).locator("[data-block-id]");
 const theme = (page: Page, dark: boolean) =>
   page.evaluate((d) => document.documentElement.classList.toggle("dark", d), dark);
 
@@ -14,13 +16,14 @@ async function newReport(page: Page, name: string) {
   await openFile(page, "New");
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByRole("button", { name: "Create report" }).click();
-  await expect(page.getByTestId("report-page")).toBeVisible();
+  await expect(canvas(page)).toHaveCount(1);
+  await expect(page.getByRole("textbox", { name: "Report name" })).toHaveValue(name);
 }
 
 test("an editor copies a table, pastes it, and pastes it into another report", async ({ page }) => {
   await signIn(page, EDITOR.email, EDITOR.password);
   await newReport(page, "Copy source");
-  await tree(page, "Category").dragTo(page.getByTestId("report-page"), {
+  await tree(page, "Category").dragTo(canvas(page), {
     targetPosition: { x: 40, y: 40 },
   });
   const table = blocks(page).first();
