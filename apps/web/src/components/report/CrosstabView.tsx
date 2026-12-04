@@ -1,6 +1,7 @@
 import { type CellFormatter, type Grid, resultFieldFormat, valueLabel } from "@quackui/report";
 import {
   type CrosstabBlock,
+  MASK,
   type ResultColumn,
   type ResultValue,
   rowsPerPage,
@@ -11,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { CellContent, cellColors, cellProps } from "./ConditionalCell";
 import { formatValue } from "./results";
 import { type DrillHandler, DrillValue, pageCountFor, RowPager } from "./TableView";
+import { type ThroughHandler, ThroughValue } from "./through";
 
 /** Shows a cell: a missing combination is blank, an empty measure is "–". */
 const cellText = (v: ResultValue | undefined, format?: ValueFormat) =>
@@ -27,9 +29,14 @@ function ValueCell({
   format,
   total = false,
   className,
+  through,
+  point,
   ...rest
 }: {
   value: ResultValue | undefined;
+  through?: ThroughHandler;
+  /** The cell's measure and dimension values, for drill-through. */
+  point?: { measure: string; values: Record<string, ResultValue> };
   styleOf: CellFormatter | null | undefined;
   format?: ValueFormat;
   total?: boolean;
@@ -38,9 +45,14 @@ function ValueCell({
   "data-field"?: string;
 }) {
   const style = styleOf?.(value, total) ?? null;
+  const text = cellText(value, format);
   return (
     <td {...rest} {...cellProps(style, total)} style={cellColors(style)} className={className}>
-      <CellContent style={style} text={cellText(value, format)} />
+      <CellContent style={style} text={text}>
+        {through && point && value !== undefined && value !== MASK ? (
+          <ThroughValue through={through} point={point} text={text} styled={!!style} />
+        ) : undefined}
+      </CellContent>
     </td>
   );
 }
@@ -50,6 +62,7 @@ export const CrosstabView = memo(function CrosstabView({
   grid,
   label,
   drill,
+  through,
   formatters,
   columns,
 }: {
@@ -57,6 +70,7 @@ export const CrosstabView = memo(function CrosstabView({
   grid: Grid;
   label: (id: string) => string;
   drill?: DrillHandler;
+  through?: ThroughHandler;
   /** Conditional formatting, in measure order. */
   formatters?: (CellFormatter | null)[];
   /** The result's columns, for the model default formats they carry. */
@@ -102,6 +116,17 @@ export const CrosstabView = memo(function CrosstabView({
     return cells;
   });
   const th = "px-3 py-1.5 font-medium whitespace-nowrap";
+  // A cell's context: its row and column values; a total leaves its side out.
+  const at = (m: string, rk?: readonly ResultValue[], ck?: readonly ResultValue[]) =>
+    through
+      ? {
+          measure: m,
+          values: Object.fromEntries([
+            ...(rk ? block.rows.map((id, i) => [id, rk[i] ?? null]) : []),
+            ...(ck ? block.columns.map((id, i) => [id, ck[i] ?? null]) : []),
+          ]),
+        }
+      : undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div
@@ -241,6 +266,8 @@ export const CrosstabView = memo(function CrosstabView({
                         data-part="value"
                         data-field={m}
                         value={grid.cell(ri, ci, mi)}
+                        through={through}
+                        point={at(m, rk, ck)}
                         styleOf={formatters?.[mi]}
                         format={formatOf(m)}
                         className="border-l border-stone-100 px-3 py-1.5 text-right tabular-nums"
@@ -253,6 +280,8 @@ export const CrosstabView = memo(function CrosstabView({
                         key={`t-${m}`}
                         data-field={m}
                         value={grid.rowTotal?.(ri, mi)}
+                        through={through}
+                        point={at(m, rk)}
                         styleOf={formatters?.[mi]}
                         format={formatOf(m)}
                         total
@@ -279,6 +308,8 @@ export const CrosstabView = memo(function CrosstabView({
                             : undefined
                       }
                       data-field={m}
+                      through={through}
+                      point={at(m, undefined, noColumns ? undefined : ck)}
                       styleOf={formatters?.[mi]}
                       format={formatOf(m)}
                       total
@@ -292,6 +323,8 @@ export const CrosstabView = memo(function CrosstabView({
                       <ValueCell
                         data-field={m}
                         value={grid.grand?.(mi)}
+                        through={through}
+                        point={at(m)}
                         styleOf={formatters?.[mi]}
                         format={formatOf(m)}
                         total

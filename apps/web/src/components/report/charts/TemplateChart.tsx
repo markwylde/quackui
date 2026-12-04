@@ -3,11 +3,13 @@ import {
   chartModelSeriesId,
   chartPrimaryDataset,
   chartRoleFields,
+  chartRoleSlots,
   newBlock,
   primaryChartDatasetId,
   type ResolvedChartMap,
   resolveChartMap,
   resultFieldFormat,
+  type ThroughPoint,
   valueLabel,
 } from "@quackui/report";
 import type { ResolveChartOptionsInput } from "@quackui/report/chart-options";
@@ -86,11 +88,14 @@ export function TemplateChart({
   drill,
   editing = false,
   slotMemory,
+  onMark,
 }: {
   block: ChartBlock;
   result: QueryResult;
   title: string;
   drill?: DrillHandler;
+  /** A clicked mark's drill-through, with the hierarchy drill when there is one. */
+  onMark?: (point: ThroughPoint, drill: (() => void) | undefined) => void;
   editing?: boolean;
   slotMemory?: ChartSlotMemory;
 }) {
@@ -238,14 +243,33 @@ export function TemplateChart({
     [plot, result.rows],
   );
   const selectMark = (event: ECElementEvent, readOption: () => EChartsCoreOption) => {
-    if (!field || !drill || !canDrill || plot.nativeNavigation) return;
+    if (plot.nativeNavigation) return;
+    if (!onMark && (!field || !drill || !canDrill)) return;
     const row = rowForMark(event) ?? modelDatasetRow(readOption(), event, result);
     if (!row) return;
     const context = Object.fromEntries(
       result.columns.map(({ id }, index) => [id, row[index] ?? null]),
     );
-    const value = context[field];
-    if (value != null) drill.drill(field, value, context);
+    const value = field ? context[field] : null;
+    const drillTo =
+      field && drill && canDrill && value != null
+        ? () => drill.drill(field, value, context)
+        : undefined;
+    if (!onMark) return drillTo?.();
+    const values = Object.fromEntries(
+      result.columns.flatMap(({ id, role }, index) =>
+        role === "dimension" ? [[id, row[index] ?? null]] : [],
+      ),
+    );
+    // Without a split, each series is one measure: its rows are the ones listed.
+    const slot = chartRoleFields(block, "split").length
+      ? undefined
+      : chartRoleSlots(block, "values").find(
+          ({ id, field }) =>
+            chartModelSeriesId(id) === event.seriesId ||
+            chartModelSeriesId(field) === event.seriesId,
+        );
+    onMark({ measure: slot?.field ?? null, values }, drillTo);
   };
   const tooltip = useCallback(
     (event: TooltipItem, template?: string) => {
@@ -300,7 +324,7 @@ export function TemplateChart({
           renderer={block.chartConfig?.renderer ?? "canvas"}
           map={geographic?.map}
           resetKey={result}
-          onSeriesClick={canDrill ? selectMark : undefined}
+          onSeriesClick={canDrill || onMark ? selectMark : undefined}
           tooltip={tooltip}
           editing={editing}
         />

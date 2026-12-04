@@ -92,6 +92,11 @@ export const QuerySpecSchema = z
     timeZone: TimeZoneSchema.optional(),
     /** Report calculations the query's fields use, with their dependencies. */
     calculations: z.array(CalculationSchema).max(CALC_LIMITS.reportCalculations).optional(),
+    /**
+     * Detail rows instead of aggregates (drill-through): one row per row of the table `measure`
+     * is aggregated from, with measures as each row's value.
+     */
+    detail: z.strictObject({ measure: FieldId }).optional(),
   })
   .refine((s) => s.dimensions.length + s.measures.length <= MAX_QUERY_FIELDS, {
     message: `A query can have at most ${MAX_QUERY_FIELDS} fields`,

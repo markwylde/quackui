@@ -299,6 +299,7 @@ describe("Reports list", () => {
         "valueFormats",
         "kpiTiles",
         "crossFilters",
+        "drillThrough",
       ],
       definition: {
         filters: [],

@@ -1,12 +1,15 @@
 import {
   activeSelections,
   applySelections,
+  blockQueries,
   type DrillState,
+  decodeThrough,
   drillUp,
   reportFieldIndex,
   type Selections,
   tabBlocks,
   tabOrFirst,
+  targetFilters,
   toggleSelection,
   validateAnswer,
 } from "@quackui/report";
@@ -66,6 +69,7 @@ import {
 } from "@/components/report/refresh";
 import { SelectionBar } from "@/components/report/SelectionBar";
 import { TabBar } from "@/components/report/TabBar";
+import { DrillThroughProvider, ThroughBanner, ThroughFilters } from "@/components/report/through";
 import { ModelRowScopeNotice } from "@/components/rows/notices";
 import { ShareDialog } from "@/components/share/ShareDialog";
 import { plural } from "@/components/status";
@@ -325,6 +329,33 @@ function ReportReading({
     () => activeSelections(def, selections, tab.id),
     [def, selections, tab.id],
   );
+  // Opened by drill-through: the context filters every block takes, and those it can't.
+  const throughRaw = params.get("through");
+  const fields = useMemo(() => reportFieldIndex(model, def), [model, def]);
+  const opened = useMemo(() => {
+    const param = decodeThrough(throughRaw);
+    if (!param) return null;
+    const { applied, skipped } = targetFilters(param.filters, fields);
+    // Filters beyond a block's room are left out of it and named.
+    const capped = def.blocks.filter(isDataBlock).flatMap((b) => {
+      const q = blockQueries(b, def, model, {
+        answers,
+        drill: drills[b.id] ?? null,
+        through: applied,
+      });
+      return q.kind === "ready" ? (q.throughSkipped ?? []) : [];
+    });
+    return { applied, skipped: [...skipped, ...capped] };
+  }, [throughRaw, fields, def, model, answers, drills]);
+  const through = opened?.applied.length ? opened.applied : undefined;
+  const clearThrough = () => {
+    const p = new URLSearchParams(params);
+    p.delete("through");
+    setParams(p);
+  };
+  const throughBlocked = through
+    ? "Clear the drill-through filters first: they aren’t saved with the report."
+    : null;
   const decisions = useDecisions();
   const [actual, setActual] = useState(false);
   const [fit, setFit] = useState(1);
@@ -338,6 +369,7 @@ function ReportReading({
     definition: viewed,
     answers,
     drills,
+    through,
     publication,
     setPublication,
     blockName: (block) => blockTitle(block, label),
@@ -360,8 +392,22 @@ function ReportReading({
     label,
     promptLabel,
     blockName: (block) => blockTitle(block, label),
+    blocked: throughBlocked,
     reading: true,
   });
+  const drillThrough = useMemo(
+    () => ({
+      reportId: r.id,
+      modelId: r.model.id,
+      model,
+      report: def,
+      answers,
+      label,
+      openReport: (id: string, search: string) =>
+        void shell.openDoc({ kind: "report", ref: id }, "read", { search }),
+    }),
+    [r.id, r.model.id, model, def, answers, label, shell],
+  );
   const [menu, setMenu] = useState<MenuState | null>(null);
   const openBlockMenu = (b: (typeof def.blocks)[number], at: { x: number; y: number }) =>
     setMenu({
@@ -470,7 +516,7 @@ function ReportReading({
               label: "Run now",
               icon: Play,
               accent: true,
-              disabled: runNow.isPending ? "Starting…" : null,
+              disabled: throughBlocked ?? (runNow.isPending ? "Starting…" : null),
               run: () => runNow.mutate(),
               keywords: "snapshot",
             },
@@ -536,6 +582,7 @@ function ReportReading({
               id: "report.schedules",
               label: "Schedules",
               icon: CalendarClock,
+              disabled: throughBlocked,
               run: showPane(showSchedules),
             },
             {
@@ -568,199 +615,222 @@ function ReportReading({
   const published = useMemo(() => publishedPeriods(publication), [publication]);
   return (
     <ImageReport.Provider value={r.id}>
-      <ReportRefreshView.Provider value={refresh.view}>
-        <ViewPeriodsProvider
-          generation={publication?.generation ?? null}
-          published={published}
-          active={activePeriods}
-          recalculate={refresh.run}
-        >
-          <DocRibbon tabs={tabs} mode={mode} />
-          {sharing && canEdit && (
-            <ShareDialog
-              report={{ id: r.id, name: r.name }}
-              answers={given(answers)}
-              onClose={() => setSharing(false)}
-            />
-          )}
-          <Status
-            items={[
-              { text: plural(def.blocks.length, "block") },
-              def.tabs.length > 1 && { text: plural(def.tabs.length, "tab") },
-              { text: def.layout.mode === "free" ? "Free-form" : "Grid" },
-              { text: `${r.model.name} · revision ${r.revision}` },
-              {
-                text: `Saved ${timeAgo(r.updatedAt)}${r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}`,
-              },
-              { text: r.folder.name },
-              !canEdit && { text: "View only" },
-              refresh.status,
-            ]}
-            zoom={
-              def.layout.mode === "free"
-                ? {
-                    actual,
-                    pct: Math.round((actual ? 1 : Math.min(fit, 1)) * 100),
-                    onChange: setActual,
-                  }
-                : null
-            }
-          />
-          {prompts.length > 0 && (
-            <PromptBar
-              key={params.toString()}
-              prompts={prompts}
-              answers={answers}
-              model={model}
-              modelId={r.model.id}
-              onApply={apply}
-              timeZone={def.timeZone}
-            />
-          )}
-          <DocBody>
-            <DocHeader
-              title={r.name}
-              meta={
-                <>
-                  {r.description ? `${r.description} · ` : ""}
-                  {r.folder.name} · {r.model.name} · revision {r.revision} · saved{" "}
-                  {timeAgo(r.updatedAt)}
-                  {r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}
-                </>
-              }
-            />
-            {runNow.error && (
-              <Alert>
-                {runNow.error instanceof ApiError ? runNow.error.message : "Couldn’t start a run"}
-              </Alert>
-            )}
-            {refresh.error && <Alert>{refresh.error}</Alert>}
-            {exporting.panel}
-            {exporting.printError && <Alert title="Couldn’t print">{exporting.printError}</Alert>}
-            <ModelRowScopeNotice modelId={r.model.id} />
-            <ViewDates label={label} active={activePeriods} />
-            {ignored.length > 0 && (
-              <p role="status" className="text-xs text-warn-fg">
-                Ignored answers that don’t fit: {ignored.join(", ")}.
-              </p>
-            )}
-            {def.tabs.length > 1 && (
-              <TabBar
-                tabs={def.tabs}
-                active={tab.id}
-                onSelect={setTab}
-                errors={refresh.errorTabs}
-                panelId={panelId}
-              />
-            )}
-            <SelectionBar
-              selections={tabSelections}
-              label={label}
-              blockName={(id) => {
-                const b = def.blocks.find((x) => x.id === id);
-                return b ? blockTitle(b, label) : id;
-              }}
-              onClear={(id) => setSelections(({ [id]: _cleared, ...rest }) => rest)}
-              onClearAll={() =>
-                setSelections((s) =>
-                  Object.fromEntries(
-                    Object.entries(s).filter(
-                      ([id]) => !tabSelections.some((a) => a.block.id === id),
-                    ),
-                  ),
-                )
-              }
-            />
-            <div
-              id={panelId}
-              {...(def.tabs.length > 1
-                ? { role: "tabpanel", "aria-labelledby": `${panelId}-${tab.id}` }
-                : {})}
+      <ThroughFilters.Provider value={through}>
+        <DrillThroughProvider value={drillThrough}>
+          <ReportRefreshView.Provider value={refresh.view}>
+            <ViewPeriodsProvider
+              generation={publication?.generation ?? null}
+              published={published}
+              active={activePeriods}
+              recalculate={refresh.run}
             >
-              {blocks.length === 0 ? (
-                <p className="py-14 text-center text-fg-3">
-                  {def.blocks.length
-                    ? "This tab has no blocks yet."
-                    : "This report has no blocks yet."}
-                  {canEdit ? " Switch to Editing to add some." : ""}
-                </p>
-              ) : (
-                <ReportTabPage
-                  key={tab.id}
-                  tab={tab}
-                  modelId={r.model.id}
-                  model={model}
-                  report={viewed}
-                  blocks={blocks}
+              <DocRibbon tabs={tabs} mode={mode} />
+              {sharing && canEdit && (
+                <ShareDialog
+                  report={{ id: r.id, name: r.name }}
+                  answers={given(answers)}
+                  onClose={() => setSharing(false)}
+                />
+              )}
+              <Status
+                items={[
+                  { text: plural(def.blocks.length, "block") },
+                  def.tabs.length > 1 && { text: plural(def.tabs.length, "tab") },
+                  { text: def.layout.mode === "free" ? "Free-form" : "Grid" },
+                  { text: `${r.model.name} · revision ${r.revision}` },
+                  {
+                    text: `Saved ${timeAgo(r.updatedAt)}${r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}`,
+                  },
+                  { text: r.folder.name },
+                  !canEdit && { text: "View only" },
+                  refresh.status,
+                ]}
+                zoom={
+                  def.layout.mode === "free"
+                    ? {
+                        actual,
+                        pct: Math.round((actual ? 1 : Math.min(fit, 1)) * 100),
+                        onChange: setActual,
+                      }
+                    : null
+                }
+              />
+              {prompts.length > 0 && (
+                <PromptBar
+                  key={params.toString()}
+                  prompts={prompts}
                   answers={answers}
-                  drills={drills}
-                  onDrill={(id, next) => setDrills({ ...drills, [id]: next })}
-                  selections={selections}
-                  onSelect={(id, terms) => setSelections((s) => toggleSelection(s, id, terms))}
+                  model={model}
+                  modelId={r.model.id}
+                  onApply={apply}
+                  timeZone={def.timeZone}
+                />
+              )}
+              <DocBody>
+                <DocHeader
+                  title={r.name}
+                  meta={
+                    <>
+                      {r.description ? `${r.description} · ` : ""}
+                      {r.folder.name} · {r.model.name} · revision {r.revision} · saved{" "}
+                      {timeAgo(r.updatedAt)}
+                      {r.updatedBy ? ` by ${r.updatedBy.displayName}` : ""}
+                    </>
+                  }
+                />
+                {runNow.error && (
+                  <Alert>
+                    {runNow.error instanceof ApiError
+                      ? runNow.error.message
+                      : "Couldn’t start a run"}
+                  </Alert>
+                )}
+                {refresh.error && <Alert>{refresh.error}</Alert>}
+                {exporting.panel}
+                {exporting.printError && (
+                  <Alert title="Couldn’t print">{exporting.printError}</Alert>
+                )}
+                <ModelRowScopeNotice modelId={r.model.id} />
+                <ViewDates label={label} active={activePeriods} />
+                {opened && (opened.applied.length > 0 || opened.skipped.length > 0) && (
+                  <ThroughBanner
+                    filters={opened.applied}
+                    skipped={opened.skipped}
+                    label={label}
+                    onClear={clearThrough}
+                  />
+                )}
+                {throughRaw && !opened && (
+                  <p role="status" className="text-xs text-warn-fg">
+                    The drill-through link couldn’t be read, so the report shows without its
+                    filters.
+                  </p>
+                )}
+                {ignored.length > 0 && (
+                  <p role="status" className="text-xs text-warn-fg">
+                    Ignored answers that don’t fit: {ignored.join(", ")}.
+                  </p>
+                )}
+                {def.tabs.length > 1 && (
+                  <TabBar
+                    tabs={def.tabs}
+                    active={tab.id}
+                    onSelect={setTab}
+                    errors={refresh.errorTabs}
+                    panelId={panelId}
+                  />
+                )}
+                <SelectionBar
+                  selections={tabSelections}
                   label={label}
-                  promptLabel={promptLabel}
-                  actual={actual}
-                  onFit={setFit}
-                  content={(b) => (isDataBlock(b) ? null : <ContentView block={b} />)}
-                  frame={(b, body, section) => {
-                    if (!isDataBlock(b)) return <ContentFrame block={b}>{body}</ContentFrame>;
-                    const drill = drills[b.id] ?? null;
-                    const key = `${b.id}/${section ?? 0}`;
-                    return (
-                      <section
-                        ref={(element) => {
-                          if (element) renderedBlocks.current.set(key, element);
-                          else renderedBlocks.current.delete(key);
-                        }}
-                        aria-label={blockTitle(b, label)}
-                        className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          openBlockMenu(b, { x: e.clientX, y: e.clientY });
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
-                          e.preventDefault();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          openBlockMenu(b, { x: rect.left + 12, y: rect.top + 32 });
-                        }}
-                      >
-                        <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
-                          {blockTitle(b, label)}
-                        </h2>
-                        {drill && (
-                          <Breadcrumb
-                            drill={drill}
-                            onUp={(depth) =>
-                              setDrills({ ...drills, [b.id]: drillUp(drill, depth) })
-                            }
-                          />
-                        )}
-                        <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
-                          {body}
-                        </div>
-                      </section>
-                    );
+                  blockName={(id) => {
+                    const b = def.blocks.find((x) => x.id === id);
+                    return b ? blockTitle(b, label) : id;
+                  }}
+                  onClear={(id) => setSelections(({ [id]: _cleared, ...rest }) => rest)}
+                  onClearAll={() =>
+                    setSelections((s) =>
+                      Object.fromEntries(
+                        Object.entries(s).filter(
+                          ([id]) => !tabSelections.some((a) => a.block.id === id),
+                        ),
+                      ),
+                    )
+                  }
+                />
+                <div
+                  id={panelId}
+                  {...(def.tabs.length > 1
+                    ? { role: "tabpanel", "aria-labelledby": `${panelId}-${tab.id}` }
+                    : {})}
+                >
+                  {blocks.length === 0 ? (
+                    <p className="py-14 text-center text-fg-3">
+                      {def.blocks.length
+                        ? "This tab has no blocks yet."
+                        : "This report has no blocks yet."}
+                      {canEdit ? " Switch to Editing to add some." : ""}
+                    </p>
+                  ) : (
+                    <ReportTabPage
+                      key={tab.id}
+                      tab={tab}
+                      modelId={r.model.id}
+                      model={model}
+                      report={viewed}
+                      blocks={blocks}
+                      answers={answers}
+                      drills={drills}
+                      onDrill={(id, next) => setDrills({ ...drills, [id]: next })}
+                      selections={selections}
+                      onSelect={(id, terms) => setSelections((s) => toggleSelection(s, id, terms))}
+                      label={label}
+                      promptLabel={promptLabel}
+                      actual={actual}
+                      onFit={setFit}
+                      content={(b) => (isDataBlock(b) ? null : <ContentView block={b} />)}
+                      frame={(b, body, section) => {
+                        if (!isDataBlock(b)) return <ContentFrame block={b}>{body}</ContentFrame>;
+                        const drill = drills[b.id] ?? null;
+                        const key = `${b.id}/${section ?? 0}`;
+                        return (
+                          <section
+                            ref={(element) => {
+                              if (element) renderedBlocks.current.set(key, element);
+                              else renderedBlocks.current.delete(key);
+                            }}
+                            aria-label={blockTitle(b, label)}
+                            className="flex h-full flex-col overflow-hidden border border-line bg-surface pt-2.5"
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              openBlockMenu(b, { x: e.clientX, y: e.clientY });
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10"))
+                                return;
+                              e.preventDefault();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              openBlockMenu(b, { x: rect.left + 12, y: rect.top + 32 });
+                            }}
+                          >
+                            <h2 className="shrink-0 px-3 pb-2 text-[13px] font-semibold">
+                              {blockTitle(b, label)}
+                            </h2>
+                            {drill && (
+                              <Breadcrumb
+                                drill={drill}
+                                onUp={(depth) =>
+                                  setDrills({ ...drills, [b.id]: drillUp(drill, depth) })
+                                }
+                              />
+                            )}
+                            <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-2">
+                              {body}
+                            </div>
+                          </section>
+                        );
+                      }}
+                    />
+                  )}
+                </div>
+              </DocBody>
+              {remove.error && <Alert>{"Couldn’t delete the report"}</Alert>}
+              {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+              {placing && (
+                <ReportFolderDialog
+                  report={r}
+                  action={placing}
+                  onClose={() => setPlacing(null)}
+                  onDone={(copy) => {
+                    if (placing === "duplicate")
+                      shell.openDoc({ kind: "report", ref: copy.id }, "edit");
                   }}
                 />
               )}
-            </div>
-          </DocBody>
-          {remove.error && <Alert>{"Couldn’t delete the report"}</Alert>}
-          {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
-          {placing && (
-            <ReportFolderDialog
-              report={r}
-              action={placing}
-              onClose={() => setPlacing(null)}
-              onDone={(copy) => {
-                if (placing === "duplicate")
-                  shell.openDoc({ kind: "report", ref: copy.id }, "edit");
-              }}
-            />
-          )}
-        </ViewPeriodsProvider>
-      </ReportRefreshView.Provider>
+            </ViewPeriodsProvider>
+          </ReportRefreshView.Provider>
+        </DrillThroughProvider>
+      </ThroughFilters.Provider>
     </ImageReport.Provider>
   );
 }

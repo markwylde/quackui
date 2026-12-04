@@ -11,6 +11,7 @@ import {
   conditionalProblems,
   type DrillState,
   drillInto,
+  drillThroughProblems,
   drillUp,
   dropChartRole,
   duplicateTabProblem,
@@ -30,6 +31,7 @@ import {
   sectionOf,
   setColumn,
   setConditional,
+  setDrillThrough,
   setFieldFormat,
   TAB_BLOCK_LIMIT_MESSAGE,
   TAB_LIMIT_MESSAGE,
@@ -59,6 +61,7 @@ import {
   type Conditional,
   type DataBlock,
   DataBlockSchema,
+  DrillThroughSchema,
   defaultChartConfig,
   FilterSchema,
   FilterValueSchema,
@@ -1324,6 +1327,69 @@ define(
         throw new CommandError("invalid_input", "A KPI compares on a date dimension.");
     }
     return replace(context, next);
+  },
+);
+const drillThroughNotes = [
+  "Show rows: { columns: field ids (dimensions, and measures with a value on each row; no row counts, aggregation suffixes or calculations), limit?: max rows, default 500 }. A click lists the rows of the table behind the clicked measure, filtered to the value's context; columns that table can't reach are left out and named.",
+  "Open report: { report: report id } of another report on the same model; it opens filtered to the clicked context, skipping fields it doesn't have.",
+  "Drill-through works in Reading only; the block needs a measure.",
+];
+define(
+  "blocks.drillThrough.get",
+  block,
+  "Read a block's drill-through",
+  {
+    description: "The setting, or null when clicks don't drill through",
+    schema: z.object({ drillThrough: DrillThroughSchema.nullable() }),
+    relatedCommands: ["blocks.drillThrough.set", "blocks.drillThrough.clear"],
+    notes: drillThroughNotes,
+  },
+  "Reads what clicking a value of the block opens",
+  example,
+  (context, input) => {
+    target(context, input.docId);
+    return { drillThrough: findData(context.draft.def, input.blockId).drillThrough ?? null };
+  },
+);
+define(
+  "blocks.drillThrough.set",
+  block.extend({ drillThrough: DrillThroughSchema }),
+  "Set a block's drill-through",
+  {
+    ...reportBlockResult,
+    relatedCommands: ["blocks.drillThrough.get", "blocks.drillThrough.clear", "reports.fields"],
+    notes: drillThroughNotes,
+  },
+  "Makes clicking a value show the rows behind it, or open another report",
+  { ...example, drillThrough: { columns: ["order-field-id", "sales-field-id"] } },
+  (context, input) => {
+    target(context, input.docId);
+    const original = findData(context.draft.def, input.blockId);
+    const dt = input.drillThrough;
+    if ("report" in dt && dt.report === context.reportId)
+      throw new CommandError("invalid_input", "Drill-through can't open its own report.");
+    const next = setDrillThrough(original, dt);
+    if ("columns" in dt) {
+      validateFields(context, dt.columns);
+      const problem = drillThroughProblems(next, context.fields)[0];
+      if (problem) throw new CommandError("invalid_input", problem.message);
+    }
+    return replace(context, next);
+  },
+);
+define(
+  "blocks.drillThrough.clear",
+  block,
+  "Turn a block's drill-through off",
+  {
+    ...reportBlockResult,
+    relatedCommands: ["blocks.drillThrough.get", "blocks.drillThrough.set"],
+  },
+  "Clicking a value no longer opens rows or a report",
+  example,
+  (context, input) => {
+    target(context, input.docId);
+    return replace(context, setDrillThrough(findData(context.draft.def, input.blockId), undefined));
   },
 );
 define(

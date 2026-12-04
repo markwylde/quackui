@@ -9,6 +9,7 @@ import { useContext, useEffect, useMemo, useRef } from "react";
 import { resultPeriods, selfConsistent, useViewPeriods } from "./periods";
 import { ReportRefreshView } from "./refresh";
 import { type BlockState, pendingBlock, useBlocksResults } from "./results";
+import { ThroughFilters } from "./through";
 
 /** A data block's queries and what they gave. */
 export type BlockLoad = {
@@ -37,13 +38,19 @@ export function useBlockLoads({
   answers?: BlockContext["answers"];
   drills?: Record<string, DrillState | null>;
 }): Map<string, BlockLoad> {
+  // A report opened by drill-through adds its context to every block.
+  const through = useContext(ThroughFilters);
   const queries = useMemo(
     () =>
       blocks.map((b) => ({
         id: b.id,
-        q: blockQueries(b, report, model, { answers, drill: drills?.[b.id] ?? null }),
+        q: blockQueries(b, report, model, {
+          answers,
+          drill: drills?.[b.id] ?? null,
+          ...(through ? { through } : {}),
+        }),
       })),
-    [blocks, report, model, answers, drills],
+    [blocks, report, model, answers, drills, through],
   );
   const refresh = useContext(ReportRefreshView);
   const overrides = queries.map(({ q }) =>

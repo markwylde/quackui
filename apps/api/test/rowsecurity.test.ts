@@ -457,6 +457,57 @@ describe.skipIf(!hasDb)("row-level security", () => {
       expect((await rows(uk.cookie, spec)).map((r) => r[0])).toEqual([UK]);
     });
 
+    test("detail rows hold only the caller's rows, alone, in a batch and in preview", async () => {
+      const detail = { dimensions: [country], measures: [qty], detail: { measure: qty } };
+      const mine = await rows(uk.cookie, detail);
+      expect(mine.length).toBeGreaterThan(1);
+      expect(new Set(mine.map((r) => r[0]))).toEqual(new Set([UK]));
+      const [[ukTotal]] = (await rows(uk.cookie, { measures: [qty] })) as [[number]];
+      expect(mine.reduce((n, r) => n + Number(r[1]), 0)).toBe(Number(ukTotal));
+      // Filters can't widen detail rows either.
+      expect(
+        await rows(uk.cookie, { ...detail, filters: [{ field: country, op: "eq", values: [US] }] }),
+      ).toEqual([]);
+      expect(await rows(none.cookie, detail)).toEqual([]);
+      // Detail of a fact the rule can't reach is refused, naming no rule values.
+      const refused = await query(uk.cookie, {
+        measures: [inventoryMeasure],
+        detail: { measure: inventoryMeasure },
+      });
+      const rb = await readJson(refused);
+      expect([refused.status, rb.error.code]).toEqual([403, "row_security_unreachable"]);
+      expect(JSON.stringify(rb)).not.toContain(UK);
+      const batch = await body(
+        req(`/api/models/${model}/query/batch`, {
+          json: {
+            expectedModelVersion: (await body(req(`/api/models/${model}`, { cookie: admin() })))
+              .model.currentVersion,
+            specs: [{ dimensions: [country], measures: [qty] }, detail],
+          },
+          cookie: uk.cookie,
+        }),
+      );
+      expect(batch.outcomes[0].result.rows).toHaveLength(1);
+      expect(batch.outcomes[1].result.rows.length).toBe(mine.length);
+      const preview = await body(
+        req(`/api/models/${model}/query/sql`, { json: { spec: detail }, cookie: uk.cookie }),
+      );
+      expect(preview.params).toContain(UK);
+      expect(preview.sql).not.toContain("GROUP BY");
+    });
+
+    test("detail and aggregate queries don't share cache entries", async () => {
+      const agg = { dimensions: [country], measures: [qty] };
+      await query(uk.cookie, agg);
+      expect((await readJson(await query(uk.cookie, agg))).cached).toBe(true);
+      const d = await readJson(
+        await query(uk.cookie, { ...agg, limit: 7, detail: { measure: qty } }),
+      );
+      expect([d.cached, d.rows.length, d.truncated]).toEqual([false, 7, true]);
+      const a = await readJson(await query(uk.cookie, { ...agg, limit: 7 }));
+      expect(a.rows).toHaveLength(1);
+    });
+
     test("model detail carries the caller's scope", async () => {
       expect((await body(req(`/api/models/${model}`, { cookie: uk.cookie }))).rowScope).toBe(
         "limited",

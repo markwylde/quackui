@@ -56,6 +56,8 @@ export type NormalisedSpec = {
   limit: number;
   /** Report calculations carried by the query, sorted by id (part of the cache key). */
   calculations: Calculation[];
+  /** Detail rows of the table this measure is aggregated from; absent for aggregate queries. */
+  detail?: { measure: string };
 };
 
 const stable = (v: unknown) => JSON.stringify(v);
@@ -110,6 +112,8 @@ export function normalise(spec: QuerySpec, maxRows: number): NormalisedSpec {
     calculations: [...(spec.calculations ?? [])]
       .map((c) => ({ ...c }))
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    // Only when set, so aggregate queries keep their cache keys.
+    ...(spec.detail ? { detail: { measure: spec.detail.measure } } : {}),
   };
 }
 

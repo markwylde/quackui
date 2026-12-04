@@ -83,6 +83,7 @@ export function Chart({
   result,
   resultRefs,
   renderer = config?.renderer ?? "canvas",
+  onMark,
 }: {
   type: ChartType;
   data: ChartData;
@@ -102,6 +103,14 @@ export function Chart({
     bySeries?: boolean;
     onDrill: (value: ResultValue, series: ResultValue | undefined) => void;
   };
+  /**
+   * A clicked mark's drill-through: its measure (null for the block's first) and category and
+   * series values, with the hierarchy drill when there is one to offer alongside.
+   */
+  onMark?: (
+    mark: { measure: string | null; category: ResultValue; series: ResultValue | undefined },
+    drill: (() => void) | undefined,
+  ) => void;
 }) {
   const [showData, setShowData] = useState(false);
   const bySeries = !!drill?.bySeries && type !== "pie";
@@ -110,15 +119,24 @@ export function Chart({
     ({ category, series }: Mark) => {
       const field = parts?.bySeries ? parts.measures[0] : data.series[series]?.key;
       if (field) parts?.selectMeasure?.(field);
-      if (drill?.can) {
-        const row = data.categories[category];
-        if (row)
-          drill.onDrill(row.value, bySeries ? (data.series[series]?.value ?? null) : undefined);
-      }
+      const row = data.categories[category];
+      if (!row) return;
+      const split = bySeries ? (data.series[series]?.value ?? null) : undefined;
+      const drillTo = drill?.can ? () => drill.onDrill(row.value, split) : undefined;
+      if (onMark)
+        onMark(
+          {
+            measure: drill?.bySeries ? null : (data.series[series]?.key ?? null),
+            category: row.value,
+            series: drill?.bySeries ? (data.series[series]?.value ?? null) : undefined,
+          },
+          drillTo,
+        );
+      else drillTo?.();
     },
-    [data, bySeries, drill, parts],
+    [data, bySeries, drill, parts, onMark],
   );
-  const interactive = !!(drill?.can || parts?.selectMeasure);
+  const interactive = !!(drill?.can || parts?.selectMeasure || onMark);
   const presetPalette = useChartPalette(config?.preset ?? "legacy");
   const palette = useMemo(
     () => overrideChartColors(presetPalette, config?.overrides?.color),
@@ -188,14 +206,21 @@ export function Chart({
         activate(mark);
         return;
       }
-      if (!result || !resultRefs || !drill?.can) return;
+      if (!result || !resultRefs || !(drill?.can || onMark)) return;
       const row = modelDatasetRow(readOption(), event, result);
       const category = result.columns.findIndex(({ id }) => id === resultRefs.category);
       const split = result.columns.findIndex(({ id }) => id === resultRefs.series);
-      if (row && category >= 0)
-        drill.onDrill(row[category] ?? null, split >= 0 ? (row[split] ?? null) : undefined);
+      if (!row || category < 0) return;
+      const value = row[category] ?? null;
+      const series = split >= 0 ? (row[split] ?? null) : undefined;
+      const drillTo = drill?.can ? () => drill.onDrill(value, series) : undefined;
+      const measure = bySeries
+        ? null
+        : (data.series.find(({ key }) => chartModelSeriesId(key) === event.seriesId)?.key ?? null);
+      if (onMark) onMark({ measure, category: value, series }, drillTo);
+      else drillTo?.();
     },
-    [markFor, activate, result, resultRefs, drill],
+    [markFor, activate, result, resultRefs, drill, onMark, bySeries, data],
   );
   const contextMark = useCallback(
     (event: ECElementEvent) => {
