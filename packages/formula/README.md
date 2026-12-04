@@ -19,9 +19,16 @@ const checked = new Analyzer(env).calculation("rc:margin");
   `toLabels` / `toIds`.
 - `+ - * /`, `= != <> < <= > >=`, `and`, `or`, `not`, parentheses.
 - `if`, `coalesce`, `nullif`, `is_null`, `abs`, `round`, `floor`, `ceil`, `concat`, `upper`,
-  `lower`, `trim`, `length`, `substring`, `contains`, `year`, `quarter`, `month`, `day`,
-  `days_between`; `row([measure])` in dimensions; `sum`, `avg`, `min`, `max`, `count`,
+  `lower`, `trim`, `length`, `substring`, `contains`, `replace`, `left`, `right`, `year`,
+  `quarter`, `month`, `day`, `days_between`, `date_trunc(unit, date)`,
+  `date_add(date, count, unit)`, `weekday` (1 = Monday), `iso_week`, `iso_year`;
+  `row([measure])` in dimensions; `sum`, `avg`, `min`, `max`, `count`,
   `count_distinct` over one dimension (or dimension calculation) in measures.
+
+Units are lowercase text literals: `"week"`, `"month"`, `"quarter"`, `"year"` for
+`date_trunc` (weeks start on Monday), plus `"day"` for `date_add`. `date_add` counts are whole
+numbers within ±100,000 and `left`/`right` counts whole and 0 or more; a literal that breaks this
+is rejected, any other value gives an empty value.
 
 No implicit conversion; `concat` alone takes any type. Empty values propagate except through
 `coalesce`, `is_null`, `if` (an empty condition takes the else branch), `concat` (empty parts

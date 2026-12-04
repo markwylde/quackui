@@ -104,17 +104,31 @@ const FUNCTIONS = new Set([
   "length",
   "substring",
   "contains",
+  "replace",
+  "left",
+  "right",
   "year",
   "quarter",
   "month",
   "day",
   "days_between",
+  "date_trunc",
+  "date_add",
+  "weekday",
+  "iso_week",
+  "iso_year",
   "date",
   "row",
   ...AGGREGATIONS,
 ]);
 /** Function names, for the editor's function list. */
 export const FUNCTION_NAMES = [...FUNCTIONS];
+
+/** Units `date_trunc` and `date_add` accept, written as lowercase text literals. */
+export const TRUNC_UNITS = ["week", "month", "quarter", "year"] as const;
+export const ADD_UNITS = ["day", "week", "month", "quarter", "year"] as const;
+/** The largest `date_add` count, either way; larger counts are empty when the query runs. */
+export const MAX_DATE_ADD = 100_000;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export function isValidDate(v: string): boolean {
@@ -539,6 +553,16 @@ export class Analyzer {
       return true;
     };
 
+    const unit = (i: number, allowed: readonly string[]) => {
+      const a = node.args[i] as Node;
+      if (a.type !== "text" || !allowed.includes(a.value))
+        fail(
+          a,
+          `${name}() unit must be one of ${allowed.map((u) => `"${u}"`).join(", ")}, written in the formula`,
+          "bad_argument",
+        );
+    };
+
     switch (name) {
       case "if": {
         arity(2, 3);
@@ -605,6 +629,24 @@ export class Analyzer {
         want(0, "text");
         want(1, "text");
         return out("boolean");
+      case "replace":
+        arity(3, 3);
+        want(0, "text");
+        want(1, "text");
+        want(2, "text");
+        return out("text");
+      case "left":
+      case "right":
+        arity(2, 2);
+        want(0, "text");
+        want(1, "number");
+        literalInt(
+          1,
+          0,
+          Number.MAX_SAFE_INTEGER,
+          `${name}() count must be a whole number, 0 or more`,
+        );
+        return out("text");
       case "year":
       case "quarter":
       case "month":
@@ -617,6 +659,29 @@ export class Analyzer {
         want(0, "date");
         want(1, "date");
         return out("number");
+      case "weekday":
+      case "iso_week":
+      case "iso_year":
+        arity(1, 1);
+        want(0, "date");
+        return out("number");
+      case "date_trunc":
+        arity(2, 2);
+        unit(0, TRUNC_UNITS);
+        want(1, "date");
+        return out("date");
+      case "date_add":
+        arity(3, 3);
+        want(0, "date");
+        want(1, "number");
+        unit(2, ADD_UNITS);
+        literalInt(
+          1,
+          -MAX_DATE_ADD,
+          MAX_DATE_ADD,
+          `date_add() count must be a whole number from -${MAX_DATE_ADD.toLocaleString("en")} to ${MAX_DATE_ADD.toLocaleString("en")}`,
+        );
+        return out("date");
     }
     return fail(node.nameSpan, `There is no function "${name}"`, "unknown_function");
   }

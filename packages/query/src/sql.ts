@@ -1,6 +1,6 @@
 /** Render a plan to DuckDB SQL. Identifiers are quoted; every value is a parameter. */
 import { kindOfType } from "@quackui/catalog/validate";
-import type { Expr } from "@quackui/formula";
+import { type Expr, MAX_DATE_ADD } from "@quackui/formula";
 import {
   columnKey,
   type Dimension,
@@ -167,6 +167,8 @@ export function exprSql(
     if (sql.length > MAX_EXPR_SQL) throw new ExprTooLarge();
     return sql;
   };
+  /** A date argument; a bare `null` is typed, since DuckDB can't pick an overload for it. */
+  const dateArg = (x: Expr): string => (exprKind(x) === "null" ? "CAST(NULL AS DATE)" : go(x));
   const node = (x: Expr): string => {
     switch (x.t) {
       case "lit":
@@ -200,7 +202,32 @@ export function exprSql(
         }
       }
       case "fn": {
-        const a = x.args.map(go);
+        // A unit is a checked text literal: it picks a fixed SQL shape and is never rendered.
+        if (x.name === "date_trunc") {
+          const part = TRUNC_PART[unitOf(x.args[0] as Expr)];
+          if (!part) throw new Error("Unknown date_trunc unit");
+          return `CAST(date_trunc('${part}', ${dateArg(x.args[1] as Expr)}) AS DATE)`;
+        }
+        if (x.name === "date_add") {
+          const u = unitOf(x.args[2] as Expr);
+          const d = dateArg(x.args[0] as Expr);
+          const c = go(x.args[1] as Expr);
+          const n = `(CASE WHEN ${c} = floor(${c}) AND abs(${c}) <= ${MAX_DATE_ADD} THEN CAST(${c} AS INTEGER) END)`;
+          switch (u) {
+            case "day":
+              return `(${d} + ${n})`;
+            case "week":
+              return `(${d} + ${n} * 7)`;
+            case "month":
+              return `CAST(${d} + to_months(${n}) AS DATE)`;
+            case "quarter":
+              return `CAST(${d} + to_months(${n} * 3) AS DATE)`;
+            case "year":
+              return `CAST(${d} + to_years(${n}) AS DATE)`;
+          }
+          throw new Error("Unknown date_add unit");
+        }
+        const a = x.args.map((arg, i) => (DATE_ARGS.has(x.name) && i < 2 ? dateArg(arg) : go(arg)));
         const [a0, a1, a2] = a as [string, string, string];
         switch (x.name) {
           case "if":
@@ -229,13 +256,18 @@ export function exprSql(
           case "length":
             return `CAST(length(${a0}) AS DOUBLE)`;
           case "substring": {
-            const start = `(CASE WHEN ${a1} >= 1 AND ${a1} = floor(${a1}) THEN CAST(${a1} AS BIGINT) END)`;
+            const start = textCount(a1, 1);
             if (a.length < 3) return `substring(${a0}, ${start})`;
-            const len = `(CASE WHEN ${a2} >= 0 AND ${a2} = floor(${a2}) THEN CAST(${a2} AS BIGINT) END)`;
-            return `substring(${a0}, ${start}, ${len})`;
+            return `substring(${a0}, ${start}, ${textCount(a2, 0)})`;
           }
           case "contains":
             return `contains(${a0}, ${a1})`;
+          case "replace":
+            // An empty `find` keeps the text; empty values stay empty.
+            return `(CASE WHEN ${a1} = '' AND ${a2} IS NOT NULL THEN ${a0} ELSE replace(${a0}, ${a1}, ${a2}) END)`;
+          case "left":
+          case "right":
+            return `${x.name}(${a0}, ${textCount(a1, 0)})`;
           case "year":
           case "quarter":
           case "month":
@@ -243,6 +275,12 @@ export function exprSql(
             return `CAST(${x.name}(${a0}) AS DOUBLE)`;
           case "days_between":
             return `CAST(date_diff('day', ${a0}, ${a1}) AS DOUBLE)`;
+          case "weekday":
+            return `CAST(isodow(${a0}) AS DOUBLE)`;
+          case "iso_week":
+            return `CAST(week(${a0}) AS DOUBLE)`;
+          case "iso_year":
+            return `CAST(isoyear(${a0}) AS DOUBLE)`;
         }
         throw new Error(`Unknown function ${x.name}`);
       }
@@ -250,6 +288,34 @@ export function exprSql(
   };
   return go(e);
 }
+
+/**
+ * A whole-number text position or count at least `min`, else empty. Huge counts are clamped
+ * before the cast, so they mean "the rest of the text" instead of overflowing.
+ */
+const textCount = (sql: string, min: number) =>
+  `(CASE WHEN ${sql} >= ${min} AND ${sql} = floor(${sql}) THEN CAST(least(${sql}, 2147483647) AS BIGINT) END)`;
+
+/** Functions whose arguments are all dates. */
+const DATE_ARGS = new Set([
+  "year",
+  "quarter",
+  "month",
+  "day",
+  "days_between",
+  "weekday",
+  "iso_week",
+  "iso_year",
+]);
+
+/** The unit of `date_trunc`/`date_add`: the checker only lets text literals through. */
+const unitOf = (e: Expr): string => (e.t === "lit" && typeof e.value === "string" ? e.value : "");
+const TRUNC_PART: Record<string, string> = {
+  week: "week",
+  month: "month",
+  quarter: "quarter",
+  year: "year",
+};
 
 /** The value kind of an expression node, as far as rendering needs it. */
 function exprKind(e: Expr): Kind | "null" {
@@ -278,6 +344,9 @@ const FN_KIND: Record<string, Kind> = {
   lower: "text",
   trim: "text",
   substring: "text",
+  replace: "text",
+  left: "text",
+  right: "text",
   abs: "number",
   round: "number",
   floor: "number",
@@ -288,6 +357,11 @@ const FN_KIND: Record<string, Kind> = {
   month: "number",
   day: "number",
   days_between: "number",
+  weekday: "number",
+  iso_week: "number",
+  iso_year: "number",
+  date_trunc: "date",
+  date_add: "date",
 };
 
 /** A calculation's result: non-finite numbers become empty. */
