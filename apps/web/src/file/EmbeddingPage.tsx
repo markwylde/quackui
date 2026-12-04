@@ -9,9 +9,10 @@ import { shortDate, when } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogActions } from "@/components/ui/dialog";
-import { Field, Input } from "@/components/ui/input";
+import { Field, fieldClass, Input } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
 import { EMBED_APPS_KEY, GROUPS_KEY } from "@/lib/keys";
+import { cn } from "@/lib/utils";
 import {
   Cell,
   type Column,
@@ -270,7 +271,7 @@ function AppDialog({ app, onClose }: { app?: EmbedApp; onClose: () => void }) {
             rows={3}
             value={origins}
             onChange={(e) => setOrigins(e.target.value)}
-            className="w-full border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-fg outline-none focus:border-ink"
+            className={cn(fieldClass, "h-auto py-1.5 font-mono text-xs")}
           />
         </Field>
         <fieldset className="flex flex-col gap-1.5">
