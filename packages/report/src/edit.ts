@@ -560,6 +560,8 @@ export type Action =
   | { type: "place"; block: Block }
   | { type: "remove"; id: string }
   | { type: "duplicate"; id: string; newId: string; layout: BlockLayout; tabId?: string }
+  /** A copied block, placed, with the report calculations it brings (see `preparePaste`). */
+  | { type: "paste"; block: Block; calculations: Calculation[] }
   /** Moves a block to another tab. */
   | { type: "moveBlock"; id: string; tabId: string; layout: BlockLayout }
   | { type: "addTab"; tab: ReportTab; index?: number }
@@ -596,7 +598,7 @@ function relayout(def: ReportDefinition, id: string, rect: BlockLayout): ReportD
 }
 
 /** A copied chart keeps drawing as its original does. */
-const copied = (src: Block): Block =>
+export const copied = (src: Block): Block =>
   src.type === "chart" && !src.chartConfig
     ? { ...src, chartConfig: defaultChartConfig("legacy") }
     : src;
@@ -633,6 +635,23 @@ export function reduce(def: ReportDefinition, a: Action): ReportDefinition {
         return def;
       const copy: Block = { ...copied(src), id: a.newId, tabId, layout: a.layout };
       return relayout({ ...def, blocks: [...def.blocks, copy] }, a.newId, a.layout);
+    }
+    case "paste": {
+      const { block } = a;
+      if (def.blocks.some((b) => b.id === block.id)) return def;
+      if (!def.tabs.some((t) => t.id === block.tabId) || blockLimitProblem(def, block.tabId))
+        return def;
+      const mine = def.calculations ?? [];
+      if (a.calculations.some((c) => mine.some((m) => m.id === c.id))) return def;
+      if (mine.length + a.calculations.length > CALC_LIMITS.reportCalculations) return def;
+      const added = {
+        ...def,
+        ...(a.calculations.length ? { calculations: [...mine, ...a.calculations] } : {}),
+        blocks: [...def.blocks, block],
+      };
+      const next = relayout(added, block.id, block.layout);
+      // Grid placement that pushes a block off the grid is refused.
+      return next === added && def.layout.mode === "grid" ? def : next;
     }
     case "front":
     case "back": {

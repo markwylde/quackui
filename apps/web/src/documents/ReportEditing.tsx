@@ -1,8 +1,10 @@
 import {
+  type BlockEnvelope,
   blockFields,
   blockLimitProblem,
   calculationEdit,
   calculationScope,
+  copyEnvelope,
   dropUnsuitedFormatting,
   duplicateTabProblem,
   freeTabName,
@@ -12,6 +14,7 @@ import {
   partField,
   partKey,
   placeNew,
+  preparePaste,
   type Action as ReportAction,
   reduce,
   reportFieldIndex,
@@ -46,6 +49,8 @@ import {
   ArrowDownToLine,
   ArrowUpToLine,
   BarChart3,
+  ClipboardCopy,
+  ClipboardPaste,
   Copy,
   Gauge,
   Grid3x3,
@@ -59,6 +64,7 @@ import {
   PanelTop,
   Redo2,
   Save,
+  Scissors,
   Table2,
   Trash2,
   Type,
@@ -92,6 +98,7 @@ import {
 } from "@/components/report/canvas/Properties";
 import { SectionedCanvas } from "@/components/report/canvas/SectionedCanvas";
 import { ChartPicker } from "@/components/report/charts/ChartPicker";
+import { readClipboard, useBlockClipboard, writeClipboard } from "@/components/report/clipboard";
 import { moveInZone, removeField } from "@/components/report/edit";
 import { FilterZone } from "@/components/report/filters";
 import { REPORTS_KEY, reportKey, useLabels, useMeasureKinds } from "@/components/report/hooks";
@@ -135,6 +142,12 @@ const isUnset = (b: Block) =>
     : b.type === "image"
       ? !b.imageId
       : blockFields(b).length === 0;
+
+/** Text picked out on the page: Ctrl+C copies it, not the selected block. */
+const hasTextSelection = () => {
+  const s = typeof window === "undefined" ? null : window.getSelection();
+  return !!s && !s.isCollapsed && s.toString().length > 0;
+};
 
 /** Keys typed into a field belong to the field, not the editor. */
 const isTyping = (t: EventTarget | null) =>
@@ -431,8 +444,29 @@ export function ReportEditing({
   });
 
   // Undo, redo and save while this document shows, except while typing in a field.
-  const keys = useRef({ undo: h.undo, redo: h.redo, save: doSave });
-  keys.current = { undo: h.undo, redo: h.redo, save: doSave };
+  const keys = useRef({
+    undo: h.undo,
+    redo: h.redo,
+    save: doSave,
+    copy: (_cut: boolean): boolean => false,
+    paste: (): boolean => false,
+  });
+  keys.current = {
+    undo: h.undo,
+    redo: h.redo,
+    save: doSave,
+    copy: (cut) => {
+      if (!sel || hasTextSelection()) return false;
+      if (cut) cutBlock(sel);
+      else copyBlock(sel);
+      return true;
+    },
+    paste: () => {
+      if (!readClipboard()) return false;
+      void pasteBlock();
+      return true;
+    },
+  };
   useEffect(() => {
     if (!doc.active) return;
     const onKey = (e: KeyboardEvent) => {
@@ -457,6 +491,10 @@ export function ReportEditing({
       } else if (k === "y") {
         e.preventDefault();
         keys.current.redo();
+      } else if ((k === "c" || k === "x") && !e.shiftKey && !e.altKey) {
+        if (keys.current.copy(k === "x")) e.preventDefault();
+      } else if (k === "v" && !e.shiftKey && !e.altKey) {
+        if (keys.current.paste()) e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -505,6 +543,93 @@ export function ReportEditing({
     if (!keepSelection) setSelected(newId);
     return newId;
   };
+  // Copy and paste (copy-paste): the copied block lives in this browser, for any report.
+  const clipboard = useBlockClipboard();
+  const latestDoc = useRef(h.doc);
+  latestDoc.current = h.doc;
+  const copyBlock = (b: Block) => {
+    const envelope = copyEnvelope(def, b.id, {
+      reportId,
+      modelId: initial.model.id,
+      modelName: initial.model.name,
+    });
+    if (!envelope) return;
+    writeClipboard(envelope);
+    notify(`Copied ${blockTitle(b, label)}`);
+  };
+  const cutBlock = (b: Block) => {
+    copyBlock(b);
+    dispatch({ type: "remove", id: b.id });
+    setSelected(null);
+    notify(`Cut ${blockTitle(b, label)}`);
+  };
+  const pasteBlock = async () => {
+    let envelope = readClipboard();
+    if (!envelope) {
+      notify("Nothing to paste", "error");
+      return;
+    }
+    const to = tab.id;
+    const plan = (env: BlockEnvelope) =>
+      preparePaste(latestDoc.current.def, env, {
+        reportId,
+        tabId: to,
+        modelId: initial.model.id,
+        newId: nextId(
+          "b",
+          latestDoc.current.def.blocks.map((x) => x.id),
+        ),
+      });
+    const first = plan(envelope);
+    if (!first.ok) {
+      notify(first.problem, "error");
+      return;
+    }
+    const src = envelope.block;
+    if (src.type === "image" && src.imageId)
+      try {
+        if (envelope.reportId === reportId) {
+          // Still here? An unused image is purged after a day.
+          await api.reportImage(reportId, src.imageId);
+        } else {
+          // An image from another report is uploaded to this one first.
+          const bytes = await api.reportImage(envelope.reportId, src.imageId);
+          const image = await api.uploadReportImage(reportId, bytes);
+          envelope = { ...envelope, block: { ...src, imageId: image.id } };
+        }
+      } catch (err) {
+        notify(
+          `Couldn't copy the image: ${err instanceof Error ? err.message : String(err)}`,
+          "error",
+        );
+        return;
+      }
+    // The report may have changed while the image copied.
+    const p = src.type === "image" ? plan(envelope) : first;
+    if (!p.ok) {
+      notify(p.problem, "error");
+      return;
+    }
+    // One undo step: the block, its calculations, and formatting that doesn't suit them.
+    const doc = latestDoc.current;
+    const next = reduce(doc.def, { type: "paste", block: p.block, calculations: p.calculations });
+    if (next === doc.def) {
+      notify("There's no room left on this tab", "error");
+      return;
+    }
+    const pruned = prune(
+      next.blocks,
+      reportFieldIndex(model, { calculations: next.calculations }, kinds),
+    );
+    h.commit({ ...doc, def: pruned ? { ...next, blocks: pruned } : next });
+    setSelected(p.block.id);
+    notify(
+      p.calculations.length
+        ? `Pasted ${blockTitle(p.block, label)} with ${p.calculations.map((c) => c.label).join(", ")}`
+        : `Pasted ${blockTitle(p.block, label)}`,
+    );
+  };
+  const nothingToPaste = clipboard ? null : "Nothing to paste";
   const moveBlock = (b: Block, to: ReportTab) => {
     // A move keeps the report's count, so only the target tab can be full.
     if (tabBlocks(def, to.id).length >= MAX_TAB_BLOCKS) {
@@ -818,6 +943,14 @@ export function ReportEditing({
       );
     sections.push({
       items: [
+        { label: "Copy", onSelect: () => copyBlock(block) },
+        { label: "Cut", onSelect: () => cutBlock(block) },
+        {
+          label: "Paste",
+          onSelect: () => void pasteBlock(),
+          disabled: !!nothingToPaste,
+          hint: nothingToPaste ?? undefined,
+        },
         { label: "Duplicate", onSelect: () => duplicate(block), disabled: !!limit },
         { label: "Bring to front", onSelect: () => dispatch({ type: "front", id: block.id }) },
         { label: "Send to back", onSelect: () => dispatch({ type: "back", id: block.id }) },
@@ -952,6 +1085,14 @@ export function ReportEditing({
               disabled: h.canRedo ? null : "Nothing to redo",
               run: h.redo,
             },
+            {
+              id: "edit.paste",
+              label: "Paste",
+              icon: ClipboardPaste,
+              shortcut: "Ctrl+V",
+              disabled: nothingToPaste,
+              run: () => void pasteBlock(),
+            },
           ],
         },
         { label: "Data", commands: [refresh.command] },
@@ -959,6 +1100,22 @@ export function ReportEditing({
         {
           label: "Block",
           commands: [
+            {
+              id: "block.copy",
+              label: "Copy",
+              icon: ClipboardCopy,
+              shortcut: "Ctrl+C",
+              disabled: needBlock,
+              run: () => sel && copyBlock(sel),
+            },
+            {
+              id: "block.cut",
+              label: "Cut",
+              icon: Scissors,
+              shortcut: "Ctrl+X",
+              disabled: needBlock,
+              run: () => sel && cutBlock(sel),
+            },
             {
               id: "block.duplicate",
               label: "Duplicate",
@@ -1189,6 +1346,13 @@ export function ReportEditing({
               {
                 label: "Arrange",
                 commands: [
+                  {
+                    id: "ctx.copy",
+                    label: "Copy",
+                    icon: ClipboardCopy,
+                    run: () => copyBlock(sel),
+                  },
+                  { id: "ctx.cut", label: "Cut", icon: Scissors, run: () => cutBlock(sel) },
                   {
                     id: "ctx.duplicate",
                     label: "Duplicate",
