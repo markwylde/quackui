@@ -22,7 +22,7 @@
 
 ## 4. Integration
 
-- [ ] 4.1 Add an e2e test: edit and save a report, open Versions, compare and restore the earlier revision; capture screenshots of the Versions tab in light and dark; verify with `scripts/e2e.sh`
+- [x] 4.1 Add an e2e test: edit and save a report, open Versions, compare and restore the earlier revision; capture screenshots of the Versions tab in light and dark; verify with `scripts/e2e.sh`
 - [x] 4.2 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` and `openspec validate --all`; verify all pass
 
 ## Workflow follow-up
