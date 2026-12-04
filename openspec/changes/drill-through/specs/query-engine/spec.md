@@ -11,6 +11,10 @@ A query MAY set `detail` naming one model measure, the anchor. It SHALL return o
 - **WHEN** a detail query is anchored on a stock level measure over Date and its filters don't fix one date
 - **THEN** it returns only the rows at the latest date among the rows the caller may see, the rows the aggregate reads
 
+#### Scenario: Semi-additive anchor without its date
+- **WHEN** a detail query is anchored on a semi-additive measure whose date dimension no join from its table reaches
+- **THEN** it is refused with 400 `invalid_query` naming the anchor, rather than listing every snapshot
+
 #### Scenario: Aggregated dimension as the anchor
 - **WHEN** a detail query is anchored on a dimension aggregated as a distinct count
 - **THEN** it is refused with 400 `invalid_query` naming the anchor

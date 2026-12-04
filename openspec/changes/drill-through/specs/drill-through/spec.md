@@ -42,7 +42,7 @@ In the report viewer, when a block has drill-through, a reader SHALL be able to 
 - **THEN** detail rows open filtered only by the report, block, drill and section context
 
 ### Requirement: Drill-through context
-The rows SHALL be filtered by the report's filters and prompt answers, the block's filters on dimensions, the block's hierarchy drill, the section value, and the clicked cell's or mark's dimension values; an empty value SHALL match empty values. Filters on measures SHALL NOT apply. Period filters SHALL use the dates the block's result was computed with. A cell or mark whose dimension value is masked, or is a date value that isn't a whole day, SHALL NOT offer drill-through.
+The rows SHALL be filtered by the report's filters and prompt answers, the block's filters on dimensions, the block's hierarchy drill, the section value, a KPI's own comparison period, and the clicked cell's or mark's dimension values; an empty value SHALL match empty values. Filters on measures SHALL NOT apply. Period filters SHALL use the dates the block's result was computed with.
 
 #### Scenario: Context with an empty value
 - **WHEN** a reader opens rows from a crosstab cell whose Region is empty and Year is 2024
@@ -52,13 +52,20 @@ The rows SHALL be filtered by the report's filters and prompt answers, the block
 - **WHEN** a table shows only regions with Net amount over 1000 and a reader opens rows for UK
 - **THEN** every UK row within the other filters is listed, whatever its amount
 
-#### Scenario: Timestamp value not offered
-- **WHEN** a table groups by an order timestamp and a reader hovers a measure cell
-- **THEN** the cell offers no drill-through, because its context can't be matched exactly
+#### Scenario: KPI with its own period
+- **WHEN** a reader opens rows from a KPI whose comparison has its own period "This month"
+- **THEN** the rows are those of this month only
 
 #### Scenario: Period resolved once
 - **WHEN** a block filtered to "This month" was computed before midnight and a reader opens rows after it
 - **THEN** the rows are for the month the block shows
+
+### Requirement: Points that can't be matched
+A cell or mark whose dimension or section value is masked, or is a date value that isn't a whole day, SHALL NOT offer drill-through.
+
+#### Scenario: Timestamp value not offered
+- **WHEN** a table groups by an order timestamp and a reader hovers a measure cell
+- **THEN** the cell offers no drill-through, because its context can't be matched exactly
 
 ### Requirement: Detail rows dialog
 Show rows SHALL open a dialog titled with the block's title, naming the table whose rows are listed, listing the context as field and value pairs and the rows in the chosen columns and order, with the model's formats. Columns the listed table can't reach SHALL be left out and named. When rows were cut by the row limit or the server row cap, it SHALL say how many rows are shown. Errors SHALL be shown in the dialog with a retry.
@@ -94,15 +101,11 @@ Detail rows SHALL list rows of the table the clicked measure is aggregated from;
 - **THEN** the dialog lists returns rows
 
 ### Requirement: Open a target report
-Open report SHALL open the target in the viewer with the context as filters on every data block and a banner listing them that clears them. Filters on fields the target doesn't know, or beyond a block's 50-filter limit, SHALL be skipped and named in the banner. While they apply, export, print and schedule SHALL be unavailable. A target the reader can't open SHALL show the not found page.
+Open report SHALL open the target in the viewer with the context as filters on every data block and a banner listing them that clears them. While they apply, export, print and schedule SHALL be unavailable. A target the reader can't open SHALL show the not found page.
 
 #### Scenario: Target report
 - **WHEN** a reader clicks the UK, 2024 cell of a block whose drill-through opens "Order detail"
 - **THEN** "Order detail" opens with every block filtered to UK and 2024, and a banner says so
-
-#### Scenario: Report calculation in the context
-- **WHEN** the context includes a report calculation of the source report
-- **THEN** the target skips that filter and the banner names it
 
 #### Scenario: Export while filtered
 - **WHEN** a reader opens the export menu of a target with context filters
@@ -111,6 +114,17 @@ Open report SHALL open the target in the viewer with the context as filters on e
 #### Scenario: Clear
 - **WHEN** the reader clears the banner
 - **THEN** the report shows its unfiltered data
+
+### Requirement: Target context that can't apply
+In a target report, context filters on fields the target doesn't know, on fields a block's measures can't reach (for that block), or beyond a block's 50-filter limit SHALL be skipped and named in the banner. A point whose context would need more than 50 filters SHALL NOT offer Open report.
+
+#### Scenario: Report calculation in the context
+- **WHEN** the context includes a report calculation of the source report
+- **THEN** the target skips that filter and the banner names it
+
+#### Scenario: Field another fact can't reach
+- **WHEN** the context has Order id and the target has a returns block that can't reach Order id
+- **THEN** that block shows its rows without the Order id filter and the banner names Order id
 
 ### Requirement: Drill-through write protection
 Saving a report whose stored or submitted definition has a drill-through setting SHALL be refused with 409 `unsupported_write_features` unless the client declares the `drillThrough` write feature.
