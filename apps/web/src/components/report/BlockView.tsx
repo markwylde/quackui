@@ -8,6 +8,7 @@ import {
   drillInto,
   maskResults,
   pivot,
+  type SelectionTerm,
   type TabSections,
   tableFields,
 } from "@quackui/report";
@@ -99,11 +100,20 @@ type BlockProps = {
   block: DataBlock;
   drill?: DrillState | null;
   onDrill?: (next: DrillState | null) => void;
+  /** In Reading: the block's cross-filter selection, used when the block sends one. */
+  selection?: BlockSelection;
   mode: "builder" | "viewer";
   label: (id: string) => string;
   promptLabel: (id: string) => string;
   /** The editor's extras: live column settings, header controls, and tagged parts. */
   edit?: BlockEdit;
+};
+
+/** A block's cross-filter selection and how to change it (cross-filter D4). */
+export type BlockSelection = {
+  terms: SelectionTerm[] | undefined;
+  /** Selects these values, or clears the selection when they are the selected ones. */
+  onSelect: (terms: SelectionTerm[]) => void;
 };
 
 /** A block's data: runs its queries and shows the table, chart or crosstab, or why it can't. */
@@ -137,6 +147,7 @@ export function BlockLoadView({
   load,
   drill,
   onDrill,
+  selection,
   mode,
   label,
   promptLabel,
@@ -163,17 +174,37 @@ export function BlockLoadView({
     return part?.main ? { ...part, main: part.main } : null;
   }, [main, rowTotals, colTotals, grand, comparison, sections, block.id, value]);
   const scale = useMemo(() => sections?.scale(block.id), [sections, block.id]);
-  const drillHandler: DrillHandler | undefined = useMemo(
-    () =>
-      onDrill
-        ? {
-            can: (field) => !!drillable(effective, field, model, drill ?? null, sectionField),
-            drill: (field, value, row) =>
-              onDrill(drillInto(drill ?? null, effective, field, value, row, model)),
-          }
-        : undefined,
-    [onDrill, effective, model, drill, sectionField],
-  );
+  const sends = !!selection && !!block.crossFilter;
+  const drillHandler: DrillHandler | undefined = useMemo(() => {
+    // A block that filters others selects what is clicked instead of drilling into it.
+    if (sends && selection) {
+      const { terms, onSelect } = selection;
+      return {
+        can: (field) => field !== sectionField,
+        drill: (field, value, row) => {
+          if (value === null) return;
+          // A chart mark is its category and series values; a cell or header just its own.
+          const others =
+            effective.type === "chart"
+              ? Object.entries(row).flatMap(([id, v]) =>
+                  id === field || id === sectionField || v === null
+                    ? []
+                    : [{ field: id, value: v }],
+                )
+              : [];
+          onSelect([{ field, value }, ...others]);
+        },
+        selected: (field, value) => !!terms?.some((t) => t.field === field && t.value === value),
+      };
+    }
+    return onDrill
+      ? {
+          can: (field) => !!drillable(effective, field, model, drill ?? null, sectionField),
+          drill: (field, value, row) =>
+            onDrill(drillInto(drill ?? null, effective, field, value, row, model)),
+        }
+      : undefined;
+  }, [sends, selection, onDrill, effective, model, drill, sectionField]);
 
   if (q.kind === "incomplete")
     return (
@@ -307,17 +338,22 @@ export const BlockResultView = memo(function BlockResultView({
     [raw, effective.type],
   );
   const main = results.main;
-  // A masked value can't be filtered on, so it is neither drilled nor carried into a drill.
+  // A masked value can't be filtered on, so it is neither drilled, selected nor carried into
+  // either; a row only ever carries its dimension values.
   const drillHandler = useMemo(() => {
+    if (!drill) return drill;
     const masked = new Set(raw.main.columns.filter((c) => c.masked).map((c) => c.id));
-    if (!drill || !masked.size) return drill;
+    const dims = new Set(
+      raw.main.columns.filter((c) => c.role !== "measure" && !c.masked).map((c) => c.id),
+    );
     return {
+      ...drill,
       can: (field: string) => !masked.has(field) && drill.can(field),
       drill: (field: string, value: ResultValue, row: Record<string, ResultValue>) =>
         drill.drill(
           field,
           value,
-          Object.fromEntries(Object.entries(row).filter(([id]) => !masked.has(id))),
+          Object.fromEntries(Object.entries(row).filter(([id]) => dims.has(id))),
         ),
     } satisfies DrillHandler;
   }, [drill, raw]);
@@ -391,6 +427,7 @@ export const BlockResultView = memo(function BlockResultView({
         drill={
           drillHandler && {
             can: drillHandler.can(category),
+            selects: !!drillHandler.selected,
             bySeries: !!effective.series,
             // The row carries the series value too, so a drill keeps that hierarchy context.
             onDrill: (value: ResultValue, series: ResultValue | undefined) =>

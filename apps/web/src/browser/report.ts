@@ -23,6 +23,9 @@ import {
   type Part,
   type PartResults,
   removeChartSlot,
+  reportFieldIndex,
+  type Selections,
+  type SelectionTerm,
   samePart,
   sectionOf,
   setColumn,
@@ -183,6 +186,8 @@ const reportView = commandBinding<{
   inspectRendering?: (blockId: string, section?: number) => z.output<typeof reportRenderingResult>;
   setAnswers?: (answers: RunAnswers) => void;
   setDrill?: (blockId: string, drill: DrillState | null) => void;
+  selections?: Selections;
+  setSelection?: (blockId: string, terms: SelectionTerm[]) => void;
   zoom: (zoom: "fit" | 1) => void;
 } | null>();
 export const useReportEditorCommands = editing.useBinding;
@@ -1265,6 +1270,14 @@ define(
         .strictObject({ rows: z.boolean(), columns: z.boolean(), grand: z.boolean() })
         .optional(),
       fixedHeaders: z.boolean().optional(),
+      crossFilter: z
+        .boolean()
+        .optional()
+        .describe("Clicks on values in Reading filter the tab's other blocks (not KPIs)"),
+      ignoreCrossFilters: z
+        .boolean()
+        .optional()
+        .describe("The block is not filtered by selections in other blocks"),
       filters: z.array(FilterSchema).optional(),
       target: KpiTargetSchema.nullable()
         .optional()
@@ -1283,7 +1296,7 @@ define(
   }),
   "Configure block properties",
   { ...reportBlockResult, notes: [...fieldNotes, ...kpiNotes] },
-  'Updates title, max rows, rows per page (a number or "all"), totals, fixed headers, filters, or a KPI\'s target, comparison and better direction',
+  'Updates title, max rows, rows per page (a number or "all"), totals, fixed headers, cross-filter settings, filters, or a KPI\'s target, comparison and better direction',
   { ...example, properties: { title: "Sales by region" } },
   (context, input) => {
     target(context, input.docId);
@@ -1291,8 +1304,12 @@ define(
     const kpiKeys = ["target", "comparison", "better"] as const;
     if (original.type !== "kpi" && kpiKeys.some((k) => input.properties[k] !== undefined))
       throw new CommandError("invalid_input", "Target, comparison and better are KPI settings.");
+    if (original.type === "kpi" && input.properties.crossFilter)
+      throw new CommandError("invalid_input", "A KPI has no values to click.");
     const merged: Record<string, unknown> = { ...original, ...input.properties };
     for (const k of kpiKeys) if (merged[k] === null) delete merged[k];
+    for (const k of ["crossFilter", "ignoreCrossFilters"] as const)
+      if (merged[k] === false) delete merged[k];
     const next = DataBlockSchema.parse(merged);
     if (next.type === "kpi") {
       const targetField = next.target?.kind === "measure" ? next.target.field : undefined;
@@ -1709,6 +1726,37 @@ reading(
           : current;
     flushSync(() => context.setDrill?.(input.blockId, next));
     return next;
+  },
+);
+reading(
+  "reports.crossFilter",
+  block.extend({
+    values: z
+      .array(z.strictObject({ field: z.string().min(1), value: FilterValueSchema }))
+      .max(MAX_BLOCK_FIELDS)
+      .describe("The selected values; empty clears the block's selection"),
+  }),
+  "Select values to filter the tab's other blocks",
+  {
+    description: "The block's selection after the change",
+    schema: z.array(z.object({ field: z.string(), value: FilterValueSchema })),
+  },
+  "Sets or clears the block's cross-filter selection, as a click in Reading does; the tab's other blocks that are filtered by other blocks re-query",
+  { ...example, values: [{ field: "region", value: "West" }] },
+  (context, input) => {
+    target(context, input.docId);
+    if (!context.setSelection) throw new CommandError("context_unavailable", "Switch to Reading.");
+    const original = findData(context.definition, input.blockId);
+    if (!original.crossFilter)
+      throw new CommandError("invalid_input", "Clicks in this block don't filter other blocks.");
+    const fields = reportFieldIndex(context.model, context.definition);
+    const missing = input.values.flatMap((v) =>
+      fields.get(v.field)?.role === "dimension" ? [] : [v.field],
+    );
+    if (missing.length)
+      throw new CommandError("invalid_field", "Select values of dimensions.", { fields: missing });
+    flushSync(() => context.setSelection?.(input.blockId, input.values));
+    return input.values;
   },
 );
 refreshReport(
