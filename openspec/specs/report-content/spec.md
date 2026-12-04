@@ -86,7 +86,7 @@ HTML in text SHALL be shown as literal text and never interpreted. Images and ot
 - **THEN** both show as inert text and nothing executes or loads
 
 ### Requirement: Image uploads
-Editors SHALL be able to upload PNG, JPEG or WebP images of at most 2 MiB and 4096 pixels per side to a report, with at most 20 MiB and 50 images stored per report, including under concurrent uploads. The file's content SHALL decide its type. Other content, including SVG, SHALL be rejected with the reason. Image blocks SHALL not accept URLs.
+Editors SHALL be able to upload PNG, JPEG or WebP images of at most 2 MiB and 4096 pixels per side to a report, with at most 20 MiB and 50 images per report, including under concurrent uploads. The file's content SHALL decide its type. Other content, including SVG, SHALL be rejected with the reason. Image blocks SHALL not accept URLs.
 
 #### Scenario: Disguised SVG
 - **WHEN** an SVG file renamed `logo.png` is uploaded
@@ -112,11 +112,15 @@ An image block SHALL show one of its report's images without distortion (contain
 - **THEN** the save is rejected with a problem naming the block
 
 ### Requirement: Image access and lifetime
-An image SHALL be served only to signed-in users who may view its report, or as part of a share link's view when the saved report uses it, and in a form that cannot execute as a page. Duplicating a report SHALL copy the images its current definition uses. An image referenced by the report or by a retained run SHALL be kept; deleting the report SHALL delete its images.
+An image SHALL be served only to signed-in users who may view its report, or as part of a share link's view when the saved report uses it, and in a form that cannot execute as a page. Duplicating a report SHALL copy the images its current definition uses. An image referenced by the report, by a retained run or by a kept revision SHALL be kept; deleting the report SHALL delete its images.
 
 #### Scenario: Removed logo in history
 - **WHEN** an image block is removed after a run
 - **THEN** the run still shows the image
+
+#### Scenario: Removed logo restored
+- **WHEN** an image block is removed and saved, a day passes, and the earlier revision is restored
+- **THEN** the restored report shows the image
 
 #### Scenario: Share link
 - **WHEN** a share link of a report with an image block is viewed
@@ -128,3 +132,10 @@ A client that does not understand tabs, sections or content blocks SHALL not be 
 #### Scenario: Outdated editor
 - **WHEN** an editor tab loaded before this feature saves a report with two tabs
 - **THEN** the save is rejected asking the user to reload, and both tabs remain
+
+### Requirement: Images counted toward limits
+The per-report image limits SHALL count the images the report's current definition uses and those uploaded within the last day. Images kept only for runs or past revisions SHALL not count.
+
+#### Scenario: History doesn't block uploads
+- **WHEN** a report's past revisions keep 50 images older than a day that its current definition no longer uses
+- **THEN** an editor can still upload a new image

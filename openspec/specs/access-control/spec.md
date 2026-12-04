@@ -91,11 +91,11 @@ A user SHALL **view** a report only with view or edit on its folder and use of i
 - **THEN** the viewer can view its reports, and write requests answer 403
 
 ### Requirement: Creating and moving reports
-Creating or duplicating a report SHALL need the editor role, edit on the target folder and use of the model. Duplicating SHALL also need view of the original. A duplicate that names no folder SHALL go to the original's folder if the caller can edit it, and otherwise to My reports. Moving a report SHALL need edit on the report and on the target folder. A move SHALL keep the report's id, revision, schedules and runs, and SHALL change who can access them at once.
+Creating or duplicating a report SHALL need the editor role, edit on the target folder and use of the model. Duplicating SHALL also need view of the original. A duplicate that names no folder SHALL go to the original's folder if the caller can edit it, and otherwise to My reports. Moving a report SHALL need edit on the report and on the target folder. A move SHALL keep the report's id, revision, revision history, schedules and runs, and SHALL change who can access them at once.
 
 #### Scenario: Publish a private report
 - **WHEN** an editor moves a report from My reports to a folder they can edit
-- **THEN** users with view on that folder and use of the model can open it and its runs
+- **THEN** users with view on that folder and use of the model can open it and its runs, and those with edit can see its history
 
 #### Scenario: Duplicate from a view-only folder
 - **WHEN** an editor duplicates a report they can only view

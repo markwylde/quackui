@@ -40,11 +40,15 @@ A table block SHALL store each column as a field with optional header text, widt
 - **THEN** it shows one tab with the same blocks in the same places
 
 ### Requirement: Report revisions
-Each save SHALL increase the report's revision. A save based on an outdated revision SHALL be rejected with 409 `stale_revision`.
+Each save SHALL increase the report's revision. A save based on an outdated revision SHALL be rejected with 409 `stale_revision`. Each revision SHALL be kept, within the retention limit, as `report-versions` describes.
 
 #### Scenario: Concurrent edits
 - **WHEN** two editors open revision 3 of a report and both save
 - **THEN** the first save makes revision 4, and the second is rejected with 409 `stale_revision`
+
+#### Scenario: Earlier revision kept
+- **WHEN** an editor saves revision 3 of a report
+- **THEN** revision 3 can still be read from the report's history
 
 ### Requirement: Report validation
 A malformed body SHALL get 400 `bad_request`. Saving SHALL check the definition against the model's current version, but not whether the model can run now. A well-formed save that breaks a rule SHALL get 400 `invalid_report`, with problems naming the field and its block or report filter. The rules are:
