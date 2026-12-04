@@ -16,13 +16,14 @@ import {
   throughRows,
   valueLabel,
 } from "@quackui/report";
-import type {
-  DataBlock,
-  Filter,
-  ModelDefinition,
-  QueryResult,
-  ReportDefinition,
-  ResultValue,
+import {
+  type DataBlock,
+  type Filter,
+  MAX_QUERY_FILTERS,
+  type ModelDefinition,
+  type QueryResult,
+  type ReportDefinition,
+  type ResultValue,
 } from "@quackui/shared";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, RotateCw, X } from "lucide-react";
@@ -103,12 +104,16 @@ export function useThroughHandler({
       ...(section ? { section } : {}),
       resolvedPeriods: main.resolvedPeriods,
     };
-    const can = (point: ThroughPoint) =>
-      !!throughAnchor(block, point.measure, fields) && throughPointOk(point.values, main.columns);
+    // The section's value goes into the context too, so it must be matchable as well.
+    const withSection = (point: ThroughPoint) =>
+      section ? { [section.field]: section.value, ...point.values } : point.values;
+    const canRows = (point: ThroughPoint) =>
+      !!throughAnchor(block, point.measure, fields) &&
+      throughPointOk(withSection(point), main.columns);
     if ("columns" in dt)
       return {
         label: "View rows",
-        can,
+        can: canRows,
         open: (point) =>
           env.showRows({
             title,
@@ -117,11 +122,16 @@ export function useThroughHandler({
           }),
       };
     const name = target.data?.name;
+    // More context than a target can read would open it unfiltered: not offered.
+    const contextOf = (point: ThroughPoint) => {
+      const filters = throughFilters(block, env.report, fields, ctx, point);
+      return filters && filters.length <= MAX_QUERY_FILTERS ? filters : null;
+    };
     return {
       label: name ? `Open ${name}` : "Open report",
-      can,
+      can: (point) => canRows(point) && !!contextOf(point),
       open: (point) => {
-        const filters = throughFilters(block, env.report, fields, ctx, point);
+        const filters = contextOf(point);
         if (!filters) return;
         env.openReport(dt.report, `?through=${encodeThrough({ from: env.reportId, filters })}`);
       },

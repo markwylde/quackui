@@ -211,10 +211,13 @@ export function Chart({
       const value = row[category] ?? null;
       const series = split >= 0 ? (row[split] ?? null) : undefined;
       const drillTo = drill?.can ? () => drill.onDrill(value, series) : undefined;
-      if (onMark) onMark({ measure: null, category: value, series }, drillTo);
+      const measure = bySeries
+        ? null
+        : (data.series.find(({ key }) => chartModelSeriesId(key) === event.seriesId)?.key ?? null);
+      if (onMark) onMark({ measure, category: value, series }, drillTo);
       else drillTo?.();
     },
-    [markFor, activate, result, resultRefs, drill, onMark],
+    [markFor, activate, result, resultRefs, drill, onMark, bySeries, data],
   );
   const contextMark = useCallback(
     (event: ECElementEvent) => {

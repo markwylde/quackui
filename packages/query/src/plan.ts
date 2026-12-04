@@ -301,6 +301,13 @@ export function plan(
     };
     for (const d of baseDims) reach(d.label, d.id, dimTables(d));
     for (const m of resolved.measures) reach(m.label, m.id, measureTables(m));
+    // Without its date, a semi-additive anchor's rows would be every snapshot.
+    if (over && !tree.refs.has(refKey(over.table)))
+      add(
+        "incompatible",
+        `"${anchor.label}" needs "${over.label}" to pick its latest rows, and no join leads there`,
+        anchor.id,
+      );
     if (problems.length) return { problems };
     if (invalidRow) return invalidRefusal;
     if (ruleTables.some((k) => !tree.refs.has(k))) return unreachable(rootLabel);
@@ -309,7 +316,7 @@ export function plan(
         ...groupingTables,
         ...resolved.measures.flatMap(measureTables),
         ...ruleTables,
-        ...(over && tree.refs.has(refKey(over.table)) ? [refKey(over.table)] : []),
+        ...(over ? [refKey(over.table)] : []),
       ]),
     ]) as Join[];
     const pass: Pass = {
@@ -318,7 +325,7 @@ export function plan(
       measures: resolved.measures.map((measure, index) => ({ index, measure })),
       tableKeys: tableKeysOf(anchor.table, joins),
     };
-    if (over && tree.refs.has(refKey(over.table))) pass.latestOver = over;
+    if (over) pass.latestOver = over;
     return {
       plan: {
         spec,

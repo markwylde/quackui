@@ -2,6 +2,7 @@
 import {
   defaultThroughColumns,
   type FieldIndex,
+  reachableTables,
   setDrillThrough,
   throughAnchor,
 } from "@quackui/report";
@@ -74,9 +75,15 @@ export function DrillThroughProperties({
   const choose = (next: Mode) => {
     if (next === mode) return;
     if (next === "off") set(setDrillThrough(block, undefined));
-    else if (next === "rows")
-      set(setDrillThrough(block, { columns: defaultThroughColumns(block, fields) }));
-    else {
+    else if (next === "rows") {
+      // A block with nothing listable (a KPI of a row count) starts with its table's first field.
+      const m = anchor ? fields.measureMap().get(anchor) : undefined;
+      const reach = m ? reachableTables(model, m.table) : null;
+      const columns = defaultThroughColumns(block, fields);
+      const first = model.dimensions.find((d) => reach?.has(refKey(d.table)))?.id;
+      const start = columns.length ? columns : first ? [first] : [];
+      if (start.length) set(setDrillThrough(block, { columns: start }));
+    } else {
       const first = targets[0];
       if (first) set(setDrillThrough(block, { report: first.id }));
     }
@@ -118,7 +125,9 @@ export function DrillThroughProperties({
         className="h-7 text-xs"
       >
         <option value="off">Nothing</option>
-        <option value="rows">Show rows</option>
+        <option value="rows" disabled={mode !== "rows" && !anchor}>
+          Show rows
+        </option>
         <option value="report" disabled={mode !== "report" && !targets.length}>
           Open report
           {mode !== "report" && reports.isSuccess && !targets.length

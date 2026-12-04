@@ -20,6 +20,10 @@ import {
 } from "@quackui/shared";
 import { drillFilters } from "./drill.ts";
 import { blockFields, type FieldIndex, type FieldInfo } from "./fields.ts";
+import { reachableTables } from "./reach.ts";
+
+export { reachableTables } from "./reach.ts";
+
 import { type BlockContext, reportFilters, withCalculations } from "./queries.ts";
 
 /** What was clicked: its measure (when the cell or mark has one) and its dimension values. */
@@ -117,6 +121,16 @@ export function throughFilters(
     ...original.filters.filter((f) => !isMeasure(f.field)),
     ...drillFilters(ctx.drill ?? null),
     ...(ctx.through ?? []),
+    // A KPI's own period: its value covers only those dates.
+    ...(original.type === "kpi" && original.comparison?.period
+      ? [
+          {
+            field: original.comparison.field,
+            op: "in_period" as const,
+            values: [original.comparison.period],
+          },
+        ]
+      : []),
     ...Object.entries(values)
       .filter(([id]) => !isMeasure(id))
       .map(([id, v]) => pointFilter(id, v)),
@@ -128,26 +142,6 @@ export function throughFilters(
     seen.add(key);
     return true;
   });
-}
-
-/** Tables reachable from `root` along the model's many-to-one joins. */
-export function reachableTables(model: ModelDefinition, root: TableRef): Set<string> {
-  const out = new Map<string, TableRef[]>();
-  for (const j of model.joins) {
-    const k = refKey(j.from.table);
-    out.set(k, [...(out.get(k) ?? []), j.to.table]);
-  }
-  const seen = new Set([refKey(root)]);
-  const queue = [refKey(root)];
-  for (let k = queue.shift(); k !== undefined; k = queue.shift())
-    for (const t of out.get(k) ?? []) {
-      const key = refKey(t);
-      if (!seen.has(key)) {
-        seen.add(key);
-        queue.push(key);
-      }
-    }
-  return seen;
 }
 
 const fieldTable = (info: FieldInfo): TableRef =>

@@ -326,11 +326,15 @@ function ReportReading({
     const { applied, skipped } = targetFilters(param.filters, fields);
     // Filters beyond a block's room are left out of it and named.
     const capped = def.blocks.filter(isDataBlock).flatMap((b) => {
-      const q = blockQueries(b, def, model, { answers, through: applied });
+      const q = blockQueries(b, def, model, {
+        answers,
+        drill: drills[b.id] ?? null,
+        through: applied,
+      });
       return q.kind === "ready" ? (q.throughSkipped ?? []) : [];
     });
     return { applied, skipped: [...skipped, ...capped] };
-  }, [throughRaw, fields, def, model, answers]);
+  }, [throughRaw, fields, def, model, answers, drills]);
   const through = opened?.applied.length ? opened.applied : undefined;
   const clearThrough = () => {
     const p = new URLSearchParams(params);

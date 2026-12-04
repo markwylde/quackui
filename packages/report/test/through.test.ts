@@ -324,4 +324,66 @@ describe("target report", () => {
     expect(few.kind === "ready" && few.specs.main.filters).toHaveLength(2);
     expect(few.kind === "ready" && few.throughSkipped).toBeUndefined();
   });
+
+  test("filters a block's measures can't reach are skipped, and a KPI keeps room for its period", () => {
+    const r = block({ id: "r", type: "table", columns: ["d:category", "m:ret"] });
+    const report_ = def(r);
+    const q = blockQueries(r, report_, model, {
+      through: [
+        { field: "d:order", op: "eq", values: [1] },
+        { field: "d:category", op: "eq", values: ["A"] },
+      ],
+    });
+    if (q.kind !== "ready") throw new Error(q.kind);
+    expect(q.specs.main.filters).toEqual([{ field: "d:category", op: "eq", values: ["A"] }]);
+    expect(q.throughSkipped).toEqual(["d:order"]);
+
+    const k = block({
+      id: "k",
+      type: "kpi",
+      measure: "m:qty",
+      comparison: { field: "d:day", period: "this:month", against: "period" },
+    });
+    const through = Array.from({ length: 50 }, (_, i) => ({
+      field: "d:year",
+      op: "eq" as const,
+      values: [2000 + i],
+    }));
+    const kq = blockQueries(k, def(k), model, { through });
+    if (kq.kind !== "ready") throw new Error(kq.kind);
+    expect(kq.specs.main.filters).toHaveLength(50);
+    expect(kq.throughSkipped).toEqual(["d:year"]);
+  });
+});
+
+describe("KPI context", () => {
+  test("a KPI's own period is part of what its value stands for", () => {
+    const k = block({
+      id: "k",
+      type: "kpi",
+      measure: "m:qty",
+      comparison: { field: "d:day", period: "this:month", against: "period" },
+      drillThrough: { columns: ["d:order"] },
+    });
+    const r = def(k);
+    expect(
+      throughFilters(
+        k,
+        r,
+        fieldsOf(r),
+        {
+          resolvedPeriods: [
+            {
+              field: "d:day",
+              period: "this:month",
+              timeZone: "UTC",
+              start: "2024-05-01",
+              end: "2024-05-31",
+            },
+          ],
+        },
+        { measure: "m:qty", values: {} },
+      ),
+    ).toEqual([{ field: "d:day", op: "between", values: ["2024-05-01", "2024-05-31"] }]);
+  });
 });

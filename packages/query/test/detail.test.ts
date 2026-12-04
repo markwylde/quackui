@@ -125,6 +125,30 @@ describe("detail queries", () => {
     expect(detail.sql).toContain("max(o) OVER ()");
   });
 
+  test("a semi-additive anchor whose date it can't reach is refused, not widened", async () => {
+    const f = await sampleModel();
+    const promo = D("dim_promotion", "promotion_type");
+    const def = {
+      ...f.def,
+      measures: f.def.measures.map((m) =>
+        m.id === onHand ? { ...m, additivity: { kind: "semi_additive" as const, over: promo } } : m,
+      ),
+    };
+    const out = compile(
+      def,
+      f.catalogs,
+      QuerySpecSchema.parse({
+        dimensions: [store],
+        measures: [onHand],
+        detail: { measure: onHand },
+      }),
+      { maxRows: 10_000, rowFilter: UNRESTRICTED, columns: ALL_COLUMNS },
+    );
+    expect("problems" in out && out.problems.map((p) => [p.code, p.itemId])).toEqual([
+      ["incompatible", onHand],
+    ]);
+  });
+
   test("refuse fields without a row value or out of reach", async () => {
     const f = await sampleModel();
     const count = f.def.measures.find((m) => m.column === null && m.table.table === "sales")

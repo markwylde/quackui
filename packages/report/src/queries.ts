@@ -9,12 +9,20 @@ import {
   type PromptAnswer,
   type QuerySpec,
   type ReportDefinition,
+  refKey,
   type Sort,
   shiftedToken,
 } from "@quackui/shared";
 import { chartRoleFields, chartRoleProblems } from "./chart-roles.ts";
 import { applyDrill, type DrillState, drillFilters } from "./drill.ts";
-import { type FieldIndex, readiness, reportFieldIndex, tableFields } from "./fields.ts";
+import {
+  blockFields,
+  type FieldIndex,
+  readiness,
+  reportFieldIndex,
+  tableFields,
+} from "./fields.ts";
+import { reachableTables } from "./reach.ts";
 
 export type BlockContext = {
   /** Prompt answers by report filter id: values, null = cleared, undefined = unanswered. */
@@ -112,10 +120,55 @@ export function blockQueries(
 ): BlockQueries {
   const out = buildBlockQueries(original, report, model, ctx);
   if (out.kind !== "ready" || !ctx.through?.length) return out;
-  const { filters: rf } = reportFilters(report, ctx.answers);
-  const own = rf.length + original.filters.length + drillFilters(ctx.drill ?? null).length;
-  const skipped = ctx.through.slice(Math.max(0, MAX_QUERY_FILTERS - own)).map((f) => f.field);
+  const { skipped } = throughFor(original, report, reportFieldIndex(model, report), model, ctx);
   return skipped.length ? { ...out, throughSkipped: skipped } : out;
+}
+
+/** Tables every one of the block's model measures can reach; null when that can't be told. */
+function blockReach(block: DataBlock, model: ModelDefinition, fields: FieldIndex) {
+  let out: Set<string> | null = null;
+  for (const id of blockFields(block)) {
+    const info = fields.get(id);
+    if (info?.role !== "measure") continue;
+    if (info.calculation || info.dimension) return null;
+    const reach = reachableTables(model, info.base.table);
+    const prev: Set<string> | null = out;
+    out = prev ? new Set([...prev].filter((k: string) => reach.has(k))) : reach;
+  }
+  return out;
+}
+
+/**
+ * The drill-through context filters a block takes: those on fields its measures reach, while
+ * they fit beside its own filters (a KPI's comparison period keeps its place). The rest are
+ * skipped and named.
+ */
+function throughFor(
+  original: DataBlock,
+  report: ReportDefinition,
+  fields: FieldIndex,
+  model: ModelDefinition,
+  ctx: BlockContext,
+): { used: Filter[]; skipped: string[] } {
+  const through = (ctx.through ?? []).map(strip);
+  if (!through.length) return { used: [], skipped: [] };
+  const { filters: rf } = reportFilters(report, ctx.answers);
+  const own =
+    rf.length +
+    original.filters.length +
+    drillFilters(ctx.drill ?? null).length +
+    (original.type === "kpi" && original.comparison?.period ? 1 : 0);
+  const room = Math.max(0, MAX_QUERY_FILTERS - own);
+  const reach = blockReach(original, model, fields);
+  const used: Filter[] = [];
+  const skipped: string[] = [];
+  for (const f of through) {
+    const info = fields.get(f.field);
+    const table = info?.role === "dimension" && !info.calculation ? info.item.table : null;
+    if ((reach && table && !reach.has(refKey(table))) || used.length >= room) skipped.push(f.field);
+    else used.push(f);
+  }
+  return { used, skipped };
 }
 
 function buildBlockQueries(
@@ -138,9 +191,7 @@ function buildBlockQueries(
   if (waiting.length) return { kind: "waiting", block, prompts: waiting };
   const own = [...rf, ...block.filters.map(strip), ...drillFilters(ctx.drill ?? null)];
   // Drill-through context fills what room is left rather than failing the block.
-  const room = Math.max(0, MAX_QUERY_FILTERS - own.length);
-  const through = (ctx.through ?? []).map(strip);
-  const filters = [...own, ...through.slice(0, room)];
+  const filters = [...own, ...throughFor(original, report, fields, model, ctx).used];
   if (filters.length > MAX_QUERY_FILTERS)
     return {
       kind: "invalid",

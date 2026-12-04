@@ -3,6 +3,7 @@ import {
   chartModelSeriesId,
   chartPrimaryDataset,
   chartRoleFields,
+  chartRoleSlots,
   newBlock,
   primaryChartDatasetId,
   type ResolvedChartMap,
@@ -260,7 +261,15 @@ export function TemplateChart({
         role === "dimension" ? [[id, row[index] ?? null]] : [],
       ),
     );
-    onMark({ measure: null, values }, drillTo);
+    // Without a split, each series is one measure: its rows are the ones listed.
+    const slot = chartRoleFields(block, "split").length
+      ? undefined
+      : chartRoleSlots(block, "values").find(
+          ({ id, field }) =>
+            chartModelSeriesId(id) === event.seriesId ||
+            chartModelSeriesId(field) === event.seriesId,
+        );
+    onMark({ measure: slot?.field ?? null, values }, drillTo);
   };
   const tooltip = useCallback(
     (event: TooltipItem, template?: string) => {
