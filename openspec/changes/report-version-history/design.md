@@ -39,4 +39,4 @@
 
 ## Migration Plan
 
-`0021_report_revisions.sql` creates the table and backfills one row per report. Rolling back leaves the table unused; saves made meanwhile are filled in by D1/D2 at the next save, and older ones are simply absent from history.
+`0022_report_revisions.sql` creates the table and backfills one row per report. Rolling back leaves the table unused; saves made meanwhile are filled in by D1/D2 at the next save, and older ones are simply absent from history.

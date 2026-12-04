@@ -46,7 +46,7 @@ describe.skipIf(!hasDb)("report revisions migration", () => {
         INSERT INTO reports (name, model_id, folder_id, definition, revision, updated_by, updated_at)
         VALUES ('Sales', ${model.id}, ${folder.id}, '{"blocks":[]}', 7, ${u.id}, '2026-01-02T03:04:05Z')
         RETURNING id`;
-      expect(await migrate(sql, all)).toContain("0021_report_revisions.sql");
+      expect(await migrate(sql, all)).toContain("0022_report_revisions.sql");
       const kept = await sql`
         SELECT revision, name, definition, created_by, created_at FROM report_revisions
         WHERE report_id = ${r.id}`;

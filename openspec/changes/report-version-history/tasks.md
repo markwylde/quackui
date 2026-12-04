@@ -2,7 +2,7 @@
 
 ## 1. Storage and API
 
-- [x] 1.1 Add migration `0021_report_revisions.sql` (table, backfill of current revisions); verify with a migration test that existing reports get their current revision with author and time
+- [x] 1.1 Add migration `0022_report_revisions.sql` (table, backfill of current revisions); verify with a migration test that existing reports get their current revision with author and time
 - [x] 1.2 Add `QUACKUI_REPORT_REVISIONS` to config (default 50, 1–1000), `docker-compose.yml` and `.env.example`; verify with config tests for default and bounds
 - [x] 1.3 Add revision schemas (`ReportRevisionSummary`, revision list `{ revisions, limit }`, `ReportRevision`, `RestoreReportRevisionRequest` with `baseRevision`) and the `report.restore` audit action in `packages/shared`; verify with typecheck
 - [x] 1.4 Record revisions on create, update and duplicate (including the replaced revision when missing), apply retention on write; verify with API tests that create writes revision 1, saves keep earlier revisions, the limit drops the oldest, duplicate starts at 1, a move writes none, delete removes them, and a gap in history is filled at the next save

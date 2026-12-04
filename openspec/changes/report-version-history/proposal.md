@@ -32,7 +32,7 @@ Not changed: moving a report (not a save, no revision), run definitions, undo hi
 
 ## Impact
 
-- `apps/api`: migration `0021_report_revisions.sql` (table, backfill of each report's current revision), revision writes in report create, update and duplicate, new routes under `/api/reports/:id/revisions`, image purge and quota, config and token scopes, audit action.
+- `apps/api`: migration `0022_report_revisions.sql` (table, backfill of each report's current revision), revision writes in report create, update and duplicate, new routes under `/api/reports/:id/revisions`, image purge and quota, config and token scopes, audit action.
 - `packages/shared`: revision schemas, `report.restore` audit action.
 - `packages/report`: pure comparison of two report revisions.
 - `apps/web`: Versions tab, compare and restore, editor reload, browser commands, audit label.
