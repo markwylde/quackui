@@ -402,6 +402,53 @@ describe("Models", () => {
     expect(def.dimensions.find((d) => d.column === "unit_price")?.kind).toBe("number");
   });
 
+  test("default formats are set on measures and dimensions; a kind change clears a misfit", async () => {
+    const calls = wizardApi();
+    const { user } = await draftRetail();
+    await user.click(await screen.findByRole("button", { name: "Make it a dimension" }));
+    await user.click(screen.getByRole("tab", { name: /^Measures/ }));
+    await user.click(screen.getByRole("row", { name: /^Quantity, measure/ }));
+    await user.selectOptions(screen.getByLabelText("Default format"), "currency");
+    await user.selectOptions(screen.getByLabelText("Currency"), "USD");
+    await user.click(screen.getByRole("tab", { name: /^Dimensions/ }));
+    await user.click(screen.getByRole("row", { name: /^Unit price, dimension/ }));
+    const formats = within(screen.getByLabelText("Default format")).getAllByRole("option");
+    expect(formats.map((o) => o.textContent)).toEqual([
+      "Automatic",
+      "Number",
+      "Percent",
+      "Currency",
+      "Compact",
+      "Custom",
+    ]);
+    // A kind change clears a default that no longer fits.
+    await user.selectOptions(screen.getByLabelText("Default format"), "compact");
+    await user.selectOptions(screen.getByLabelText("Kind"), "text");
+    expect(screen.queryByLabelText("Default format")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Kind"), "number");
+    expect((screen.getByLabelText("Default format") as HTMLSelectElement).value).toBe("auto");
+    await user.selectOptions(screen.getByLabelText("Default format"), "custom");
+    const pattern = screen.getByLabelText("Pattern");
+    await user.clear(pattern);
+    await user.type(pattern, "0 x");
+    expect(screen.getByRole("alert").textContent).toBe('Put text such as "x" in double quotes');
+    await user.clear(pattern);
+    await user.type(pattern, '0.0,"K"{Enter}');
+    expect(screen.getByText(/^Preview:/).textContent).toBe("Preview: 1.2K · -1.2K");
+    await user.click(saveButton());
+    await waitFor(() => expect(posted(calls)).toBeTruthy());
+    const def = posted(calls)?.body.definition as ModelDefinition;
+    expect(def.measures.find((m) => m.id === "m:qty")?.format).toEqual({
+      kind: "currency",
+      currency: "USD",
+      decimals: 2,
+    });
+    expect(def.dimensions.find((d) => d.column === "unit_price")?.format).toEqual({
+      kind: "custom",
+      pattern: '0.0,"K"',
+    });
+  });
+
   test("tables, measures and hierarchies can be removed and added by hand", async () => {
     const calls = wizardApi();
     const { user } = await draftRetail();
@@ -855,6 +902,36 @@ describe("Models", () => {
         },
       }),
     );
+  });
+
+  test("models.setFormat sets and clears defaults, refusing one that doesn't fit", async () => {
+    wizardApi();
+    const { router } = await draftRetail();
+    const id = router.state.location.pathname.split("/").at(-1);
+    const invoke = async (command: string, input: object = {}) => {
+      let out: unknown;
+      await act(async () => {
+        out = await browserCommands.facade.invoke(command, { docId: `modelDraft:${id}`, ...input });
+      });
+      return out;
+    };
+    const gbp = { kind: "currency", currency: "GBP", decimals: 2 } as const;
+    expect(
+      await invoke("models.setFormat", { kind: "measures", itemId: "m:qty", format: gbp }),
+    ).toEqual({ ok: true, value: gbp });
+    const draft = (await invoke("models.inspectDraft")) as {
+      value: { draft: { definition: ModelDefinition } };
+    };
+    expect(draft.value.draft.definition.measures.find((m) => m.id === "m:qty")?.format).toEqual(
+      gbp,
+    );
+    const text = draft.value.draft.definition.dimensions.find((d) => d.kind === "text");
+    expect(
+      await invoke("models.setFormat", { kind: "dimensions", itemId: text?.id, format: gbp }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+    expect(
+      await invoke("models.setFormat", { kind: "measures", itemId: "m:qty", format: null }),
+    ).toEqual({ ok: true, value: null });
   });
 
   test("replacing an alias clears old fields whose table is missing from the draft", async () => {

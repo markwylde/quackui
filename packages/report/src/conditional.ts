@@ -25,6 +25,7 @@ import {
   type ValueKind,
 } from "@quackui/shared";
 import type { FieldInfo } from "./fields.ts";
+import { blockFieldFormat, effectiveFormat } from "./format.ts";
 import type { Grid } from "./pivot.ts";
 
 /** The conditions each kind of value takes, in menu order. */
@@ -371,7 +372,9 @@ export function tableFormatter(
   const kind = result.columns[i]?.kind;
   // A masked value meets no rule: it isn't known.
   if (!kind || result.columns[i]?.masked) return null;
-  return cellFormatter(settings.conditional, kind, () => column(result, i), settings.format);
+  // Thresholds are in the units the column shows: its own format, else its model default.
+  const format = settings.format ?? result.columns[i]?.format;
+  return cellFormatter(settings.conditional, kind, () => column(result, i), format);
 }
 
 /**
@@ -403,7 +406,8 @@ export function crosstabFormatters(
     const kind = i === undefined ? undefined : main.columns[i]?.kind;
     if (i === undefined || !kind || main.columns[i]?.masked || !Object.hasOwn(formats, m))
       return null;
-    return cellFormatter(formats[m], kind, () => shown(i));
+    const format = effectiveFormat(blockFieldFormat(block, m), main.columns[i]);
+    return cellFormatter(formats[m], kind, () => shown(i), format);
   });
 }
 
@@ -413,6 +417,7 @@ export function crosstabFormatters(
 /** A table column's or crosstab measure's formatting. */
 export function conditionalOf(block: DataBlock, field: string): Conditional | undefined {
   if (block.type === "table") return block.columns.find((c) => c.field === field)?.conditional;
+  if (block.type === "kpi") return field === block.measure ? block.conditional : undefined;
   if (
     block.type === "crosstab" &&
     block.measureFormats &&
@@ -432,6 +437,8 @@ export function formattedFields(block: DataBlock): { field: string; conditional:
       field,
       conditional,
     }));
+  if (block.type === "kpi" && block.measure && block.conditional)
+    return [{ field: block.measure, conditional: block.conditional }];
   return [];
 }
 
@@ -464,6 +471,12 @@ export function setConditional(
       block,
       next && !isBlank(next) ? { ...others, [field]: next } : others,
     );
+  }
+  if (block.type === "kpi") {
+    if (field !== block.measure) return block;
+    const { conditional: _old, ...rest } = block;
+    // One value has no range: a KPI keeps rules only (kpi-tiles D5).
+    return next?.rules.length ? { ...rest, conditional: { rules: next.rules } } : rest;
   }
   return block;
 }

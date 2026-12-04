@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { CALC_LIMITS, CalculationSchema } from "./calculations.ts";
+import { ValueFormatSchema } from "./formats.ts";
 import { AcknowledgeOverlapSchema } from "./overlap.ts";
 import { RowScopeSchema } from "./query.ts";
-import { keyPart } from "./sources.ts";
+import { keyPart, SourceLocationSchema } from "./sources.ts";
 
 export const ALIAS_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
 export const AliasSchema = z.string().regex(ALIAS_PATTERN, "Use a lowercase identifier");
@@ -51,6 +52,8 @@ export const DimensionSchema = z.object({
   column: z.string().min(1),
   kind: z.enum(DIMENSION_KINDS),
   folder: z.string().max(200).optional(),
+  /** How reports show it unless they set their own format (add-number-formats). */
+  format: ValueFormatSchema.optional(),
   inference: InferenceSchema.optional(),
 });
 export type Dimension = z.infer<typeof DimensionSchema>;
@@ -72,6 +75,8 @@ export const MeasureSchema = z
     aggregation: z.enum(AGGREGATIONS),
     additivity: AdditivitySchema,
     folder: z.string().max(200).optional(),
+    /** How reports show it unless they set their own format (add-number-formats). */
+    format: ValueFormatSchema.optional(),
     inference: InferenceSchema.optional(),
   })
   .refine((m) => m.column !== null || m.aggregation === "count", {
@@ -176,6 +181,9 @@ export const VersionSourceSchema = z.object({
   sourceId: z.string(),
   sourceName: z.string(),
   fingerprint: z.string(),
+  /** Where the source file lives, for grouping its tables by directory. */
+  sourceLocation: SourceLocationSchema.optional(),
+  sourcePath: z.string().optional(),
 });
 export type VersionSource = z.infer<typeof VersionSourceSchema>;
 

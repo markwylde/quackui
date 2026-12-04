@@ -59,6 +59,7 @@ const TYPE_LABEL = {
   table: "Table",
   chart: "Chart",
   crosstab: "Crosstab",
+  kpi: "KPI",
   text: "Text",
   image: "Image",
 } as const;
@@ -480,7 +481,10 @@ function ReportPreview({ report, where }: { report: ReportSummary; where: string
           ? def.blocks.map((b) => (
               <PreviewRow
                 key={b.id}
-                k={b.title || `Untitled ${TYPE_LABEL[b.type].toLowerCase()}`}
+                k={
+                  b.title ||
+                  `Untitled ${b.type === "kpi" ? "KPI" : TYPE_LABEL[b.type].toLowerCase()}`
+                }
                 v={TYPE_LABEL[b.type]}
               />
             ))

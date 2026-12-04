@@ -42,7 +42,7 @@ export function drillable(
   /** The dimension of the block's section, which can't be drilled. */
   sectionField?: string,
 ): { hierarchy: Hierarchy; index: number } | null {
-  if (field === sectionField) return null;
+  if (field === sectionField || effective.type === "kpi") return null;
   const shown = new Set(blockFields(effective));
   const chart =
     effective.type === "chart" && !isLegacyChartType(effective.chart) ? effective : null;
@@ -120,6 +120,15 @@ export function applyDrill(
   const to = currentLevel(state, model);
   const swap = (id: string) => (id === state.field ? to : id);
   const sort = block.sort.map((s) => ({ ...s, field: swap(s.field) }));
+  // A level's format (Year, say) doesn't fit the next level's values.
+  if (
+    (block.type === "chart" || block.type === "crosstab") &&
+    block.fieldFormats &&
+    Object.hasOwn(block.fieldFormats, state.field)
+  ) {
+    const { [state.field]: _old, ...rest } = block.fieldFormats;
+    block = { ...block, fieldFormats: rest };
+  }
   switch (block.type) {
     case "table":
       return {
@@ -128,7 +137,7 @@ export function applyDrill(
         columns: block.columns.map((c) => {
           if (c.field !== state.field) return c;
           // The next level's values aren't the ones the formatting was written for.
-          const { conditional: _old, ...rest } = c;
+          const { conditional: _old, format: _format, ...rest } = c;
           return { ...rest, field: to };
         }),
       };
@@ -150,5 +159,7 @@ export function applyDrill(
       };
     case "crosstab":
       return { ...block, sort, rows: block.rows.map(swap), columns: block.columns.map(swap) };
+    case "kpi":
+      return block;
   }
 }

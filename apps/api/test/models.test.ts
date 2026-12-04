@@ -116,7 +116,14 @@ describe.skipIf(!hasDb)("models", () => {
         alias: "retail",
         sourceId: retail.id,
         sourceName: "retail.duckdb",
+        sourceLocation: "data",
+        sourcePath: "samples/retail.duckdb",
       }),
+    ]);
+    // The model list carries the same source paths.
+    const { models } = await readJson(await app.req("/api/models", { cookie: app.admin }));
+    expect(models.find((x: { name: string }) => x.name === "Retail").sources).toEqual([
+      expect.objectContaining({ sourceLocation: "data", sourcePath: "samples/retail.duckdb" }),
     ]);
     expect((await create("retail", raw.sources, reviewAll(raw.definition))).status).toBe(409);
   });

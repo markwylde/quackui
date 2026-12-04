@@ -38,11 +38,15 @@ export function describeCommandError(error: unknown): Failure {
     return {
       code: "invalid_input",
       message: "Check the command input against its schema.",
-      details: error.issues.map(({ code, path }) => ({ code, path })),
+      details: error.issues.map(issueDetail),
     };
   }
   return { code: "command_failed", message: "QuackUI could not complete the command." };
 }
+
+/** An input problem without the input itself; QuackUI's own rules (such as patterns) say what is wrong. */
+const issueDetail = ({ code, path, message }: z.core.$ZodIssue) =>
+  code === "custom" ? { code, path, message } : { code, path };
 
 export const available = { available: true } as const;
 export const unavailable = (code: string, message: string): Availability => ({
@@ -73,7 +77,7 @@ export function createCommandRegistry() {
           throw new CommandError(
             "invalid_input",
             "Check the command input against its schema.",
-            parsed.error.issues.map(({ code, path }) => ({ code, path })),
+            parsed.error.issues.map(issueDetail),
           );
         }
         return run(parsed.data);

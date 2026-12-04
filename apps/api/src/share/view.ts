@@ -21,14 +21,16 @@ import type { Loaded } from "../query/service.ts";
 /** All a viewer learns about a block that failed, isn't set up or uses a field the link lacks. */
 export const CANT_SHOW = "This block can’t be shown.";
 
-const result = (r: QueryResult): ShareResult => ({
-  columns: r.columns.map(({ id, label, role, kind, type, masked }) => ({
+/** A result as a link shows it: only the fields a viewer needs, model default formats included. */
+export const shareResult = (r: QueryResult): ShareResult => ({
+  columns: r.columns.map(({ id, label, role, kind, type, masked, format }) => ({
     id,
     label,
     role,
     kind,
     type,
     ...(masked ? { masked } : {}),
+    ...(format ? { format } : {}),
   })),
   rows: r.rows,
   rowCount: r.rowCount,
@@ -81,7 +83,9 @@ export function shareView(from: {
     const parts = Object.entries(p.input.results) as [RunPart, QueryResult | undefined][];
     blocks[block.id] = {
       status: "ok",
-      results: Object.fromEntries(parts.flatMap(([part, r]) => (r ? [[part, result(r)]] : []))),
+      results: Object.fromEntries(
+        parts.flatMap(([part, r]) => (r ? [[part, shareResult(r)]] : [])),
+      ),
     };
     for (const [, r] of parts) if (r) results.push(r);
     const effective = { ...p.effective, filters: [] };

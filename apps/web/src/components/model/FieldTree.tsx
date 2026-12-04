@@ -6,11 +6,13 @@ import {
   type ModelDefinition,
   type ModelTable,
   refKey,
+  type VersionSource,
 } from "@quackui/shared";
 import {
   Calendar,
   ChevronDown,
   ChevronRight,
+  Folder as FolderIcon,
   Hash,
   Layers,
   Sigma,
@@ -47,6 +49,8 @@ export type Folder = {
   key: string;
   label: string;
   role: ModelTable["role"];
+  /** The table the folder's fields come from (its first table, for an explicit folder). */
+  table: ModelTable["ref"];
   hierarchies: { hierarchy: Hierarchy; levels: Dimension[] }[];
   dimensions: Dimension[];
   measures: Measure[];
@@ -65,6 +69,7 @@ export function buildFolders(def: ModelDefinition): Folder[] {
         key,
         label: explicit ?? t.label,
         role: t.role,
+        table: t.ref,
         hierarchies: [],
         dimensions: [],
         measures: [],
@@ -94,6 +99,61 @@ export function buildFolders(def: ModelDefinition): Folder[] {
   return [...byKey.values()]
     .filter((f) => f.dimensions.length || f.measures.length || f.hierarchies.length)
     .sort((a, b) => rank[a.role] - rank[b.role] || a.label.localeCompare(b.label));
+}
+
+/** A directory of the data folder holding some of the model's source files. */
+export type DirNode = {
+  key: string;
+  name: string;
+  dirs: DirNode[];
+  folders: Folder[];
+};
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Where a source file lives: its data-folder directories, or `uploads`. */
+function dirsOf(source: VersionSource | undefined): string[] | null {
+  if (!source?.sourceLocation || source.sourcePath === undefined) return null;
+  if (source.sourceLocation === "uploads") return ["uploads"];
+  return source.sourcePath.split("/").filter(Boolean).slice(0, -1);
+}
+
+/**
+ * Nests field folders under the directories of their tables' source files. Directories every
+ * placed folder shares are left out; with nothing left to tell them apart, the root holds all
+ * folders as before.
+ */
+export function nestBySourceDir(
+  folders: Folder[],
+  sources: readonly VersionSource[] = [],
+): DirNode {
+  const byAlias = new Map(sources.map((s) => [s.alias, s]));
+  const placed = folders.map((f) => ({ f, dirs: dirsOf(byAlias.get(f.table.alias)) }));
+  const known = placed.flatMap((p) => (p.dirs ? [p.dirs] : []));
+  let shared = known.length ? Math.min(...known.map((d) => d.length)) : 0;
+  for (let i = 0; i < shared; i++)
+    if (known.some((d) => d[i] !== (known[0] as string[])[i])) shared = i;
+  const root: DirNode = { key: "dir:", name: "", dirs: [], folders: [] };
+  for (const { f, dirs } of placed) {
+    let at = root;
+    const path: string[] = [];
+    for (const name of (dirs ?? []).slice(shared)) {
+      path.push(name);
+      let next = at.dirs.find((d) => d.name === name);
+      if (!next) {
+        next = { key: `dir:${path.join("/")}`, name, dirs: [], folders: [] };
+        at.dirs.push(next);
+      }
+      at = next;
+    }
+    at.folders.push(f);
+  }
+  const sort = (n: DirNode) => {
+    n.dirs.sort((a, b) => collator.compare(a.name, b.name));
+    n.dirs.forEach(sort);
+  };
+  sort(root);
+  return root;
 }
 
 function Row({
@@ -172,7 +232,10 @@ export function FieldTree({
   calculations,
   onCalculation,
   addCalculation,
+  sources,
 }: {
+  /** The model's sources: table folders are nested under their files' directories. */
+  sources?: readonly VersionSource[];
   /** The report's own calculations, listed after the model's. */
   calculations?: readonly Calculation[];
   /** Opens a calculation (to edit, or to read its formula). */
@@ -189,7 +252,7 @@ export function FieldTree({
   onSelect?: (field: FieldItem) => void;
   className?: string;
 }) {
-  const folders = buildFolders(definition);
+  const tree = nestBySourceDir(buildFolders(definition), sources);
   const [closed, setClosed] = useState<Set<string>>(() => readClosed(stateKey));
   const toggle = (k: string) => {
     const n = new Set(closed);
@@ -210,6 +273,112 @@ export function FieldTree({
     ...(calculations ?? []).map((c) => ({ c, scope: "Report" })),
   ];
   const calcOpen = !closed.has("calculations");
+  const renderFolder = (f: Folder) => {
+    const open = !closed.has(f.key);
+    return (
+      <li key={f.key}>
+        <button
+          type="button"
+          onClick={() => toggle(f.key)}
+          aria-expanded={open}
+          className="flex h-7 w-full items-center gap-1.5 px-2 text-left text-xs font-semibold text-fg hover:bg-hover"
+        >
+          {open ? (
+            <ChevronDown className="size-3.5 text-fg-4" />
+          ) : (
+            <ChevronRight className="size-3.5 text-fg-4" />
+          )}
+          {f.label}
+          <span className="text-[11px] font-normal text-fg-4">
+            {f.role === "fact" ? "fact" : ""}
+          </span>
+        </button>
+        {open && (
+          <ul className="ml-[15px] border-l border-line-soft">
+            {f.measures.map((m) => (
+              <Row
+                key={m.id}
+                icon={<Sigma className="text-accent-deep" />}
+                label={m.label}
+                problem={problems?.get(m.id)}
+                onClick={select({ kind: "measure", item: m })}
+                drag={draggable ? { kind: "measure", id: m.id } : undefined}
+                extra={<span className="text-[11px] text-fg-4">{AGG_LABEL[m.aggregation]}</span>}
+              />
+            ))}
+            {f.hierarchies.map(({ hierarchy, levels }) => (
+              <li key={hierarchy.id}>
+                <ul>
+                  <Row
+                    icon={<Layers />}
+                    label={hierarchy.label}
+                    problem={problems?.get(hierarchy.id)}
+                    onClick={select({ kind: "hierarchy", item: hierarchy })}
+                    drag={draggable ? { kind: "hierarchy", id: hierarchy.id } : undefined}
+                  />
+                  {levels.map((d, i) => {
+                    const Icon = KIND_ICON[d.kind];
+                    return (
+                      <Row
+                        key={d.id}
+                        depth={i + 1}
+                        icon={<Icon />}
+                        label={d.label}
+                        problem={problems?.get(d.id)}
+                        onClick={select({ kind: "dimension", item: d })}
+                        drag={draggable ? { kind: "dimension", id: d.id } : undefined}
+                      />
+                    );
+                  })}
+                </ul>
+              </li>
+            ))}
+            {f.dimensions.map((d) => {
+              const Icon = KIND_ICON[d.kind];
+              return (
+                <Row
+                  key={d.id}
+                  icon={<Icon />}
+                  label={d.label}
+                  problem={problems?.get(d.id)}
+                  onClick={select({ kind: "dimension", item: d })}
+                  drag={draggable ? { kind: "dimension", id: d.id } : undefined}
+                />
+              );
+            })}
+          </ul>
+        )}
+      </li>
+    );
+  };
+  const renderDir = (d: DirNode): ReactNode => {
+    const open = !closed.has(d.key);
+    return (
+      <li key={d.key}>
+        <button
+          type="button"
+          onClick={() => toggle(d.key)}
+          aria-expanded={open}
+          className="flex h-7 w-full items-center gap-1.5 px-2 text-left text-xs font-semibold text-fg hover:bg-hover"
+        >
+          {open ? (
+            <ChevronDown className="size-3.5 text-fg-4" />
+          ) : (
+            <ChevronRight className="size-3.5 text-fg-4" />
+          )}
+          <FolderIcon aria-hidden className="size-3.5 text-fg-4" strokeWidth={1.75} />
+          {d.name}/
+        </button>
+        {open && (
+          <ul className="ml-[15px] border-l border-line-soft">
+            {d.dirs.map(renderDir)}
+            {d.folders.map(renderFolder)}
+          </ul>
+        )}
+      </li>
+    );
+  };
+
   return (
     <ul aria-label="Fields" className={cn("py-1", className)}>
       {(calcs.length > 0 || addCalculation) && (
@@ -260,86 +429,8 @@ export function FieldTree({
           )}
         </li>
       )}
-      {folders.map((f) => {
-        const open = !closed.has(f.key);
-        return (
-          <li key={f.key}>
-            <button
-              type="button"
-              onClick={() => toggle(f.key)}
-              aria-expanded={open}
-              className="flex h-7 w-full items-center gap-1.5 px-2 text-left text-xs font-semibold text-fg hover:bg-hover"
-            >
-              {open ? (
-                <ChevronDown className="size-3.5 text-fg-4" />
-              ) : (
-                <ChevronRight className="size-3.5 text-fg-4" />
-              )}
-              {f.label}
-              <span className="text-[11px] font-normal text-fg-4">
-                {f.role === "fact" ? "fact" : ""}
-              </span>
-            </button>
-            {open && (
-              <ul className="ml-[15px] border-l border-line-soft">
-                {f.measures.map((m) => (
-                  <Row
-                    key={m.id}
-                    icon={<Sigma className="text-accent-deep" />}
-                    label={m.label}
-                    problem={problems?.get(m.id)}
-                    onClick={select({ kind: "measure", item: m })}
-                    drag={draggable ? { kind: "measure", id: m.id } : undefined}
-                    extra={
-                      <span className="text-[11px] text-fg-4">{AGG_LABEL[m.aggregation]}</span>
-                    }
-                  />
-                ))}
-                {f.hierarchies.map(({ hierarchy, levels }) => (
-                  <li key={hierarchy.id}>
-                    <ul>
-                      <Row
-                        icon={<Layers />}
-                        label={hierarchy.label}
-                        problem={problems?.get(hierarchy.id)}
-                        onClick={select({ kind: "hierarchy", item: hierarchy })}
-                        drag={draggable ? { kind: "hierarchy", id: hierarchy.id } : undefined}
-                      />
-                      {levels.map((d, i) => {
-                        const Icon = KIND_ICON[d.kind];
-                        return (
-                          <Row
-                            key={d.id}
-                            depth={i + 1}
-                            icon={<Icon />}
-                            label={d.label}
-                            problem={problems?.get(d.id)}
-                            onClick={select({ kind: "dimension", item: d })}
-                            drag={draggable ? { kind: "dimension", id: d.id } : undefined}
-                          />
-                        );
-                      })}
-                    </ul>
-                  </li>
-                ))}
-                {f.dimensions.map((d) => {
-                  const Icon = KIND_ICON[d.kind];
-                  return (
-                    <Row
-                      key={d.id}
-                      icon={<Icon />}
-                      label={d.label}
-                      problem={problems?.get(d.id)}
-                      onClick={select({ kind: "dimension", item: d })}
-                      drag={draggable ? { kind: "dimension", id: d.id } : undefined}
-                    />
-                  );
-                })}
-              </ul>
-            )}
-          </li>
-        );
-      })}
+      {tree.dirs.map(renderDir)}
+      {tree.folders.map(renderFolder)}
     </ul>
   );
 }

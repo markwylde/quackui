@@ -1,4 +1,4 @@
-import { type ChartData, chartModelSeriesId } from "@quackui/report";
+import { axisValueText, type ChartData, chartModelSeriesId } from "@quackui/report";
 import type { ChartType } from "@quackui/shared";
 import type { BarSeriesOption, LineSeriesOption, PieSeriesOption } from "echarts/charts";
 import type { GridComponentOption, LegendComponentOption } from "echarts/components";
@@ -83,6 +83,16 @@ export function chartMark(
   if (point?.value !== null && point?.value !== undefined) return { category, series };
 }
 
+/**
+ * Value-axis label text: from the measures' format when they all share one (Currency stays
+ * compact, as `£1.2M`), else compact numbers.
+ */
+export function axisFormatter(data: ChartData): (value: number) => string {
+  const keys = new Set(data.series.map((s) => JSON.stringify(s.format ?? null)));
+  const format = keys.size === 1 ? data.series[0]?.format : undefined;
+  return format ? (value) => axisValueText(value, format) : formatCompactChartValue;
+}
+
 /** Use the legacy 1, 2 or 5 × 10^k grid intervals and always include zero. */
 function valueAxis(data: ChartData, surface: ChartSurface, style?: ChartVisualStyle) {
   const chrome = legacyChrome(surface);
@@ -106,7 +116,7 @@ function valueAxis(data: ChartData, surface: ChartSurface, style?: ChartVisualSt
     axisLabel: {
       color: style?.palette.text ?? chrome.value,
       fontSize: 11,
-      formatter: formatCompactChartValue,
+      formatter: axisFormatter(data),
     },
     splitLine: { lineStyle: { color: chrome.grid } },
   };

@@ -493,6 +493,7 @@ export function ConditionalEditor({
   kind,
   format,
   totals,
+  scale = true,
   onChange,
 }: {
   conditional: Conditional | undefined;
@@ -500,6 +501,8 @@ export function ConditionalEditor({
   format?: ColumnFormat;
   /** Crosstab measures: whether the author may include totals. */
   totals: boolean;
+  /** Whether a colour scale is offered; a KPI's one value has no range. */
+  scale?: boolean;
   /** Each call is one undo step. */
   onChange: (next: Conditional) => void;
 }) {
@@ -577,7 +580,7 @@ export function ConditionalEditor({
           Apply rules to totals
         </label>
       )}
-      {(kind === "number" || current.scale) && (
+      {scale && (kind === "number" || current.scale) && (
         <ScaleEditor
           scale={current.scale}
           format={format}

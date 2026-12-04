@@ -8,6 +8,7 @@ import {
   isNumberText,
   MASK,
   refKey,
+  type ValueFormat,
 } from "@quackui/shared";
 import { exactFilterSql } from "./exact.ts";
 import type { Pass, Plan } from "./plan.ts";
@@ -28,6 +29,8 @@ export type CompiledColumn = {
   role: "dimension" | "measure";
   kind: Kind;
   masked?: true;
+  /** The model default format it inherits (add-number-formats). */
+  format?: ValueFormat;
 };
 
 export type Compiled = {
@@ -546,6 +549,7 @@ export function render(plan: Plan): Compiled {
       role: "dimension" as const,
       kind: d.kind,
       ...(d.masked ? { masked: true as const } : {}),
+      ...(d.format && !d.calculation ? { format: d.format } : {}),
     })),
     ...plan.resolved.outputs.map((o, k) => {
       const id = plan.spec.measures[k] as string;
@@ -564,6 +568,7 @@ export function render(plan: Plan): Compiled {
         role: "measure" as const,
         kind: passKind(m, plan.catalogs),
         ...(m.masked ? { masked: true as const } : {}),
+        ...(m.format && !m.expr ? { format: m.format } : {}),
       };
     }),
   ];

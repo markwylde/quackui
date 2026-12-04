@@ -139,11 +139,15 @@ Queries SHALL run off the API's main thread in a private in-memory DuckDB attach
 - **THEN** its file's bytes and modification time are unchanged
 
 ### Requirement: Result format
-A result SHALL list columns (field id, label, role, kind, DuckDB type, and whether it is masked for the caller) and rows as arrays in column order. Integers SHALL be JSON numbers within ±2^53 and strings beyond; decimals numbers when they have at most 15 significant digits, else strings; non-finite floats strings; booleans booleans; dates `YYYY-MM-DD`; timestamps ISO 8601 (`Z` only for time-zone-aware types). It SHALL include SQL, parameters, row count, truncation, duration, model version and cache status.
+A result SHALL list columns (field id, label, role, kind, DuckDB type, whether it is masked for the caller, and the model default format it inherits, if any) and rows as arrays in column order. Integers SHALL be JSON numbers within ±2^53 and strings beyond; decimals numbers when they have at most 15 significant digits, else strings; non-finite floats strings; booleans booleans; dates `YYYY-MM-DD`; timestamps ISO 8601 (`Z` only for time-zone-aware types). It SHALL include SQL, parameters, row count, truncation, duration, model version and cache status.
 
 #### Scenario: Typed columns
 - **WHEN** a query asks for year and sales quantity
 - **THEN** the columns name both fields with their roles and types, and each row is `[year, quantity]` with numbers
+
+#### Scenario: Inherited default format
+- **WHEN** a query asks for Net amount, whose measure defaults to Currency GBP, and for "Net amount (Count)"
+- **THEN** the Net amount column carries the Currency GBP format and the count column carries none
 
 ### Requirement: Result cache
 Results SHALL be cached in Postgres under a key hashing the engine version, model id and version, normalised spec, effective limit, the caller's effective row filter and column access, and each source's id, fingerprint and current file size and modification time, and those of its write-ahead log (WAL) or its absence, read at query time. A result SHALL not be stored if a file or its WAL changed while it ran. Entries SHALL expire after a TTL (0 disables the cache) and be purged periodically, also when the cache exceeds its total size cap. Callers MAY bypass the cache.

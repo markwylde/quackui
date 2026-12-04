@@ -7,6 +7,7 @@ import {
   isDataBlock,
   isLegacyChartType,
   isNumberFilterValue,
+  type KpiBlock,
   MAX_BLOCK_FIELDS,
   type ModelDefinition,
   OP_ARITY,
@@ -326,7 +327,7 @@ export function validateBlock(block: DataBlock, fields: Map<string, FieldInfo>):
       if (role !== "any" && field.role !== role)
         add({
           code: "wrong_role",
-          message: `${ZONE_LABEL[zone]} take ${role === "dimension" ? "dimensions" : "measures"}; ${field.label} is a ${field.role}`,
+          message: `${ZONE_LABEL[zone]} ${zone === "value" ? "takes" : "take"} ${role === "dimension" ? "dimensions" : "measures"}; ${field.label} is a ${field.role}`,
           itemId: id,
         });
     }
@@ -381,6 +382,8 @@ export function validateBlock(block: DataBlock, fields: Map<string, FieldInfo>):
       });
   }
 
+  if (block.type === "kpi") for (const problem of kpiProblems(block, fields)) add(problem);
+
   for (const problem of conditionalProblems(block, fields)) add(problem);
 
   for (const f of block.filters) {
@@ -415,6 +418,55 @@ export function validateBlock(block: DataBlock, fields: Map<string, FieldInfo>):
     if (bad) add({ ...bad, itemId: f.field });
   }
   return problems;
+}
+
+/** A KPI's target and comparison fields: known, and of the right role and kind (kpi-tiles). */
+function kpiProblems(
+  block: KpiBlock,
+  fields: Map<string, FieldInfo>,
+): Omit<ReportProblem, "blockId">[] {
+  const out: Omit<ReportProblem, "blockId">[] = [];
+  if (block.target?.kind === "measure") {
+    const id = block.target.field;
+    const field = fields.get(id);
+    if (!field)
+      out.push({ code: "unknown_field", message: `Target "${id}" isn't in the model`, itemId: id });
+    else if (field.role !== "measure")
+      out.push({
+        code: "wrong_role",
+        message: `A target is a number or a measure; ${field.label} is a dimension`,
+        itemId: id,
+      });
+    else if (id === block.measure)
+      out.push({
+        code: "kpi_target",
+        message: `${field.label} can't be its own target`,
+        itemId: id,
+      });
+  }
+  const cmp = block.comparison;
+  if (cmp) {
+    const field = fields.get(cmp.field);
+    if (!field)
+      out.push({
+        code: "unknown_field",
+        message: `Comparison field "${cmp.field}" isn't in the model`,
+        itemId: cmp.field,
+      });
+    else if (field.role !== "dimension" || field.kind !== "date")
+      out.push({
+        code: "kpi_comparison",
+        message: `Comparisons need a date dimension; ${field.label} isn't one`,
+        itemId: cmp.field,
+      });
+    if (cmp.period !== undefined && !parsePeriod(cmp.period))
+      out.push({
+        code: "kpi_comparison",
+        message: `${JSON.stringify(cmp.period)} isn't a valid period`,
+        itemId: cmp.field,
+      });
+  }
+  return out;
 }
 
 /**

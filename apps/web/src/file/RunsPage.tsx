@@ -39,7 +39,7 @@ import {
 } from "@/shell/ListPreview";
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
-const TYPE_LABEL = { table: "table", chart: "chart", crosstab: "crosstab" } as const;
+const TYPE_LABEL = { table: "table", chart: "chart", crosstab: "crosstab", kpi: "KPI" } as const;
 
 export function RunsPage() {
   const shell = useShell();

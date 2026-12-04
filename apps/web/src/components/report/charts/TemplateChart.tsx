@@ -7,6 +7,7 @@ import {
   primaryChartDatasetId,
   type ResolvedChartMap,
   resolveChartMap,
+  resultFieldFormat,
   valueLabel,
 } from "@quackui/report";
 import type { ResolveChartOptionsInput } from "@quackui/report/chart-options";
@@ -19,6 +20,7 @@ import {
 } from "@quackui/shared";
 import type { ECElementEvent, EChartsCoreOption } from "echarts/core";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { formatValue } from "../results";
 import { type DrillHandler, TableView } from "../TableView";
 import { ChartPlot, ChartRenderError } from "./ChartPlot";
 import { modelDatasetRow } from "./chartDatasetProvenance";
@@ -60,6 +62,21 @@ function useMap(asset: ChartAsset | undefined) {
     };
   }, [asset]);
   return state?.asset === asset ? state : undefined;
+}
+
+/** A template chart's default tooltip: each column of the row, in its effective format. */
+export function rowTooltipText(
+  block: ChartBlock,
+  result: QueryResult,
+  row: QueryResult["rows"][number],
+): string {
+  return result.columns
+    .map(({ id, label, kind, role }, index) => {
+      const v = row[index] ?? null;
+      const format = resultFieldFormat(block, result, id);
+      return `${label}: ${format && v !== null ? formatValue(v, kind, role, format) : valueLabel(v)}`;
+    })
+    .join(" · ");
 }
 
 export function TemplateChart({
@@ -244,12 +261,10 @@ export function TemplateChart({
             : undefined,
         );
       return row
-        ? result.columns
-            .map(({ label }, index) => `${label}: ${valueLabel(row[index] ?? null)}`)
-            .join(" · ")
+        ? rowTooltipText(block, result, row)
         : [event.seriesName, event.name, chartText(event.value)].filter(Boolean).join(" · ");
     },
-    [result.columns, rowForMark],
+    [block, result, rowForMark],
   );
   const failed = !!(geographic?.error || plot.error || resolution?.ok === false);
   const plottedRows = {

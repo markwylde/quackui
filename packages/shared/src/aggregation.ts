@@ -1,3 +1,4 @@
+import { inheritsFormat } from "./formats.ts";
 import { AGGREGATIONS, type Dimension, type Measure } from "./models.ts";
 
 export type Aggregation = (typeof AGGREGATIONS)[number];
@@ -54,6 +55,7 @@ export function dimensionMeasure(d: Dimension, aggregation: Aggregation): Measur
       kind: aggregation === "avg" || aggregation === "count_distinct" ? "non_additive" : "additive",
     },
     ...(d.folder ? { folder: d.folder } : {}),
+    ...(d.format && inheritsFormat(aggregation) ? { format: d.format } : {}),
   };
 }
 
@@ -99,8 +101,11 @@ export function measureRef(
 /** A measure as a query sees it under a ref: same column and additivity, new aggregation. */
 export function measureWithAggregation(m: Measure, aggregation: Aggregation, ref: string): Measure {
   if (aggregation === m.aggregation && ref === m.id) return m;
+  const { format, ...rest } = m;
   return {
-    ...m,
+    ...rest,
+    // A count of the measure's values has other units than the measure (add-number-formats D5).
+    ...(format && inheritsFormat(aggregation, m.aggregation) ? { format } : {}),
     id: ref,
     aggregation,
     label:

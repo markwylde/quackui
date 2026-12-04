@@ -1,6 +1,7 @@
 import {
   type Action,
   BLOCK_ZONES,
+  blockFieldFormat,
   blockFields,
   chartRoleFields,
   conditionalOf,
@@ -15,6 +16,7 @@ import {
   resolveField,
   setColumn,
   setConditional,
+  setFieldFormat,
   type TurnTarget,
   tableFields,
   turnInto,
@@ -28,14 +30,12 @@ import {
   CHART_TEMPLATE_IDS,
   CHART_TEMPLATES,
   CHART_TYPES,
-  type ColumnFormat,
   type DataBlock,
   DEFAULT_PAGE_SIZE,
   type Filter,
   isDataBlock,
   isLegacyChartType,
   MAX_BLOCK_LIMIT,
-  MAX_COLUMN_DECIMALS,
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
   type ModelDefinition,
@@ -43,6 +43,7 @@ import {
   type ReportFilter,
   type ReportProblem,
   type Sort,
+  type ValueFormat,
 } from "@quackui/shared";
 import { ArrowDown, ArrowUp, ChevronRight, Trash2, X } from "lucide-react";
 import { lazy, Suspense, useId, useState } from "react";
@@ -56,9 +57,11 @@ import { useReportCalculations } from "../calculations-context";
 import { ChartAppearance } from "../charts/ChartAppearance";
 import { ChartBindings } from "../charts/ChartBindings";
 import { FieldPicker } from "../DropZone";
+import { FormatControl } from "../FormatControl";
 import { FilterZone } from "../filters";
 import { timeZones } from "../periods";
 import { ConditionalEditor } from "./ConditionalEditor";
+import { KpiProperties } from "./KpiProperties";
 import { partName } from "./Outline";
 
 const ChartAdvanced = lazy(() => import("../charts/ChartAdvanced"));
@@ -325,7 +328,7 @@ export function BlockProperties({
   };
   const [limitText, setLimitText] = useState<string | null>(null);
   const commitLimit = () => {
-    if (limitText === null) return;
+    if (limitText === null || block.type === "kpi") return;
     const trimmed = limitText.trim();
     if (!trimmed) {
       if (block.limit !== undefined) set({ ...block, limit: undefined });
@@ -354,24 +357,28 @@ export function BlockProperties({
           onKeyDown={(e) => e.key === "Enter" && commitTitle()}
           className="h-7 text-xs"
         />
-        <label htmlFor="block-turn" className="block text-xs text-stone-500">
-          Turn into
-        </label>
-        <Select
-          id="block-turn"
-          value={turnKey(block)}
-          onChange={(e) => {
-            const t = TURN_TARGETS.find((x) => x.key === e.target.value);
-            if (t) applyTurn(block, t.to, fields, dispatch, notify, label);
-          }}
-          className="h-7 text-xs"
-        >
-          {TURN_TARGETS.map((t) => (
-            <option key={t.key} value={t.key}>
-              {t.label}
-            </option>
-          ))}
-        </Select>
+        {block.type !== "kpi" && (
+          <>
+            <label htmlFor="block-turn" className="block text-xs text-stone-500">
+              Turn into
+            </label>
+            <Select
+              id="block-turn"
+              value={turnKey(block)}
+              onChange={(e) => {
+                const t = TURN_TARGETS.find((x) => x.key === e.target.value);
+                if (t) applyTurn(block, t.to, fields, dispatch, notify, label);
+              }}
+              className="h-7 text-xs"
+            >
+              {TURN_TARGETS.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.label}
+                </option>
+              ))}
+            </Select>
+          </>
+        )}
       </Section>
 
       {block.type === "chart" && (
@@ -504,162 +511,177 @@ export function BlockProperties({
             )}
           </Section>
 
-          <Section title="Sort and limit">
-            {block.sort.length === 0 && <p className="text-xs text-stone-500">Default order</p>}
-            <ul className="space-y-1">
-              {block.sort.map((s, i) => (
-                <li key={s.field} className="flex items-center gap-1 text-[13px]">
-                  <span className="min-w-0 flex-1 truncate">{label(s.field)}</span>
-                  <Select
-                    aria-label={`Direction for ${label(s.field)}`}
-                    value={s.dir}
-                    onChange={(e) =>
-                      setSort(
-                        block.sort.map((x, j) =>
-                          j === i ? { ...x, dir: e.target.value as Sort["dir"] } : x,
-                        ),
-                      )
-                    }
-                    className="h-7 w-28 shrink-0 text-xs"
-                  >
-                    <option value="asc">Ascending</option>
-                    <option value="desc">Descending</option>
-                  </Select>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={`Stop sorting by ${label(s.field)}`}
-                    onClick={() => setSort(block.sort.filter((_, j) => j !== i))}
-                  >
-                    <Trash2 />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-            {freeSort.length > 0 && (
-              <Select
-                aria-label="Add sort"
-                value=""
-                onChange={(e) =>
-                  e.target.value && setSort([...block.sort, { field: e.target.value, dir: "desc" }])
-                }
-                className="h-7 text-xs"
-              >
-                <option value="">Add a sort…</option>
-                {freeSort.map((f) => (
-                  <option key={f} value={f}>
-                    {label(f)}
-                  </option>
-                ))}
-              </Select>
-            )}
-            <div>
-              <label htmlFor="block-limit" className="mb-1 block text-xs text-stone-500">
-                Max rows (Top N)
-              </label>
-              <div className="flex items-center gap-1.5">
-                <Input
-                  id="block-limit"
-                  type="number"
-                  min={1}
-                  max={MAX_BLOCK_LIMIT}
-                  disabled={!limitAllowed}
-                  value={limitText ?? (block.limit !== undefined ? String(block.limit) : "")}
-                  placeholder={limitAllowed ? "All" : "Unavailable"}
-                  onChange={(e) => setLimitText(e.target.value)}
-                  onBlur={commitLimit}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") commitLimit();
-                    else if (e.key === "Escape") setLimitText(null);
-                  }}
-                  className="h-7 w-28 text-xs"
-                />
-                {limitAllowed && block.limit !== undefined && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      setLimitText(null);
-                      set({ ...block, limit: undefined });
-                    }}
-                    title="Remove row limit (show all rows up to server cap)"
-                    className="h-7 px-2 text-xs text-stone-500"
-                  >
-                    All
-                  </Button>
-                )}
-              </div>
-            </div>
-            {block.type !== "chart" && (
-              <div>
-                <label htmlFor="block-page-size" className="mb-1 block text-xs text-stone-500">
-                  Rows per page
-                </label>
-                <Select
-                  id="block-page-size"
-                  value={String(block.pageSize ?? DEFAULT_PAGE_SIZE)}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    const pageSize = v === "all" ? "all" : Number(v);
-                    set({
-                      ...block,
-                      pageSize: pageSize === DEFAULT_PAGE_SIZE ? undefined : pageSize,
-                    });
-                  }}
-                  className="h-7 w-28 text-xs"
-                >
-                  <option value="all">Off</option>
-                  {[
-                    ...new Set([
-                      ...PAGE_SIZES,
-                      ...(typeof block.pageSize === "number" ? [block.pageSize] : []),
-                    ]),
-                  ]
-                    .sort((a, b) => a - b)
-                    .map((n) => (
-                      <option key={n} value={n}>
-                        {n.toLocaleString()}
-                      </option>
-                    ))}
-                </Select>
-              </div>
-            )}
-            {block.type === "crosstab" && (
-              <fieldset className="space-y-1 text-[13px]">
-                <legend className="mb-1 text-xs text-stone-500">Totals</legend>
-                {(["rows", "columns", "grand"] as const).map((k) => (
-                  <label key={k} className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={block.totals[k]}
+          {block.type === "kpi" && (
+            <Section title="Target and comparison">
+              <KpiProperties
+                block={block}
+                fields={fields}
+                label={label}
+                timeZone={def.timeZone}
+                set={set}
+              />
+            </Section>
+          )}
+
+          {block.type !== "kpi" && (
+            <Section title="Sort and limit">
+              {block.sort.length === 0 && <p className="text-xs text-stone-500">Default order</p>}
+              <ul className="space-y-1">
+                {block.sort.map((s, i) => (
+                  <li key={s.field} className="flex items-center gap-1 text-[13px]">
+                    <span className="min-w-0 flex-1 truncate">{label(s.field)}</span>
+                    <Select
+                      aria-label={`Direction for ${label(s.field)}`}
+                      value={s.dir}
                       onChange={(e) =>
-                        set({ ...block, totals: { ...block.totals, [k]: e.target.checked } })
+                        setSort(
+                          block.sort.map((x, j) =>
+                            j === i ? { ...x, dir: e.target.value as Sort["dir"] } : x,
+                          ),
+                        )
                       }
-                    />
-                    {k === "rows"
-                      ? "Row totals"
-                      : k === "columns"
-                        ? "Column totals"
-                        : "Grand total"}
-                  </label>
+                      className="h-7 w-28 shrink-0 text-xs"
+                    >
+                      <option value="asc">Ascending</option>
+                      <option value="desc">Descending</option>
+                    </Select>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`Stop sorting by ${label(s.field)}`}
+                      onClick={() => setSort(block.sort.filter((_, j) => j !== i))}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </li>
                 ))}
-              </fieldset>
-            )}
-            {block.type !== "chart" && (
-              <label className="flex items-center gap-2 text-[13px]">
-                <input
-                  type="checkbox"
-                  checked={block.fixedHeaders !== false}
+              </ul>
+              {freeSort.length > 0 && (
+                <Select
+                  aria-label="Add sort"
+                  value=""
                   onChange={(e) =>
-                    set({ ...block, fixedHeaders: e.target.checked ? undefined : false })
+                    e.target.value &&
+                    setSort([...block.sort, { field: e.target.value, dir: "desc" }])
                   }
-                />
-                Fixed headers
-              </label>
-            )}
-          </Section>
+                  className="h-7 text-xs"
+                >
+                  <option value="">Add a sort…</option>
+                  {freeSort.map((f) => (
+                    <option key={f} value={f}>
+                      {label(f)}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              <div>
+                <label htmlFor="block-limit" className="mb-1 block text-xs text-stone-500">
+                  Max rows (Top N)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    id="block-limit"
+                    type="number"
+                    min={1}
+                    max={MAX_BLOCK_LIMIT}
+                    disabled={!limitAllowed}
+                    value={limitText ?? (block.limit !== undefined ? String(block.limit) : "")}
+                    placeholder={limitAllowed ? "All" : "Unavailable"}
+                    onChange={(e) => setLimitText(e.target.value)}
+                    onBlur={commitLimit}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitLimit();
+                      else if (e.key === "Escape") setLimitText(null);
+                    }}
+                    className="h-7 w-28 text-xs"
+                  />
+                  {limitAllowed && block.limit !== undefined && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setLimitText(null);
+                        set({ ...block, limit: undefined });
+                      }}
+                      title="Remove row limit (show all rows up to server cap)"
+                      className="h-7 px-2 text-xs text-stone-500"
+                    >
+                      All
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {block.type !== "chart" && (
+                <div>
+                  <label htmlFor="block-page-size" className="mb-1 block text-xs text-stone-500">
+                    Rows per page
+                  </label>
+                  <Select
+                    id="block-page-size"
+                    value={String(block.pageSize ?? DEFAULT_PAGE_SIZE)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      const pageSize = v === "all" ? "all" : Number(v);
+                      set({
+                        ...block,
+                        pageSize: pageSize === DEFAULT_PAGE_SIZE ? undefined : pageSize,
+                      });
+                    }}
+                    className="h-7 w-28 text-xs"
+                  >
+                    <option value="all">Off</option>
+                    {[
+                      ...new Set([
+                        ...PAGE_SIZES,
+                        ...(typeof block.pageSize === "number" ? [block.pageSize] : []),
+                      ]),
+                    ]
+                      .sort((a, b) => a - b)
+                      .map((n) => (
+                        <option key={n} value={n}>
+                          {n.toLocaleString()}
+                        </option>
+                      ))}
+                  </Select>
+                </div>
+              )}
+              {block.type === "crosstab" && (
+                <fieldset className="space-y-1 text-[13px]">
+                  <legend className="mb-1 text-xs text-stone-500">Totals</legend>
+                  {(["rows", "columns", "grand"] as const).map((k) => (
+                    <label key={k} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={block.totals[k]}
+                        onChange={(e) =>
+                          set({ ...block, totals: { ...block.totals, [k]: e.target.checked } })
+                        }
+                      />
+                      {k === "rows"
+                        ? "Row totals"
+                        : k === "columns"
+                          ? "Column totals"
+                          : "Grand total"}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              {block.type !== "chart" && (
+                <label className="flex items-center gap-2 text-[13px]">
+                  <input
+                    type="checkbox"
+                    checked={block.fixedHeaders !== false}
+                    onChange={(e) =>
+                      set({ ...block, fixedHeaders: e.target.checked ? undefined : false })
+                    }
+                  />
+                  Fixed headers
+                </label>
+              )}
+            </Section>
+          )}
 
           <Section title="Filters">
             <FilterZone
@@ -754,12 +776,6 @@ export function Breadcrumb({
   );
 }
 
-const FORMAT_KINDS = [
-  { key: "auto", name: "Automatic" },
-  { key: "number", name: "Number" },
-  { key: "percent", name: "Percent" },
-  { key: "date", name: "Date" },
-] as const;
 const ALIGNS = [
   { key: "auto", name: "Automatic" },
   { key: "left", name: "Left" },
@@ -865,13 +881,10 @@ export function PartProperties({
   const choices = aggregationChoices(block, field, fields, model);
   const kind = info?.kind;
   const numeric = kind === "number" || info?.role === "measure";
-  const formats = FORMAT_KINDS.filter(
-    (f) => f.key === "auto" || (f.key === "date" ? kind === "date" : numeric),
-  );
-  const setFormat = (format: ColumnFormat | undefined) => set(setColumn(block, field, { format }));
-  const decimals = (n: string) =>
-    Math.max(0, Math.min(MAX_COLUMN_DECIMALS, Number.parseInt(n, 10) || 0));
-  const fmt = col?.format;
+  // A Min or Max of a date is a date; any other measure is a number.
+  const formatKind = kind === "date" ? "date" : numeric ? "number" : kind;
+  const setFormat = (format: ValueFormat | undefined) => set(setFieldFormat(block, field, format));
+  const inherited = info?.item.format;
 
   return (
     <div>
@@ -913,32 +926,43 @@ export function PartProperties({
             </Select>
           </label>
         )}
-        <label htmlFor={`${uid}-sort`} className="block">
-          <span className="mb-1 block text-xs text-stone-500">Sort</span>
-          <Select
-            id={`${uid}-sort`}
-            aria-label={`Sort by ${label(field)}`}
-            value={sort?.dir ?? "none"}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v !== "asc" && v !== "desc") {
-                set({ ...block, sort: block.sort.filter((x) => x.field !== field) });
-                return;
-              }
-              set({
-                ...block,
-                sort: sort
-                  ? block.sort.map((x) => (x.field === field ? { ...x, dir: v } : x))
-                  : [...block.sort, { field, dir: v }],
-              });
-            }}
-            className="h-7 text-xs"
-          >
-            <option value="none">Not sorted</option>
-            <option value="asc">Ascending</option>
-            <option value="desc">Descending</option>
-          </Select>
-        </label>
+        {block.type !== "kpi" && (
+          <label htmlFor={`${uid}-sort`} className="block">
+            <span className="mb-1 block text-xs text-stone-500">Sort</span>
+            <Select
+              id={`${uid}-sort`}
+              aria-label={`Sort by ${label(field)}`}
+              value={sort?.dir ?? "none"}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v !== "asc" && v !== "desc") {
+                  set({ ...block, sort: block.sort.filter((x) => x.field !== field) });
+                  return;
+                }
+                set({
+                  ...block,
+                  sort: sort
+                    ? block.sort.map((x) => (x.field === field ? { ...x, dir: v } : x))
+                    : [...block.sort, { field, dir: v }],
+                });
+              }}
+              className="h-7 text-xs"
+            >
+              <option value="none">Not sorted</option>
+              <option value="asc">Ascending</option>
+              <option value="desc">Descending</option>
+            </Select>
+          </label>
+        )}
+        {block.type !== "table" && (
+          <FormatControl
+            id={`${uid}-format`}
+            value={blockFieldFormat(block, field)}
+            onChange={setFormat}
+            valueKind={formatKind}
+            inherited={inherited}
+          />
+        )}
       </Section>
 
       {col && (
@@ -974,74 +998,13 @@ export function PartProperties({
               Fit
             </Button>
           </div>
-          <label htmlFor={`${uid}-format`} className="block">
-            <span className="mb-1 block text-xs text-stone-500">Format</span>
-            <Select
-              id={`${uid}-format`}
-              value={fmt?.kind ?? "auto"}
-              onChange={(e) => {
-                const k = e.target.value;
-                setFormat(
-                  k === "number"
-                    ? { kind: "number", decimals: 2, thousands: true }
-                    : k === "percent"
-                      ? { kind: "percent", decimals: 1 }
-                      : k === "date"
-                        ? { kind: "date", unit: "day" }
-                        : undefined,
-                );
-              }}
-              className="h-7 text-xs"
-            >
-              {formats.map((f) => (
-                <option key={f.key} value={f.key}>
-                  {f.name}
-                </option>
-              ))}
-            </Select>
-          </label>
-          {(fmt?.kind === "number" || fmt?.kind === "percent") && (
-            <div className="flex items-end gap-2">
-              <div className="w-24">
-                <CommitInput
-                  id={`${uid}-decimals`}
-                  label="Decimals"
-                  type="number"
-                  min={0}
-                  max={MAX_COLUMN_DECIMALS}
-                  value={String(fmt.decimals)}
-                  onCommit={(v) => setFormat({ ...fmt, decimals: decimals(v) })}
-                />
-              </div>
-              {fmt.kind === "number" && (
-                <label className="flex h-7 items-center gap-1.5 text-[13px]">
-                  <input
-                    type="checkbox"
-                    checked={fmt.thousands}
-                    onChange={(e) => setFormat({ ...fmt, thousands: e.target.checked })}
-                  />
-                  Thousands separator
-                </label>
-              )}
-            </div>
-          )}
-          {fmt?.kind === "date" && (
-            <label htmlFor={`${uid}-unit`} className="block">
-              <span className="mb-1 block text-xs text-stone-500">Show as</span>
-              <Select
-                id={`${uid}-unit`}
-                value={fmt.unit}
-                onChange={(e) =>
-                  setFormat({ kind: "date", unit: e.target.value as "day" | "month" | "year" })
-                }
-                className="h-7 text-xs"
-              >
-                <option value="day">Date</option>
-                <option value="month">Month</option>
-                <option value="year">Year</option>
-              </Select>
-            </label>
-          )}
+          <FormatControl
+            id={`${uid}-format`}
+            value={col.format}
+            onChange={setFormat}
+            valueKind={formatKind}
+            inherited={inherited}
+          />
           <fieldset>
             <legend className="mb-1 text-xs text-stone-500">Alignment</legend>
             <div className="flex overflow-hidden rounded-md border border-line">
@@ -1069,35 +1032,39 @@ export function PartProperties({
         </Section>
       )}
 
-      {info && (col || (block.type === "crosstab" && part.kind === "value")) && (
-        <Section title="Conditional formatting">
-          {valueKind ? (
-            <ConditionalEditor
-              key={`${block.id}/${field}`}
-              conditional={conditionalOf(block, field)}
-              kind={valueKind}
-              format={fmt}
-              totals={block.type === "crosstab"}
-              onChange={(next) => set(setConditional(block, field, next))}
-            />
-          ) : (
-            <div className="space-y-2">
-              <p className="text-xs text-stone-500">
-                Available once the type of these values is known.
-              </p>
-              {conditionalOf(block, field) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => set(setConditional(block, field, undefined))}
-                >
-                  Remove formatting
-                </Button>
-              )}
-            </div>
-          )}
-        </Section>
-      )}
+      {info &&
+        (col ||
+          (block.type === "crosstab" && part.kind === "value") ||
+          (block.type === "kpi" && part.kind === "kpiValue")) && (
+          <Section title="Conditional formatting">
+            {valueKind ? (
+              <ConditionalEditor
+                key={`${block.id}/${field}`}
+                conditional={conditionalOf(block, field)}
+                kind={valueKind}
+                format={blockFieldFormat(block, field) ?? inherited}
+                totals={block.type === "crosstab"}
+                scale={block.type !== "kpi"}
+                onChange={(next) => set(setConditional(block, field, next))}
+              />
+            ) : (
+              <div className="space-y-2">
+                <p className="text-xs text-stone-500">
+                  Available once the type of these values is known.
+                </p>
+                {conditionalOf(block, field) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => set(setConditional(block, field, undefined))}
+                  >
+                    Remove formatting
+                  </Button>
+                )}
+              </div>
+            )}
+          </Section>
+        )}
 
       <div className="flex gap-2 px-3 py-3">
         <Button

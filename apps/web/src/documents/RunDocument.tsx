@@ -84,6 +84,7 @@ const PART_LABEL: Record<RunPart, string> = {
   rowTotals: "Row totals",
   colTotals: "Column totals",
   grand: "Grand total",
+  comparison: "Comparison",
 };
 
 function Note({

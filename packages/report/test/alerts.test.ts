@@ -328,3 +328,20 @@ test("a masked measure is never evaluated, and masked dimensions stay masked in 
   expect(run("m:qty", null)).toMatchObject({ outcome: "not_evaluated", reason: "masked" });
   expect(run("d:category", 5).matches[0]?.labels[0]?.value).toBe("•••");
 });
+
+describe("KPI alerts (kpi-tiles)", () => {
+  const kpi: BlockLayoutInput = {
+    id: "b",
+    type: "kpi",
+    measure: "m:qty",
+    layout: { x: 0, y: 0, w: 280, h: 160 },
+  };
+  test("watch the value; an empty value meets no condition; masked is not evaluated", () => {
+    const lt = { op: "lt" as const, values: [1000] };
+    expect(run(kpi, main([qty], [[900]]), lt).outcome).toBe("true");
+    expect(run(kpi, main([qty], []), lt).outcome).toBe("false");
+    const masked = main([qty], [[null]]);
+    masked.columns[0] = { ...(masked.columns[0] as QueryResult["columns"][number]), masked: true };
+    expect(run(kpi, masked, lt)).toMatchObject({ outcome: "not_evaluated", reason: "masked" });
+  });
+});

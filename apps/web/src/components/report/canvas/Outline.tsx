@@ -14,6 +14,7 @@ import {
   ChevronDown,
   ChevronRight,
   Columns3,
+  Gauge,
   Grid3x3,
   Image as ImageIcon,
   Rows3,
@@ -40,6 +41,7 @@ const PART_ICON = {
   value: Sigma,
   row: Rows3,
   crossColumn: Columns3,
+  kpiValue: Sigma,
   chartRole: Tag,
 } as const;
 
@@ -61,6 +63,8 @@ export function partName(block: DataBlock, part: Part, label: (id: string) => st
     }
     case "value":
       return block.type === "chart" ? `Value: ${name}` : name;
+    case "kpiValue":
+      return `Value: ${name}`;
     default:
       return name;
   }
@@ -195,7 +199,9 @@ export function Outline({
                 ? Type
                 : it.block.type === "image"
                   ? ImageIcon
-                  : BarChart3;
+                  : it.block.type === "kpi"
+                    ? Gauge
+                    : BarChart3;
         const expandable = !it.part && partsOf(it.block).length > 0;
         return (
           // biome-ignore lint/a11y/useKeyWithClickEvents: the tree handles keys for its items

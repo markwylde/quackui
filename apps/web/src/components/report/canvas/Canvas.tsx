@@ -66,6 +66,7 @@ import {
   BlockBody,
   BlockLoadView,
   blockTitle,
+  blockTypeNoun,
   type InSection,
 } from "../BlockView";
 import type { BlockLoad } from "../blockViews";
@@ -330,6 +331,7 @@ const KIND_OF_PART: Record<string, Part["kind"]> = {
   row: "row",
   crossColumn: "crossColumn",
   chartRole: "chartRole",
+  kpiValue: "kpiValue",
 };
 
 /** The part an element belongs to, if it is (inside) a tagged one. */
@@ -342,7 +344,8 @@ function partOf(el: EventTarget | null): { part: Part; el: HTMLElement | SVGElem
     return role ? { part: { kind, role, slot: hit.dataset.slot }, el: hit } : null;
   }
   const field = hit.getAttribute("data-field");
-  if (kind === "axis" || kind === "legend") return { part: { kind }, el: hit };
+  if (kind === "axis" || kind === "legend" || kind === "kpiValue")
+    return { part: { kind }, el: hit };
   return field ? { part: { kind, field }, el: hit } : null;
 }
 
@@ -1001,7 +1004,7 @@ function BlockFrame({
         tabIndex={0}
         role="group"
         aria-roledescription="report block"
-        aria-label={`${title} (${BLOCK_TYPE_LABEL[block.type].toLowerCase()})`}
+        aria-label={`${title} (${blockTypeNoun(block.type)})`}
         onFocus={(e) => e.target === e.currentTarget && !selected && api.select(block.id)}
         onPointerDown={(e) => {
           if (e.button === 0 && !selected) api.select(block.id);

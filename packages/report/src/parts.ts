@@ -16,6 +16,8 @@ export type Part =
   | { kind: "value"; field: string }
   | { kind: "row"; field: string }
   | { kind: "crossColumn"; field: string }
+  /** A KPI's one measure. */
+  | { kind: "kpiValue" }
   | { kind: "chartRole"; role: ChartRoleId; slot?: string };
 
 export type PartKind = Part["kind"];
@@ -35,6 +37,8 @@ export function partZone(part: Exclude<Part, { kind: "chartRole" }>): Zone {
       return "rows";
     case "crossColumn":
       return "crossColumns";
+    case "kpiValue":
+      return "value";
   }
 }
 
@@ -64,6 +68,8 @@ export function partFor(zone: Zone, field: string): Part {
       return { kind: "row", field };
     case "crossColumns":
       return { kind: "crossColumn", field };
+    case "value":
+      return { kind: "kpiValue" };
   }
 }
 
@@ -91,6 +97,8 @@ export function blockParts(block: DataBlock): Part[] {
         ...block.columns.map((field) => ({ kind: "crossColumn" as const, field })),
         ...block.measures.map((field) => ({ kind: "value" as const, field })),
       ];
+    case "kpi":
+      return block.measure ? [{ kind: "kpiValue" }] : [];
   }
 }
 

@@ -14,6 +14,7 @@ import {
   GRID_MAX_Y,
   GRID_MIN,
   GRID_ROW,
+  MAX_COLUMN_DECIMALS,
   MeasureSchema,
   PAGE_WIDTH,
   ReportDefinitionSchema,
@@ -76,6 +77,11 @@ export const periodNotes = [
   'Date dimensions take op "in_period" with one value: "today", "yesterday", "this:<unit>", "previous:<unit>", "todate:<unit>" (unit week, month, quarter or year), "last:<n>:<unit>" (n 1-1000, unit day, week, month, quarter or year) or "range:<YYYY-MM-DD>:<YYYY-MM-DD>". Weeks start on Monday; both end days are included.',
   "Periods resolve when queries run, in the report time zone (reports.setTimeZone), or the schedule's zone for scheduled runs. Results and runs state resolvedPeriods: field, period, timeZone, start and end.",
 ];
+/** KPI blocks (kpi-tiles), for command help. */
+export const kpiNotes = [
+  'A KPI shows one measure: blocks.setFields with measure. blocks.setProperties sets target ({kind: "value", value} or {kind: "measure", field}), comparison ({field: a date dimension, period?: a relative period, against: "period" or "year"}) and better ("higher" or "lower"); null removes one.',
+  "Without its own period, a comparison shifts the report's and block's in_period filters on its field; with none, the KPI shows no comparison. KPI highlight rules take no colour scale.",
+];
 export const fieldNotes = [
   "Use the id returned by reports.fields for filters, sorts, columns and chart zones. Use the blockId returned by an add command or def.blocks[].id from reports.inspectDraft for an existing block.",
 ];
@@ -88,6 +94,11 @@ export const formattingNotes = [
     )}. between takes two values and is inclusive; is_empty and not_empty take none. Dates are "YYYY-MM-DD". Numbers may be decimal strings when a JSON number can't hold them exactly. Percent columns compare the underlying value: 10% is 0.1.`,
   `The first matching rule wins and overrides the colour scale. Tones: ${TONES.join(", ")}. apply is fill or text. A rule needs an icon (${RULE_ICONS.join(", ")}) or bold: true. Colours can't be chosen.`,
   `Scales work on numbers: ${SEQUENTIAL_SCHEMES.join(", ")} (sequential) or ${DIVERGING_SCHEMES.join(", ")} (diverging, around mid, 0 by default). min and max default to the lowest and highest returned value.`,
+];
+export const valueFormatNotes = [
+  `Format kinds: number {decimals 0–${MAX_COLUMN_DECIMALS}, thousands}, percent {decimals} (0.25 shows 25%), currency {currency: ISO 4217 code such as "GBP", decimals}, compact {decimals} (1.2K, 3.4M), custom {pattern}, date {unit: day, month or year}. Date formats only change how dates read, never how rows group. A format that doesn't fit the field's values shows as automatic.`,
+  'Custom patterns are an Excel subset that spreadsheets show alike: a number placeholder of # and 0 ending in 0 (#,##0), optional decimals starting with 0 (0.00, at most 6), grouping commas, trailing commas that divide by 1,000 (#,##0.0,,"M"), % once per section, and an optional negative section after ; ("0;(0)"). Literal text goes in double quotes; space and $ € £ ¥ ₹ + - ( ) / : may go bare.',
+  "A field without a report format shows its model default (reports.fields gives it); null clears the report format. Count and Count distinct of a field don't inherit the default unless that is the measure's own aggregation.",
 ];
 export const reportBlockResult = {
   description: "Updated block",
