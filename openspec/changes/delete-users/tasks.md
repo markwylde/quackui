@@ -23,7 +23,7 @@
 ## 4. Docs and integration
 
 - [x] 4.1 Document deleting users in README (File › Users, transfer or delete, what is kept and removed); verify the text matches the behaviour
-- [ ] 4.2 Add an e2e test that deletes a user with transfer from File › Users and capture screenshots (light and dark); verify `scripts/e2e.sh` passes
+- [x] 4.2 Add an e2e test that deletes a user with transfer from File › Users and capture screenshots (light and dark); verify `scripts/e2e.sh` passes
 - [x] 4.3 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh`; verify all pass
 
 ## Workflow follow-up

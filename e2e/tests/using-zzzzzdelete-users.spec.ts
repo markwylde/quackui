@@ -66,7 +66,7 @@ test("an admin deletes a user and hands their reports to an editor", async ({ pa
   const dialog = page.getByRole("dialog", { name: `Delete ${LEAVER.name}?` });
   await expect(dialog.getByText(/1 folder in their My reports/)).toBeVisible();
   await dialog
-    .getByLabel("Transfer to")
+    .getByLabel("Transfer to", { exact: true })
     .selectOption({ label: `${EDITOR.name} (${EDITOR.email})` });
   await expect(dialog).toContainText(`go to ${EDITOR.name}`);
   await shots(page, "100-user-delete");
