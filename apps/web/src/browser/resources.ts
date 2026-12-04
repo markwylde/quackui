@@ -1,3 +1,4 @@
+import { compareRevisions } from "@quackui/report";
 import {
   AccountEmailRequestSchema,
   AttributeResponseSchema,
@@ -26,6 +27,7 @@ import {
   PutRowRuleRequestSchema,
   PutRowSecurityRequestSchema,
   ReportDetailSchema,
+  ReportRevisionListSchema,
   ReportSummarySchema,
   RowPreviewResponseSchema,
   RowSecurityResponseSchema,
@@ -46,6 +48,12 @@ import {
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { saveFile } from "@/components/export/exports";
+import {
+  hasUnsavedEdits,
+  restoreRevision,
+  revisionFieldLabel,
+  UNSAVED_RESTORE,
+} from "@/components/report/versions";
 import { SETTING_CONFIRM } from "@/components/share/share";
 import { ApiError, api } from "@/lib/api";
 import { retentionText } from "@/lib/audit";
@@ -1249,6 +1257,101 @@ define(
     });
   },
   admin,
+);
+
+const revision = report.extend({ revision: z.number().int().min(1) });
+define(
+  "reports.revisions",
+  report,
+  "List a report's kept revisions",
+  {
+    description:
+      "Revisions newest first, with author, time and which is current, and how many are kept",
+    schema: ReportRevisionListSchema,
+    relatedCommands: ["reports.compareRevision", "reports.restoreRevision"],
+  },
+  "Reads the history of a report you can edit",
+  { reportId: exampleId },
+  (_ctx, { reportId }) => api.reportRevisions(reportId),
+  editor,
+);
+define(
+  "reports.compareRevision",
+  revision,
+  "Compare a revision with the current one",
+  {
+    description:
+      "What changed since that revision: name, tabs, blocks, filters, prompts, calculations and settings",
+    schema: z.object({
+      revision: z.number().int(),
+      currentRevision: z.number().int(),
+      changes: z.array(
+        z.object({
+          kind: z.enum(["added", "removed", "changed"]),
+          area: z.string(),
+          label: z.string(),
+          detail: z.string().optional(),
+        }),
+      ),
+    }),
+    relatedCommands: ["reports.revisions", "reports.restoreRevision"],
+  },
+  "Reads both revisions",
+  { reportId: exampleId, revision: 2 },
+  async (_ctx, { reportId, revision: n }) => {
+    const [past, current] = await Promise.all([
+      api.reportRevision(reportId, n),
+      api.getReport(reportId),
+    ]);
+    const model = await api.getModel(current.model.id);
+    return {
+      revision: n,
+      currentRevision: current.revision,
+      changes: compareRevisions(
+        past,
+        current,
+        revisionFieldLabel(model.version.definition, past.definition, current.definition),
+      ),
+    };
+  },
+  editor,
+);
+define(
+  "reports.restoreRevision",
+  revision,
+  "Restore a kept revision",
+  {
+    description:
+      "Whether it was restored and the report at its new revision, or a pending decision",
+    schema: z.object({ restored: z.boolean(), report: ReportDetailSchema.optional() }),
+    relatedCommands: ["reports.revisions", "reports.compareRevision"],
+    notes: [
+      "Saves that revision's name, description and definition as a new revision, after the user confirms; the current one stays in the history.",
+      "Fails with unsaved_changes while the report is open with unsaved edits.",
+    ],
+  },
+  "Saves the revision as the report's new current revision",
+  { reportId: exampleId, revision: 2 },
+  async ({ qc }, { reportId, revision: n }) => {
+    const { ws, decisions } = requireWorkspace();
+    if (hasUnsavedEdits(ws, reportId)) throw new CommandError("unsaved_changes", UNSAVED_RESTORE);
+    const current = await api.getReport(reportId);
+    return decisions.run(async (prompt) => {
+      const choice = await prompt({
+        target: `report-revision:${reportId}`,
+        title: `Restore revision ${n}?`,
+        detail: `It is saved as revision ${current.revision + 1}. Revision ${current.revision} stays in the history.`,
+        choices: [
+          { id: "cancel", label: "Cancel" },
+          { id: "restore", label: "Restore" },
+        ],
+      });
+      if (choice === "cancel") return { restored: false };
+      if (hasUnsavedEdits(ws, reportId)) throw new CommandError("unsaved_changes", UNSAVED_RESTORE);
+      return { restored: true, report: await restoreRevision(qc, reportId, n, current.revision) };
+    });
+  },
+  editor,
 );
 
 // Any script in the page can call commands, so none creates a share link or returns an address.

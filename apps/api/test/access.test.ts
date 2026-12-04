@@ -1185,6 +1185,13 @@ describe.skipIf(!hasDb)("access control", () => {
       "DELETE /api/reports/:id": { kind: "item", role: "editor" },
       "POST /api/reports/:id/duplicate": { kind: "item", role: "editor", body: {} },
       "POST /api/reports/:id/move": { kind: "item", role: "editor", body: { folderId: "FOLDER" } },
+      "GET /api/reports/:id/revisions": { kind: "item", role: "editor" },
+      "GET /api/reports/:id/revisions/:revision": { kind: "item", role: "editor" },
+      "POST /api/reports/:id/revisions/:revision/restore": {
+        kind: "item",
+        role: "editor",
+        body: { baseRevision: 1 },
+      },
       "POST /api/reports/:id/runs": { kind: "item", role: "viewer", body: {} },
       "POST /api/reports/:id/images": { kind: "item", role: "editor" },
       "GET /api/reports/:id/images/:imageId": { kind: "item", role: "viewer" },
@@ -1307,6 +1314,7 @@ describe.skipIf(!hasDb)("access control", () => {
           .replace(":tokenId", crypto.randomUUID())
           .replace(":attributeId", crypto.randomUUID())
           .replace(":n", "1")
+          .replace(":revision", "1")
           .replace(":userId", viewer.id);
       };
       const fillBody = (b: unknown) =>

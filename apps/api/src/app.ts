@@ -17,6 +17,7 @@ import { type AppDeps, errorResponse, errors, makeHandler } from "./http.ts";
 import { modelRoutes } from "./models/routes.ts";
 import { queryRoutes } from "./query/routes.ts";
 import { imageRoutes } from "./reports/images.ts";
+import { revisionRoutes } from "./reports/revisions.ts";
 import { reportRoutes } from "./reports/routes.ts";
 import { runRoutes } from "./runs/routes.ts";
 import { shareRoutes } from "./share/routes.ts";
@@ -41,6 +42,7 @@ export function createRoutes(input: AppDeps) {
     ...queryRoutes(handler),
     ...reportRoutes(handler),
     ...imageRoutes(handler),
+    ...revisionRoutes(handler),
     ...accessRoutes(handler),
     ...rowSecurityRoutes(handler),
     ...columnSecurityRoutes(handler),

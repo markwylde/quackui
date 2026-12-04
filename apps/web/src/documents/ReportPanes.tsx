@@ -2,6 +2,7 @@ import {
   isActiveRun,
   type ModelDefinition,
   type ReportDefinition,
+  type ReportDetail,
   type Schedule,
 } from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,6 +10,7 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { askToDelete, useDecisions } from "@/browser/decisions";
 import { ScheduleAlert } from "@/components/delivery/AlertState";
+import { VersionsList } from "@/components/report/VersionsList";
 import { describeCron } from "@/components/runs/cron";
 import { dateTime, formatDuration, RunStatusBadge, triggerText } from "@/components/runs/RunBits";
 import { ownershipNote, ScheduleDialog } from "@/components/runs/ScheduleDialog";
@@ -23,13 +25,15 @@ import { useShell } from "@/shell/context";
 import { PaneEmpty, PaneSlot } from "@/shell/Pane";
 import { useDoc } from "@/shell/slots";
 
-export type BottomTab = "history" | "schedules";
+export type BottomTab = "history" | "schedules" | "versions";
 
 const OWNER_CANT_RUN =
   "Its owner is disabled or can no longer edit this report’s schedules, so its runs fail. Saving it makes you the owner.";
 
-/** A report's runs and schedules, docked below the page in both Reading and Editing. */
+/** A report's runs, schedules and versions, docked below the page in both Reading and Editing. */
 export function ReportBottomPane({
+  report,
+  dirty,
   reportId,
   reportName,
   modelId,
@@ -39,6 +43,9 @@ export function ReportBottomPane({
   tab,
   onTab,
 }: {
+  report: ReportDetail;
+  /** The builder has unsaved changes. */
+  dirty: boolean;
   reportId: string;
   reportName: string;
   modelId: string;
@@ -94,6 +101,15 @@ export function ReportBottomPane({
             />
           ),
         },
+        ...(canEdit
+          ? [
+              {
+                id: "versions",
+                label: "Versions",
+                content: <VersionsList report={report} model={model} dirty={dirty} />,
+              },
+            ]
+          : []),
       ]}
     />
   );

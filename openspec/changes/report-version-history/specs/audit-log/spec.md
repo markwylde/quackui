@@ -1,0 +1,26 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Recorded edits
+The system SHALL record creating, updating, restoring, moving, duplicating and deleting reports; creating, renaming, moving and deleting folders; creating, updating and deleting models, schedules and destinations; uploading and deleting sources; and changing the audit retention.
+
+#### Scenario: Report saved
+- **WHEN** an editor saves a report
+- **THEN** an entry records the editor, the report and its new revision
+
+#### Scenario: Report restored
+- **WHEN** an editor restores an earlier revision of a report
+- **THEN** an entry records the editor, the report, the restored revision and the new one
+
+#### Scenario: Report moved
+- **WHEN** a report moves to another folder
+- **THEN** an entry names both folders
+
+#### Scenario: Schedule taken over
+- **WHEN** an editor saves a schedule owned by someone else
+- **THEN** the entry records that the owner changed
+
+#### Scenario: Report deleted
+- **WHEN** a report is deleted
+- **THEN** its entries stay, and the deletion entry holds its name and id

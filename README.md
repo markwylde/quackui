@@ -329,6 +329,25 @@ days), a group and optionally a password, and keeps the prompt answers applied w
   wrong passwords in all. Behind a proxy, set `QUACKUI_TRUSTED_PROXIES` so addresses are told apart.
 - **Audit log.** Creating, revoking, the setting, every view and every wrong password are recorded.
 
+## Report history
+
+Every save keeps the report's name, description and content as a revision, with who saved it and
+when. People who can edit a report open **Versions** in the pane below it to see its revisions,
+compare one with the current revision, and **Restore** it.
+
+- **Restore is a save.** The old content becomes a new revision; nothing is overwritten, so a
+  restore can itself be undone the same way. It is checked against the model as it is now and the
+  restorer's column access, so a revision using a field the model lost, or a column hidden from
+  you, can't come back. Save or discard unsaved edits first.
+- **Who sees it.** Anyone with edit on the report, wherever it is. History moves with the report:
+  publishing a report from My reports shares its earlier drafts with the new folder's editors.
+  Duplicate it instead to start a clean history.
+- **How much is kept.** The last 50 revisions per report, the current one included
+  (`QUACKUI_REPORT_REVISIONS`, 1 to 1000). Older ones are dropped when the report is next saved, so
+  a lower limit applies at each report's next save. Images a kept revision uses are kept with it
+  and don't count toward the report's image limits.
+- **Audit log.** Restores are recorded with the restored and new revision numbers.
+
 ## Export and print
 
 Every table, crosstab and chart can be downloaded as **CSV** or **Excel** from its menu, and a

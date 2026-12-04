@@ -45,6 +45,7 @@ import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 import { checkWriteFeatures } from "../write-features.ts";
 import { copyImages, imageProblems } from "./images.ts";
+import { keepRevision, keepRevisionIfMissing } from "./revisions.ts";
 
 type ReportRow = {
   id: string;
@@ -66,23 +67,23 @@ type ReportRow = {
   updated_at: Date;
 };
 
-const pgCode = (err: unknown) => {
+export const pgCode = (err: unknown) => {
   const e = err as { errno?: string; code?: string };
   return e?.errno ?? e?.code;
 };
 
-const nameTaken = () =>
+export const nameTaken = () =>
   new HttpError(409, "name_taken", "A report with that name already exists in that folder");
 
-const actor = (ctx: Ctx): Actor => ctx.user as Actor;
+export const actor = (ctx: Ctx): Actor => ctx.user as Actor;
 
-function reportId(params: Record<string, string>): string {
+export function reportId(params: Record<string, string>): string {
   const id = params.id ?? "";
   if (!UUID_RE.test(id)) throw errors.notFound("Report not found");
   return id.toLowerCase();
 }
 
-const person = (id: string | null, name: string | null) =>
+export const person = (id: string | null, name: string | null) =>
   id ? { id, displayName: name ?? "" } : null;
 
 function definitionOf(row: ReportRow): ReportDefinition {
@@ -174,7 +175,7 @@ const SELECT = (sql: SQL, a: Actor) => sql`
   JOIN models m ON m.id = r.model_id JOIN folders f ON f.id = r.folder_id
   LEFT JOIN users cu ON cu.id = r.created_by LEFT JOIN users uu ON uu.id = r.updated_by`;
 
-async function detail(sql: SQL, a: Actor, id: string): Promise<{ report: ReportDetail }> {
+export async function detail(sql: SQL, a: Actor, id: string): Promise<{ report: ReportDetail }> {
   const [row]: ReportRow[] = await sql`${SELECT(sql, a)} WHERE r.id = ${id}`;
   if (!row) throw errors.notFound("Report not found");
   return {
@@ -221,7 +222,7 @@ export function measureKindsOf(
  * Lock the model row (FOR SHARE, so model saves and deletes wait for us) and validate the
  * definition against its current version.
  */
-async function checkAgainstModel(
+export async function checkAgainstModel(
   tx: SQL,
   modelId: string,
   def: ReportDefinition,
@@ -336,6 +337,7 @@ export function reportRoutes(handler: Handler) {
               VALUES (${body.name}, ${body.description ?? null}, ${modelId}, ${folderId}, ${JSON.stringify(def)}::jsonb, ${user}, ${user})
               RETURNING id`;
             const created = (r as { id: string }).id;
+            await keepRevision(tx, created, ctx.deps.config.reportRevisions);
             await ctx.audit(tx, {
               action: "report.create",
               target: { type: "report", id: created, name: body.name },
@@ -396,11 +398,13 @@ export function reportRoutes(handler: Handler) {
               (previous ?? undefined) as Pick<ReportDefinition, "calculations"> | undefined,
               a,
             );
+            await keepRevisionIfMissing(tx, id);
             await tx`
               UPDATE reports SET name = ${body.name}, description = ${body.description ?? null},
                 definition = ${JSON.stringify(definition)}::jsonb, revision = revision + 1,
                 updated_by = ${ctx.user?.id ?? null}, updated_at = now()
               WHERE id = ${id}`;
+            await keepRevision(tx, id, ctx.deps.config.reportRevisions);
             const changes = changesOf({ name: r.name }, { name: body.name });
             await ctx.audit(tx, {
               action: "report.update",
@@ -483,6 +487,7 @@ export function reportRoutes(handler: Handler) {
                   INSERT INTO reports (name, description, model_id, folder_id, definition, created_by, updated_by)
                   VALUES (${name}, ${row.description}, ${src.model_id}, ${folderId}, ${JSON.stringify(parseJson(row.definition))}::jsonb, ${a.id}, ${a.id})
                   RETURNING id`;
+                await keepRevision(tx, (r as { id: string }).id, ctx.deps.config.reportRevisions);
                 await copyImages(
                   tx,
                   id,

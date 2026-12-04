@@ -148,6 +148,7 @@ const RECORDED = [
   "DELETE /api/reports/:id",
   "POST /api/reports/:id/duplicate",
   "POST /api/reports/:id/move",
+  "POST /api/reports/:id/revisions/:revision/restore",
   "POST /api/reports/:id/export",
   "POST /api/runs/:id/export",
   "POST /api/reports/:id/schedules",

@@ -39,6 +39,7 @@ const ConfigSchema = z.object({
   QUACKUI_QUERY_CACHE_TTL_MIN: z.coerce.number().int().min(0).max(525_600).default(60),
   QUACKUI_QUERY_CACHE_MAX_KB: z.coerce.number().int().min(1).max(1_048_576).default(5120),
   QUACKUI_QUERY_CACHE_TOTAL_MB: z.coerce.number().int().min(1).max(1_048_576).default(512),
+  QUACKUI_REPORT_REVISIONS: z.coerce.number().int().min(1).max(1000).default(50),
   QUACKUI_RUN_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   QUACKUI_RUN_RETENTION: z.coerce.number().int().min(1).max(100_000).default(100),
   QUACKUI_RUN_TIMEOUT_S: z.coerce.number().int().min(10).max(86_400).default(3600),
@@ -149,6 +150,8 @@ export type Config = {
   logLevel: "debug" | "info" | "warn" | "error";
   maxUploadBytes: number;
   query: QueryConfig;
+  /** Revisions kept per report, the current one included. */
+  reportRevisions: number;
   runs: RunConfig;
   exports: ExportConfig;
   deliveries: DeliveryConfig;
@@ -204,6 +207,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       cacheMaxBytes: c.QUACKUI_QUERY_CACHE_MAX_KB * 1024,
       cacheTotalBytes: c.QUACKUI_QUERY_CACHE_TOTAL_MB * 1024 * 1024,
     },
+    reportRevisions: c.QUACKUI_REPORT_REVISIONS,
     runs: {
       concurrency: c.QUACKUI_RUN_CONCURRENCY,
       retention: c.QUACKUI_RUN_RETENTION,

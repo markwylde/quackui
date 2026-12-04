@@ -489,6 +489,39 @@ describe.skipIf(!hasDb)("column-level security", () => {
       expect(made.status).toBe(400);
     });
 
+    test("restoring a revision can't bring back a field hidden from the restorer", async () => {
+      await protect("people", "email", { [hr]: "full" });
+      const made = await body(req("/api/reports", { json: reportBody(), cookie: admin() }));
+      const id = made.report.id as string;
+      const put = async (rev: number, columns: string[]) =>
+        req(`/api/reports/${id}`, {
+          method: "PUT",
+          json: {
+            name: made.report.name,
+            revision: rev,
+            ...WRITE,
+            definition: { filters: [], blocks: [{ id: "s", type: "table", columns }] },
+          },
+          cookie: admin(),
+        });
+      expect((await put(1, [team, email])).status).toBe(200);
+      expect((await put(2, [team])).status).toBe(200);
+      const restore = (u: { cookie: string }) =>
+        req(`/api/reports/${id}/revisions/2/restore`, {
+          json: { baseRevision: 3 },
+          cookie: u.cookie,
+        });
+      const refused = await restore(staff);
+      expect(refused.status).toBe(400);
+      expect((await readJson(refused)).error.details.problems[0]).toMatchObject({
+        code: "unknown_field",
+        itemId: email,
+      });
+      const after = await body(req(`/api/reports/${id}`, { cookie: admin() }));
+      expect(after.report.revision).toBe(3);
+      expect((await restore({ cookie: admin() })).status).toBe(200);
+    });
+
     test("exports mask, and drafts can't add hidden fields", async () => {
       await protect("pay", "salary", { [everyone]: "masked" });
       const exp = (json: object) =>
