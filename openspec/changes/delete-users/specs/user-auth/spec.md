@@ -58,7 +58,7 @@ An admin deleting a user SHALL be able to delete the user's content instead. The
 - **THEN** their private reports and the schedules they owned on shared reports are gone, and shared reports themselves are unchanged
 
 ### Requirement: Runs and deliveries of a deleted user
-Deleting a user SHALL cancel their queued and running runs, whether they requested them or the runs execute as them, whichever choice is made for content. Unsent deliveries the user sent SHALL not be sent. The user's email address SHALL be removed from every schedule delivery's recipients, and unsent deliveries to it SHALL be cancelled.
+Deleting a user SHALL cancel their queued and running runs, whether they requested them or the runs execute as them, whichever choice is made for content. Unsent deliveries the user sent SHALL not be sent. The user's email address SHALL be removed from every schedule delivery's recipients, and unsent deliveries to it SHALL be cancelled. An email delivery left with no recipients SHALL be removed from its schedule.
 
 #### Scenario: Queued run
 - **WHEN** a user with a queued manual run is deleted
@@ -67,6 +67,10 @@ Deleting a user SHALL cancel their queued and running runs, whether they request
 #### Scenario: Address in a schedule
 - **WHEN** a deleted user's address is a recipient of a colleague's schedule
 - **THEN** later runs of that schedule do not send to it
+
+#### Scenario: Only recipient
+- **WHEN** a deleted user's address was the only recipient of a schedule's email delivery
+- **THEN** that delivery is removed from the schedule and the schedule's other deliveries are unchanged
 
 ### Requirement: Personal data of a deleted user
 Deleting a user SHALL remove their account, sessions, API tokens, share links they created, single sign-on identities, group memberships, attribute values, reset links and failed sign-in records. Runs, revisions, deliveries and other history SHALL remain, with links to the user cleared and the user's name and email in run logs and delivery history replaced by "Deleted user".

@@ -311,7 +311,7 @@ define(
   "Delete a user",
   "Pending decision",
   "Deletes the account after confirmation; their reports and schedules go to transferTo or are deleted",
-  { userId, content: { content: "transfer", transferTo: userId } },
+  { userId, content: { content: "transfer", transferTo: "00000000-0000-4000-8000-000000000002" } },
   async ({ qc }, input) => {
     const [summary, users] = await Promise.all([api.userDeletion(input.userId), api.listUsers()]);
     const target = users.find((u) => u.id === input.userId);
@@ -332,6 +332,7 @@ define(
       );
       if (choice === "cancel") return { deleted: false };
       await api.deleteUser(input.userId, input.content);
+      qc.removeQueries({ queryKey: [...USERS_KEY, input.userId] });
       await qc.invalidateQueries({ queryKey: USERS_KEY });
       return { deleted: true };
     });

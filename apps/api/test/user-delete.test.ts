@@ -112,8 +112,11 @@ describe.skipIf(!hasDb)("user deletion", () => {
     const viewer = await user("viewer");
     const off = await user();
     await app.sql`UPDATE users SET disabled_at = now() WHERE id = ${off.id}`;
-    for (const to of [u.id, viewer.id, off.id, crypto.randomUUID()])
+    for (const to of [u.id, u.id.toUpperCase(), viewer.id, off.id, crypto.randomUUID()])
       expect((await del(u.id, { content: "transfer", transferTo: to })).status).toBe(400);
+    // Ids compare without regard to case.
+    expect((await del(adminId.toUpperCase(), { content: "delete" })).status).toBe(409);
+    expect(await exists(adminId)).toBe(true);
     expect(await exists(u.id)).toBe(true);
 
     const tok = await app.req("/api/tokens", {
@@ -337,6 +340,56 @@ describe.skipIf(!hasDb)("user deletion", () => {
     ]);
     expect((await app.sql`SELECT 1 FROM api_tokens WHERE user_id = ${u.id}`).length).toBe(0);
     expect((await app.sql`SELECT 1 FROM report_runs WHERE id = ${done}`).length).toBe(1);
+  });
+
+  test("scrubbing touches only what is theirs; their recipient can be scrubbed later", async () => {
+    const u = await user("editor", "-near");
+    const near = u.email.replace("@x.io", "@x.iox");
+    const longer = `${u.name}ia`;
+    const [kept] = await app.sql`
+      INSERT INTO audit_log (actor_kind, actor_name, actor_email, action, target_type, target_name, details)
+      VALUES ('user', 'Someone', ${near}, 'auth.login', 'user', ${near},
+              ${JSON.stringify({ other: near })}::text::jsonb) RETURNING id`;
+    const rid = await report(sharedId, adminId);
+    const done = await run(rid, adminId, "succeeded");
+    await app.sql`INSERT INTO run_logs (run_id, level, message)
+                  VALUES (${done}, 'warn', ${`Cancelled by ${longer} before it started`}),
+                         (${done}, 'warn', ${`Cancelled by ${u.name} before it started`})`;
+    await app.sql`INSERT INTO login_attempts (key) VALUES (${`reset-email:${u.email}`})`;
+    const [dest] = await app.sql`
+      INSERT INTO delivery_destinations (type, name) VALUES ('email', ${`D ${u.id}`}) RETURNING id`;
+    const sid = await schedule(rid, adminId);
+    const [only] = await app.sql`
+      INSERT INTO schedule_deliveries (schedule_id, destination_id, position, recipients)
+      VALUES (${sid}, ${dest.id}, 0, ${JSON.stringify([u.email])}::jsonb) RETURNING id`;
+
+    // Their schedule goes to a recipient, who is deleted in turn.
+    const to = await user("editor", "-heir");
+    await schedule(rid, u.id);
+    expect((await del(u.id, { content: "transfer", transferTo: to.id })).status).toBe(204);
+
+    const [after] =
+      await app.sql`SELECT actor_email, target_name, details FROM audit_log WHERE id = ${kept.id}`;
+    expect(after.actor_email).toBe(near);
+    expect(after.target_name).toBe(near);
+    expect(after.details).toEqual({ other: near });
+    const logs = (
+      await app.sql`SELECT message FROM run_logs WHERE run_id = ${done} ORDER BY message`
+    ).map((r: { message: string }) => r.message);
+    expect(logs).toContain(`Cancelled by ${longer} before it started`);
+    expect(logs).toContain("Cancelled by Deleted user before it started");
+    expect(
+      await app.sql`SELECT 1 FROM login_attempts WHERE key LIKE ${`%${u.email}`}`,
+    ).toHaveLength(0);
+    expect(await app.sql`SELECT 1 FROM schedule_deliveries WHERE id = ${only.id}`).toHaveLength(0);
+
+    expect((await del(to.id, { content: "delete" })).status).toBe(204);
+    const rows = await app.sql`SELECT row_to_json(a)::text AS t FROM audit_log a`;
+    const named = rows.filter((r: { t: string }) => {
+      const t = r.t.toLowerCase();
+      return t.includes(to.email.toLowerCase()) || t.includes(to.name.toLowerCase());
+    });
+    expect(named).toEqual([]);
   });
 
   test("last admin: two admins deleting each other concurrently", async () => {

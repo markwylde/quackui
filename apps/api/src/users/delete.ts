@@ -38,15 +38,20 @@ export async function deletionSummary(sql: SQL, id: string): Promise<UserDeletio
 }
 
 type Named = { id: string; name: string };
+type Recipient = Named & { email: string };
 
-export async function deleteUser(ctx: Ctx, id: string, body: DeleteUserRequest): Promise<void> {
+export async function deleteUser(ctx: Ctx, rawId: string, body: DeleteUserRequest): Promise<void> {
   const { sql, runs, schedules, config } = ctx.deps;
   const me = ctx.user;
   if (!me) throw errors.unauthorized();
-  if (me.id === id) throw errors.conflict("You can't delete your own account");
+  // Ids arrive in any case; compare them as Postgres does.
+  const id = rawId.toLowerCase();
+  const transferTo = body.content === "transfer" ? body.transferTo.toLowerCase() : null;
+  if (me.id.toLowerCase() === id) throw errors.conflict("You can't delete your own account");
 
   const after = await sql.begin(async (tx) => {
-    // Lock order: admin guard, folder tree, users, folders, reports, schedules, runs.
+    // Lock order: admin guard, folder tree, users, reports, folders, schedules, runs. Reports
+    // come before folders, as a report move locks its report and then the target folder.
     await tx`SELECT pg_advisory_xact_lock(${LOCKS.adminGuard})`;
     await tx`SELECT pg_advisory_xact_lock(${LOCKS.folders})`;
     const [cur]: UserRow[] = await tx`SELECT * FROM users WHERE id = ${id} FOR UPDATE`;
@@ -58,33 +63,48 @@ export async function deleteUser(ctx: Ctx, id: string, body: DeleteUserRequest):
     if (cur.role === "admin" && cur.disabled_at === null)
       await requireOtherAdmin(tx, config.passwordLogin, cur);
 
-    let recipient: Named | null = null;
-    if (body.content === "transfer") {
-      const [r]: { id: string; name: string; role: string; disabled_at: Date | null }[] =
-        body.transferTo === id
+    let recipient: Recipient | null = null;
+    if (transferTo !== null) {
+      const [r]: (Recipient & { role: string; disabled_at: Date | null })[] =
+        transferTo === id
           ? []
-          : await tx`SELECT id, display_name AS name, role::text AS role, disabled_at
-                     FROM users WHERE id = ${body.transferTo} FOR SHARE`;
+          : await tx`SELECT id, display_name AS name, email::text AS email, role::text AS role,
+                       disabled_at
+                     FROM users WHERE id = ${transferTo} FOR SHARE`;
       if (!r || r.disabled_at || r.role === "viewer")
         throw errors.badRequest("Their content can only go to another active editor or admin");
-      recipient = { id: r.id, name: r.name };
+      recipient = { id: r.id, name: r.name, email: r.email };
     }
 
-    // Their My reports tree: every folder carries the root's owner.
+    // Their My reports tree: every folder carries the root's owner. Folder changes wait on the
+    // advisory lock; a report created in the tree meanwhile is picked up once folders are locked.
+    const treeIds = async (): Promise<string[]> =>
+      (await tx`SELECT id FROM folders WHERE root_owner_id = ${id}`).map(
+        (f: { id: string }) => f.id,
+      );
+    const reportsIn = async (ids: string[]): Promise<(Named & { folder_id: string })[]> =>
+      ids.length
+        ? tx`SELECT id, name::text AS name, folder_id FROM reports WHERE folder_id IN ${tx(ids)}`
+        : [];
+    const locked = new Set<string>();
+    const lockReports = async (ids: string[]) => {
+      const fresh = [...new Set(ids)].filter((r) => !locked.has(r)).sort();
+      if (!fresh.length) return;
+      await tx`SELECT 1 FROM reports WHERE id IN ${tx(fresh)} ORDER BY id FOR UPDATE`;
+      for (const r of fresh) locked.add(r);
+    };
+    const ownedReports: { id: string }[] = await tx`
+      SELECT DISTINCT report_id AS id FROM report_schedules WHERE owner_id = ${id}`;
+    await lockReports([
+      ...(await reportsIn(await treeIds())).map((r) => r.id),
+      ...ownedReports.map((r) => r.id),
+    ]);
     const folders: { id: string; parent_id: string | null; name: string }[] = await tx`
       SELECT id, parent_id, name::text AS name FROM folders
       WHERE root_owner_id = ${id} ORDER BY id FOR UPDATE`;
     const root = folders.find((f) => f.parent_id === null) ?? null;
-    const folderIds = folders.map((f) => f.id);
-    const ownedReports: { id: string }[] = await tx`
-      SELECT DISTINCT report_id AS id FROM report_schedules WHERE owner_id = ${id}`;
-    const treeReports: (Named & { folder_id: string })[] = folderIds.length
-      ? await tx`SELECT id, name::text AS name, folder_id FROM reports
-                 WHERE folder_id IN ${tx(folderIds)}`
-      : [];
-    const lockReports = [...new Set([...treeReports, ...ownedReports].map((r) => r.id))].sort();
-    if (lockReports.length)
-      await tx`SELECT 1 FROM reports WHERE id IN ${tx(lockReports)} ORDER BY id FOR UPDATE`;
+    const treeReports = await reportsIn(folders.map((f) => f.id));
+    await lockReports(treeReports.map((r) => r.id));
     const owned: (Named & { report_id: string; report: string })[] = await tx`
       SELECT s.id, s.name::text AS name, s.report_id, r.name::text AS report
       FROM report_schedules s JOIN reports r ON r.id = s.report_id
@@ -110,7 +130,8 @@ export async function deleteUser(ctx: Ctx, id: string, body: DeleteUserRequest):
           details: {
             report: s.report,
             reportId: s.report_id,
-            changes: { owner: { from: DELETED_USER, to: recipient.name } },
+            // By email, as schedule saves record owners, so a later deletion can scrub it.
+            changes: { owner: { from: DELETED_USER, to: recipient.email } },
           },
         });
     } else {
@@ -170,7 +191,7 @@ export async function deleteUser(ctx: Ctx, id: string, body: DeleteUserRequest):
       target: { type: "user", id, name: DELETED_USER },
       details: {
         content: recipient ? "transferred" : "deleted",
-        ...(recipient && { recipient: recipient.name, recipientId: recipient.id }),
+        ...(recipient && { recipient: recipient.email, recipientId: recipient.id }),
         reports: counts.reports,
         folders: counts.folders,
         schedules: owned.length,
@@ -192,7 +213,7 @@ async function transferTree(
   root: { id: string } | null,
   folders: { id: string; parent_id: string | null }[],
   reports: { folder_id: string }[],
-  recipient: Named,
+  recipient: Recipient,
 ): Promise<void> {
   if (!root) return;
   if (folders.length > 1 || reports.length > 0) {
@@ -263,18 +284,10 @@ async function deleteTree(
   }
 }
 
-/** Replaces the email (anywhere in a string) and, where `linked`, the exact name. */
+/** Replaces whole values equal to the email (ignoring case) and, where `linked`, to the name. */
 function scrub(v: unknown, email: string, name: string, linked: boolean): unknown {
-  if (typeof v === "string") {
-    if (linked && v === name) return DELETED_USER;
-    let out = "";
-    let rest = v;
-    for (let i = rest.toLowerCase().indexOf(email); i >= 0; i = rest.toLowerCase().indexOf(email)) {
-      out += rest.slice(0, i) + DELETED_USER;
-      rest = rest.slice(i + email.length);
-    }
-    return out + rest;
-  }
+  if (typeof v === "string")
+    return v.toLowerCase() === email || (linked && v === name) ? DELETED_USER : v;
   if (Array.isArray(v)) return v.map((x) => scrub(x, email, name, linked));
   if (v && typeof v === "object")
     return Object.fromEntries(
@@ -308,19 +321,25 @@ async function forgetPerson(tx: SQL, u: UserRow): Promise<void> {
       revision = revision + 1
     WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(${list}) r WHERE lower(r) = ${email})
     RETURNING id`;
-  if (changed.length)
+  if (changed.length) {
     await cancelPending(
       tx,
       tx`schedule_delivery_id IN ${tx(changed.map((c) => c.id))}`,
       "delivery_changed",
     );
+    // An email delivery left with nobody to send to goes, rather than send to no one.
+    await tx`DELETE FROM schedule_deliveries
+             WHERE id IN ${tx(changed.map((c) => c.id))} AND recipients = '[]'::jsonb`;
+  }
 
-  await tx`DELETE FROM login_attempts WHERE key = ${emailKey(email)}`;
+  // Failed sign-ins and reset requests counted against the address.
+  await tx`DELETE FROM login_attempts
+           WHERE key IN (${emailKey(email)}, ${`reset-${emailKey(email)}`})`;
 
-  const cancelledBy = `Cancelled by ${name}`;
-  await tx`
-    UPDATE run_logs SET message = ${`Cancelled by ${DELETED_USER}`} || substr(message, ${cancelledBy.length + 1})
-    WHERE left(message, ${cancelledBy.length}) = ${cancelledBy}`;
+  // The two lines RunService.cancel writes.
+  for (const suffix of ["", " before it started"])
+    await tx`UPDATE run_logs SET message = ${`Cancelled by ${DELETED_USER}${suffix}`}
+             WHERE message = ${`Cancelled by ${name}${suffix}`}`;
 
   // Audit entries keep the user's id; their name and email go.
   const rows: {
@@ -337,12 +356,12 @@ async function forgetPerson(tx: SQL, u: UserRow): Promise<void> {
            details
     FROM audit_log
     WHERE actor_id = ${id} OR target_id = ${id} OR details->>'userId' = ${id}
-       OR strpos(lower(coalesce(target_name, '')), ${email}) > 0
-       OR strpos(lower(coalesce(actor_email, '')), ${email}) > 0
-       OR strpos(lower(details::text), ${email}) > 0`;
+       OR details->>'recipientId' = ${id}
+       OR lower(target_name) = ${email} OR lower(actor_email) = ${email}
+       OR strpos(lower(details::text), ${JSON.stringify(email)}) > 0`;
   for (const r of rows) {
-    const linked =
-      r.actor_id === id || r.target_id === id || (r.details as { userId?: string }).userId === id;
+    const d = r.details as { userId?: string; recipientId?: string };
+    const linked = r.actor_id === id || r.target_id === id || d.userId === id;
     const isActor = r.actor_id === id;
     const actorName = isActor ? DELETED_USER : r.actor_name;
     const actorEmail = isActor ? null : (scrub(r.actor_email, email, name, false) as string | null);

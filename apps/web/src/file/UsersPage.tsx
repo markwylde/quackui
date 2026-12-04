@@ -524,8 +524,10 @@ function DeleteUserDialog({
         transfer ? { content: "transfer", transferTo: to } : { content: "delete" },
       ),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: USERS_KEY });
+      // Their own queries would only 404 now; drop them before the list refreshes.
       onClose();
+      qc.removeQueries({ queryKey: [...USERS_KEY, user.id] });
+      await qc.invalidateQueries({ queryKey: USERS_KEY });
     },
   });
   const ready = summary.data && (!transfer || recipient);
