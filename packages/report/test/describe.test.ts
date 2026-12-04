@@ -41,3 +41,24 @@ test("export facts carry the case setting of filters and of answered and default
     value: "Brand contains def (any case)",
   });
 });
+
+test("export facts list each sending block's selection", () => {
+  const rect = { x: 0, y: 0, w: 480, h: 240 };
+  const def = report({
+    blocks: [
+      { id: "c", type: "chart", category: "d:category", crossFilter: true, layout: rect },
+      { id: "t", type: "table", columns: ["d:year"], layout: rect },
+    ],
+  });
+  const labels = { fields: { "d:category": "Brand", "d:year": "Year" }, prompts: {} };
+  const selections = {
+    c: [
+      { field: "d:category", value: "Toys" },
+      { field: "d:year", value: 2024 },
+    ],
+    t: [{ field: "d:year", value: 2023 }],
+  };
+  expect(
+    describeContext(def, {}, labels, { selections, blockTitle: (id) => `Block ${id}` }),
+  ).toEqual([{ label: "Selection: Block c", value: "Brand is Toys, Year is 2024" }]);
+});

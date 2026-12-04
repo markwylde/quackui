@@ -1,4 +1,11 @@
-import { type BlockContext, type DrillState, type TabSections, tabSections } from "@quackui/report";
+import {
+  type BlockContext,
+  type DrillState,
+  type Selections,
+  type SelectionTerm,
+  type TabSections,
+  tabSections,
+} from "@quackui/report";
 import {
   type Block,
   type DataBlock,
@@ -11,7 +18,14 @@ import {
   type TabSection,
 } from "@quackui/shared";
 import { type ReactNode, useMemo } from "react";
-import { BlockBody, BlockLoadView, blockTitle, type InSection, isSectionable } from "./BlockView";
+import {
+  BlockBody,
+  BlockLoadView,
+  type BlockSelection,
+  blockTitle,
+  type InSection,
+  isSectionable,
+} from "./BlockView";
 import { type BlockLoad, useBlockLoads, useStable } from "./blockViews";
 import { pageHeight, ReportLayoutView } from "./canvas/ReportLayout";
 import { SectionList } from "./Sections";
@@ -63,6 +77,9 @@ type PageProps = {
   answers?: BlockContext["answers"];
   drills: Record<string, DrillState | null>;
   onDrill: (blockId: string, next: DrillState | null) => void;
+  /** Cross-filter selections; clicks in sending blocks select when `onSelect` is set. */
+  selections?: Selections;
+  onSelect?: (blockId: string, terms: SelectionTerm[]) => void;
   label: (id: string) => string;
   promptLabel: (id: string) => string;
   actual?: boolean;
@@ -81,6 +98,13 @@ export function ReportTabPage({ tab, ...props }: PageProps & { tab: ReportTab })
     <PlainPage {...props} />
   );
 }
+
+const selectionOf = (p: PageProps, blockId: string): BlockSelection | undefined => {
+  const { onSelect } = p;
+  return onSelect
+    ? { terms: p.selections?.[blockId], onSelect: (terms) => onSelect(blockId, terms) }
+    : undefined;
+};
 
 function PlainPage(p: PageProps) {
   return (
@@ -101,6 +125,7 @@ function PlainPage(p: PageProps) {
               answers={p.answers}
               drill={p.drills[b.id] ?? null}
               onDrill={(next) => p.onDrill(b.id, next)}
+              selection={selectionOf(p, b.id)}
               mode="viewer"
               label={p.label}
               promptLabel={p.promptLabel}
@@ -127,6 +152,7 @@ function SectionedPage({ section, ...p }: PageProps & { section: TabSection }) {
       load={loads.get(b.id) as BlockLoad}
       drill={p.drills[b.id] ?? null}
       onDrill={(next) => p.onDrill(b.id, next)}
+      selection={selectionOf(p, b.id)}
       mode="viewer"
       label={p.label}
       promptLabel={p.promptLabel}

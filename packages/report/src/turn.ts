@@ -95,6 +95,9 @@ export function turnInto(
     title: block.title,
     tabId: block.tabId,
     layout: block.layout,
+    // Cross-filter settings belong to the block, whatever it shows.
+    ...(block.crossFilter ? { crossFilter: true as const } : {}),
+    ...(block.ignoreCrossFilters ? { ignoreCrossFilters: true as const } : {}),
     ...(block.drillThrough ? { drillThrough: block.drillThrough } : {}),
   };
   // A table turned crosstab (or back) keeps its header setting.

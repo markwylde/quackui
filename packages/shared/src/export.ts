@@ -53,6 +53,13 @@ export const ReportExportRequestSchema = z
     answers: RunAnswersSchema.default({}),
     /** Drill state by block id. */
     drill: z.record(z.string().max(100), DrillStateSchema.nullable()).default({}),
+    /** Cross-filter selections by sending block id; applied like the viewer's (never saved). */
+    selections: z
+      .record(
+        z.string().max(100),
+        z.array(z.object({ field: FieldId, value: FilterValueSchema })).max(50),
+      )
+      .default({}),
     /** The period dates the screen shows, only to compare against (never used to query). */
     screenPeriods: z.array(ResolvedPeriodSchema).max(200).optional(),
   })

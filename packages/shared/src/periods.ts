@@ -292,6 +292,7 @@ export const WRITE_FEATURES = [
   "caseInsensitiveFilters",
   "valueFormats",
   "kpiTiles",
+  "crossFilters",
   "drillThrough",
 ] as const;
 export type WriteFeature = (typeof WRITE_FEATURES)[number];

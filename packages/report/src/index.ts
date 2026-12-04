@@ -17,6 +17,7 @@ export * from "./clipboard.ts";
 export * from "./compare.ts";
 export * from "./conditional.ts";
 export * from "./conditional-palette.ts";
+export * from "./crossfilter.ts";
 export * from "./describe.ts";
 export * from "./drill.ts";
 export * from "./edit.ts";

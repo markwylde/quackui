@@ -28,6 +28,8 @@ const EMPTY_ROW: Record<string, ResultValue> = {};
 export type DrillHandler = {
   can: (field: string) => boolean;
   drill: (field: string, value: ResultValue, row: Record<string, ResultValue>) => void;
+  /** Set when a click selects the value to filter other blocks instead of drilling. */
+  selected?: (field: string, value: ResultValue) => boolean;
 };
 
 export function RowPager({
@@ -104,6 +106,27 @@ export function DrillValue({
   styled?: boolean;
 }) {
   if (!drill || value === null || !drill.can(field)) return <>{text}</>;
+  if (drill.selected) {
+    const on = drill.selected(field, value);
+    return (
+      <button
+        type="button"
+        aria-pressed={on}
+        onClick={() => drill.drill(field, value, row)}
+        className={cn(
+          "-mx-1 rounded px-1 text-left decoration-dotted underline-offset-2 hover:underline",
+          on
+            ? "bg-duck-100 font-semibold text-fg ring-1 ring-duck-400"
+            : styled
+              ? "text-inherit"
+              : "text-stone-900",
+        )}
+        title={on ? `Clear the selection of ${text}` : `Filter other blocks by ${text}`}
+      >
+        {text}
+      </button>
+    );
+  }
   return (
     <button
       type="button"

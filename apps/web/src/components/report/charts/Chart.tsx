@@ -98,6 +98,8 @@ export function Chart({
   /** `bySeries`: the block has a series dimension, whose value a drill also captures. */
   drill?: {
     can: boolean;
+    /** A click selects the mark to filter other blocks rather than drilling. */
+    selects?: boolean;
     bySeries?: boolean;
     onDrill: (value: ResultValue, series: ResultValue | undefined) => void;
   };
@@ -112,6 +114,7 @@ export function Chart({
 }) {
   const [showData, setShowData] = useState(false);
   const bySeries = !!drill?.bySeries && type !== "pie";
+  const verb = drill?.selects ? "Filter other blocks by" : "Drill into";
   const activate = useCallback(
     ({ category, series }: Mark) => {
       const field = parts?.bySeries ? parts.measures[0] : data.series[series]?.key;
@@ -386,7 +389,7 @@ export function Chart({
                     <button
                       type="button"
                       className="underline"
-                      aria-label={`Drill into ${c.label}`}
+                      aria-label={`${verb} ${c.label}`}
                       onClick={() => activate({ category: i, series: 0 })}
                     >
                       {c.label}
@@ -406,7 +409,7 @@ export function Chart({
                         <button
                           type="button"
                           className="underline"
-                          aria-label={`Drill into ${c.label} · ${s.label}`}
+                          aria-label={`${verb} ${c.label} · ${s.label}`}
                           onClick={() => activate({ category: i, series })}
                         >
                           {point.text}
