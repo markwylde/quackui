@@ -16,8 +16,8 @@
 
 ## 3. Integration
 
-- [ ] 3.1 Add e2e coverage: copy a chart and paste on another tab, cut and paste, paste into another report on the same model, with screenshots of the context menu and pasted result (light and dark); verify `scripts/e2e.sh` passes
-- [ ] 3.2 Run lint, typecheck and `scripts/test.sh` and verify all pass
+- [x] 3.1 Add e2e coverage: copy a chart and paste on another tab, cut and paste, paste into another report on the same model, with screenshots of the context menu and pasted result (light and dark); verify `scripts/e2e.sh` passes
+- [x] 3.2 Run lint, typecheck and `scripts/test.sh` and verify all pass
 
 ## Workflow follow-up
 
