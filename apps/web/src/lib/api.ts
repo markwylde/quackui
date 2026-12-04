@@ -323,6 +323,15 @@ export const api = {
     ).reports,
   getReport: async (id: string) =>
     (await request(`/api/reports/${id}`, ReportResponseSchema)).report,
+  /** One of a report's uploaded images, as bytes. */
+  reportImage: async (reportId: string, imageId: string): Promise<Blob> => {
+    const res = await fetch(
+      `/api/reports/${encodeURIComponent(reportId)}/images/${encodeURIComponent(imageId)}`,
+      { credentials: "same-origin" },
+    );
+    if (!res.ok) throw await responseError(res);
+    return res.blob();
+  },
   /** Stores an image in a report, for its image blocks. */
   uploadReportImage: async (reportId: string, file: Blob): Promise<ReportImage> => {
     const body = new FormData();
