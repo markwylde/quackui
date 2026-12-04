@@ -345,6 +345,30 @@ describe.skipIf(!hasDb)("column-level security", () => {
       expect((await answer(staff, { dimensions: [domain] })).rows).toEqual([[null]]);
     });
 
+    test("detail rows mask masked columns and refuse hidden ones", async () => {
+      await protect("people", "email", { [everyone]: "masked", [hr]: "full" });
+      await protect("pay", "salary", { [hr]: "full" });
+      const spec = { dimensions: [email], measures: [days], detail: { measure: days } };
+      const full = await answer(boss, spec);
+      expect(full.rows.length).toBeGreaterThan(0);
+      expect(full.rows.some((r: unknown[]) => r[0] !== null)).toBe(true);
+      const m = await answer(staff, spec);
+      expect(m.rows.length).toBe(full.rows.length);
+      expect(m.rows.every((r: unknown[]) => r[0] === null)).toBe(true);
+      expect(m.columns[0].masked).toBe(true);
+      expect(JSON.stringify(m)).not.toContain("secret-");
+      const hidden = await answer(staff, {
+        dimensions: [team],
+        measures: [salary],
+        detail: { measure: days },
+      });
+      expect([hidden.status, hidden.code, hidden.details.problems[0].code]).toEqual([
+        400,
+        "invalid_query",
+        "unknown_field",
+      ]);
+    });
+
     test("a masked filter fails only its own query of a batch", async () => {
       await protect("pay", "salary", { [everyone]: "masked" });
       const filters = [{ field: salary, op: "gt", values: [1000] }];

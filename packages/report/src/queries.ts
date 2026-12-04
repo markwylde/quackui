@@ -22,6 +22,8 @@ export type BlockContext = {
   drill?: DrillState | null;
   /** Zone for period filters; a scheduled run passes the schedule's. Default: the report's. */
   timeZone?: string;
+  /** Context filters from a drill-through into this report, on every data block. */
+  through?: Filter[];
 };
 
 export type BlockSpecs = {
@@ -38,6 +40,8 @@ export type BlockQueries =
       kind: "ready";
       block: DataBlock;
       specs: BlockSpecs;
+      /** Drill-through context fields that didn't fit the block's filter limit. */
+      throughSkipped?: string[];
       /** Why a KPI shows no comparison although it asks for one. */
       comparisonProblem?: string;
     }
@@ -106,6 +110,20 @@ export function blockQueries(
   model: ModelDefinition,
   ctx: BlockContext = {},
 ): BlockQueries {
+  const out = buildBlockQueries(original, report, model, ctx);
+  if (out.kind !== "ready" || !ctx.through?.length) return out;
+  const { filters: rf } = reportFilters(report, ctx.answers);
+  const own = rf.length + original.filters.length + drillFilters(ctx.drill ?? null).length;
+  const skipped = ctx.through.slice(Math.max(0, MAX_QUERY_FILTERS - own)).map((f) => f.field);
+  return skipped.length ? { ...out, throughSkipped: skipped } : out;
+}
+
+function buildBlockQueries(
+  original: DataBlock,
+  report: ReportDefinition,
+  model: ModelDefinition,
+  ctx: BlockContext,
+): BlockQueries {
   if (original.type === "chart" && original.unavailableChart)
     return {
       kind: "invalid",
@@ -118,7 +136,11 @@ export function blockQueries(
   if (needs.length) return { kind: "incomplete", block, needs };
   const { filters: rf, waiting } = reportFilters(report, ctx.answers);
   if (waiting.length) return { kind: "waiting", block, prompts: waiting };
-  const filters = [...rf, ...block.filters.map(strip), ...drillFilters(ctx.drill ?? null)];
+  const own = [...rf, ...block.filters.map(strip), ...drillFilters(ctx.drill ?? null)];
+  // Drill-through context fills what room is left rather than failing the block.
+  const room = Math.max(0, MAX_QUERY_FILTERS - own.length);
+  const through = (ctx.through ?? []).map(strip);
+  const filters = [...own, ...through.slice(0, room)];
   if (filters.length > MAX_QUERY_FILTERS)
     return {
       kind: "invalid",

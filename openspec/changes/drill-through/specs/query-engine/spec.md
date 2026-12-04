@@ -11,9 +11,9 @@ A query MAY set `detail` naming one model measure, the anchor. It SHALL return o
 - **WHEN** a detail query is anchored on a stock level measure over Date and its filters don't fix one date
 - **THEN** it returns only the rows at the latest date among the rows the caller may see, the rows the aggregate reads
 
-#### Scenario: Distinct count of a dimension
-- **WHEN** a detail query is anchored on a count of distinct customers with a filter on a product category
-- **THEN** it returns sales rows of those customers in that category, as the aggregate counts through sales
+#### Scenario: Aggregated dimension as the anchor
+- **WHEN** a detail query is anchored on a dimension aggregated as a distinct count
+- **THEN** it is refused with 400 `invalid_query` naming the anchor
 
 #### Scenario: Cut by the limit
 - **WHEN** a detail query with limit 500 matches 2,000 rows

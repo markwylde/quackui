@@ -57,6 +57,8 @@ export type Plan = {
   row: ResolvedRowFilter;
   /** Columns the caller doesn't have in full: values of rules on them aren't shown. */
   withheld: Set<string>;
+  /** Detail rows: one pass without grouping, measures as row values (drill-through D1). */
+  detail?: true;
 };
 
 /**
@@ -240,6 +242,97 @@ export function plan(
     }
     return tree;
   };
+
+  if (spec.detail) {
+    const anchorId = spec.detail.measure;
+    const anchor = def.measures.find((m) => m.id === anchorId);
+    if (!anchor)
+      add(
+        "invalid_detail",
+        `"${anchorId}" can't list detail rows: pick a measure of the model`,
+        anchorId,
+      );
+    resolved.outputs.forEach((o, k) => {
+      const id = spec.measures[k] as string;
+      if (o.kind === "calc")
+        add(
+          "not_in_detail",
+          `"${o.label}" is calculated from totals, so it has no value per row`,
+          id,
+        );
+      else if (id.includes("~"))
+        add("not_in_detail", `"${id}" is an aggregation, so it has no value per row`, id);
+      else {
+        const m = resolved.measures[o.leaf];
+        if (m && !m.column && !m.expr)
+          add("not_in_detail", `"${m.label}" counts rows, so it has no value per row`, id);
+      }
+    });
+    const measureFilter = resolved.measureFilters[0];
+    if (measureFilter)
+      add(
+        "not_in_detail",
+        "Detail rows can't be filtered on a measure",
+        measureFilter.filter.field,
+      );
+    if (spec.partition !== undefined)
+      add("not_in_detail", "Detail rows can't be split by a section", spec.partition);
+    if (problems.length || !anchor) return { problems };
+    const tree = treeFor(anchor.table);
+    const rootLabel =
+      def.tables.find((t) => refKey(t.ref) === refKey(anchor.table))?.label ?? anchor.table.table;
+    // The latest-date rows a semi-additive aggregate reads, unless a filter fixes one date.
+    // A masked measure's date isn't read to pick its rows, as for its aggregate.
+    const overId =
+      anchor.additivity.kind === "semi_additive" && !masked.has(anchor.id)
+        ? anchor.additivity.over
+        : undefined;
+    const over =
+      overId !== undefined && !spec.filters.some((f) => f.field === overId && f.op === "eq")
+        ? def.dimensions.find((d) => d.id === overId)
+        : undefined;
+    const reach = (label: string, id: string, tables: string[]) => {
+      if (tables.some((k) => !tree.refs.has(k)))
+        add(
+          "incompatible",
+          `"${label}" can't be listed with rows of ${rootLabel}: no join leads there`,
+          id,
+        );
+    };
+    for (const d of baseDims) reach(d.label, d.id, dimTables(d));
+    for (const m of resolved.measures) reach(m.label, m.id, measureTables(m));
+    if (problems.length) return { problems };
+    if (invalidRow) return invalidRefusal;
+    if (ruleTables.some((k) => !tree.refs.has(k))) return unreachable(rootLabel);
+    const joins = joinsFor(tree, [
+      ...new Set([
+        ...groupingTables,
+        ...resolved.measures.flatMap(measureTables),
+        ...ruleTables,
+        ...(over && tree.refs.has(refKey(over.table)) ? [refKey(over.table)] : []),
+      ]),
+    ]) as Join[];
+    const pass: Pass = {
+      root: anchor.table,
+      joins,
+      measures: resolved.measures.map((measure, index) => ({ index, measure })),
+      tableKeys: tableKeysOf(anchor.table, joins),
+    };
+    if (over && tree.refs.has(refKey(over.table))) pass.latestOver = over;
+    return {
+      plan: {
+        spec,
+        resolved,
+        passes: [pass],
+        dimensionsOnly: false,
+        catalogs,
+        resolvedPeriods,
+        row,
+        withheld,
+        detail: true,
+      },
+    };
+  }
 
   if (resolved.measures.length === 0) {
     // Fields no join connects are `invalid_query`, whatever the caller's rules.

@@ -9,11 +9,13 @@ import {
   type DataBlock,
   type DataBlockType,
   DEFAULT_TABLE_LIMIT,
+  type DrillThrough,
   defaultChartConfig,
   type Filter,
   isDataBlock,
   type LayoutMode,
   MAX_BLOCK_FIELDS,
+  MAX_DRILL_THROUGH_COLUMNS,
   MAX_REPORT_BLOCKS,
   MAX_REPORT_TABS,
   MAX_TAB_BLOCKS,
@@ -30,6 +32,7 @@ import {
 import { withMeasureFormats } from "./conditional.ts";
 import {
   blockFields,
+  type FieldIndex,
   type MeasureKinds,
   reportFieldIndex,
   tableFields,
@@ -444,6 +447,27 @@ export type ColumnPatch = Partial<Omit<TableColumn, "field">>;
  * A table column with some settings changed; `undefined` in the patch clears a setting and empty
  * header text means the field's label. Returns the block itself when nothing changes.
  */
+/** A block with its drill-through set, or turned off when `drillThrough` is undefined. */
+export function setDrillThrough(block: DataBlock, drillThrough: DrillThrough | undefined): DataBlock {
+  const { drillThrough: _old, ...rest } = block;
+  return drillThrough ? ({ ...rest, drillThrough } as DataBlock) : (rest as DataBlock);
+}
+
+/**
+ * Show rows columns to start from: the block's dimensions, then its measures that have a value
+ * per row, so a reader sees the rows in the block's own terms.
+ */
+export function defaultThroughColumns(block: DataBlock, fields: FieldIndex): string[] {
+  const ids = blockFields(block);
+  const info = (id: string) => fields.get(id);
+  const dims = ids.filter((id) => info(id)?.role === "dimension");
+  const measures = ids.filter((id) => {
+    const f = info(id);
+    return f?.role === "measure" && !f.calculation && !id.includes("~") && f.base.column !== null;
+  });
+  return [...new Set([...dims, ...measures])].slice(0, MAX_DRILL_THROUGH_COLUMNS);
+}
+
 export function setColumn(block: DataBlock, field: string, patch: ColumnPatch): DataBlock {
   if (block.type !== "table") return block;
   const i = block.columns.findIndex((c) => c.field === field);

@@ -387,6 +387,13 @@ const SQL_TYPE: Record<Kind, string> = {
 /** Stands for a value the caller may not see. */
 const maskedSql = (kind: Kind) => `CAST(NULL AS ${SQL_TYPE[kind]})`;
 
+/** The kind of a measure's value on one row (detail rows). */
+const rowKind = (m: QMeasure, catalogs: Plan["catalogs"]): Kind => {
+  if (m.exprKind) return m.exprKind;
+  const type = m.column ? columnType(catalogs, m.table, m.column) : null;
+  return (type && kindOfType(type)) || "number";
+};
+
 /** The kind of a pass measure's values. */
 const passKind = (m: QMeasure, catalogs: Plan["catalogs"]): Kind =>
   m.exprKind
@@ -475,6 +482,26 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
 
   if (plan.dimensionsOnly)
     return `SELECT ${dims.join(", ")}\n  ${from.join("\n  ")}${whereSql}${groupBy}`;
+
+  if (plan.detail) {
+    // One row per row of the root table: no grouping, measures as row values (drill-through D1).
+    const values = pass.measures.map(({ index, measure }) => {
+      const kind = rowKind(measure, plan.catalogs);
+      if (measure.masked) return `${maskedSql(kind)} AS m${index}`;
+      return `${measure.expr ? rowExpr(measure.expr, kind) : col(measure.table, measure.column as string)} AS m${index}`;
+    });
+    const cols = [...dims, ...values];
+    if (!pass.latestOver)
+      return `SELECT ${cols.join(", ")}\n  ${from.join("\n  ")}${whereSql}`;
+    // Only the rows at the latest date, as a semi-additive aggregate reads them.
+    const names = [
+      ...plan.resolved.dims.map((_, i) => `d${i}`),
+      ...pass.measures.map(({ index }) => `m${index}`),
+    ];
+    const over = col(pass.latestOver.table, pass.latestOver.column);
+    const inner = `SELECT ${[...cols, `${over} AS o`].join(", ")}\n    ${from.join("\n    ")}${whereSql.replaceAll("\n", "\n  ")}`;
+    return `SELECT ${names.join(", ")}\n  FROM (SELECT *, max(o) OVER () AS lo FROM (\n    ${inner}\n  ) s) w\n  WHERE o IS NOT NULL AND o = lo`;
+  }
 
   const argOf = (measure: QMeasure) =>
     measure.expr
@@ -586,6 +613,11 @@ export function render(plan: Plan): Compiled {
   plan.spec.dimensions.forEach((id, i) => {
     if (!sorted.has(id)) order.push(`c${i} ASC NULLS LAST`);
   });
+  // Detail rows aren't unique by their dimensions: every column breaks ties, so a cut is stable.
+  if (plan.detail)
+    plan.spec.measures.forEach((id, k) => {
+      if (!sorted.has(id)) order.push(`c${dims.length + k} ASC NULLS LAST`);
+    });
 
   const partCol = partition === undefined ? null : `c${fieldIndex.get(partition)}`;
   const rows = [
@@ -640,7 +672,7 @@ export function render(plan: Plan): Compiled {
         id,
         label: m.label,
         role: "measure" as const,
-        kind: passKind(m, plan.catalogs),
+        kind: plan.detail ? rowKind(m, plan.catalogs) : passKind(m, plan.catalogs),
         ...(m.masked ? { masked: true as const } : {}),
         ...(m.format && !m.expr ? { format: m.format } : {}),
       };

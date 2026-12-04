@@ -384,6 +384,8 @@ export function validateBlock(block: DataBlock, fields: Map<string, FieldInfo>):
 
   if (block.type === "kpi") for (const problem of kpiProblems(block, fields)) add(problem);
 
+  for (const problem of drillThroughProblems(block, fields)) add(problem);
+
   for (const problem of conditionalProblems(block, fields)) add(problem);
 
   for (const f of block.filters) {
@@ -418,6 +420,61 @@ export function validateBlock(block: DataBlock, fields: Map<string, FieldInfo>):
     if (bad) add({ ...bad, itemId: f.field });
   }
   return problems;
+}
+
+/**
+ * A block's drill-through: it needs a measure to list rows of, and Show rows columns must each
+ * have a value per row (drill-through).
+ */
+export function drillThroughProblems(
+  block: DataBlock,
+  fields: Map<string, FieldInfo>,
+): Omit<ReportProblem, "blockId">[] {
+  const dt = block.drillThrough;
+  if (!dt) return [];
+  const out: Omit<ReportProblem, "blockId">[] = [];
+  if (!blockFields(block).some((id) => fields.get(id)?.role === "measure"))
+    out.push({
+      code: "drill_through",
+      message: "Drill-through needs a measure in the block to list the rows of",
+    });
+  if (!("columns" in dt)) return out;
+  const seen = new Set<string>();
+  for (const id of dt.columns) {
+    const field = fields.get(id);
+    if (seen.has(id)) {
+      out.push({
+        code: "duplicate_field",
+        message: `${field?.label ?? id} is listed twice in drill-through`,
+        itemId: id,
+      });
+      continue;
+    }
+    seen.add(id);
+    if (!field) {
+      out.push({
+        code: "unknown_field",
+        message: `Drill-through column "${id}" isn't in the model`,
+        itemId: id,
+      });
+      continue;
+    }
+    if (field.role !== "measure") continue;
+    const why = field.calculation
+      ? "is calculated from totals"
+      : id.includes("~")
+        ? "is an aggregation"
+        : field.base.column === null
+          ? "counts rows"
+          : null;
+    if (why)
+      out.push({
+        code: "drill_through",
+        message: `${field.label} ${why}, so it has no value per row to list`,
+        itemId: id,
+      });
+  }
+  return out;
 }
 
 /** A KPI's target and comparison fields: known, and of the right role and kind (kpi-tiles). */

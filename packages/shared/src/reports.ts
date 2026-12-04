@@ -25,6 +25,7 @@ import { isPeriodToken, WRITE_FEATURES } from "./periods.ts";
 import {
   FILTER_OPS,
   FilterSchema,
+  MAX_QUERY_FILTERS,
   FilterValueSchema,
   SortSchema,
   TimeZoneSchema,
@@ -70,10 +71,38 @@ const ContentBase = {
   layout: BlockLayoutSchema,
 };
 
+/** Rows listed by Show rows when the author sets no limit (drill-through). */
+export const DEFAULT_DRILL_THROUGH_LIMIT = 500;
+export const MAX_DRILL_THROUGH_COLUMNS = 50;
+
+/**
+ * What a reader gets from a cell, mark or KPI value (drill-through): the detail rows in the
+ * chosen columns, or another report filtered to the clicked context.
+ */
+export const DrillThroughSchema = z.union([
+  z.strictObject({
+    columns: z.array(FieldId).min(1).max(MAX_DRILL_THROUGH_COLUMNS),
+    /** Absent: DEFAULT_DRILL_THROUGH_LIMIT. */
+    limit: Limit.optional(),
+  }),
+  z.strictObject({ report: z.uuid().toLowerCase() }),
+]);
+export type DrillThrough = z.infer<typeof DrillThroughSchema>;
+
+/** Context passed to a target report in its URL (drill-through D5). */
+export const ThroughParamSchema = z.object({
+  /** The report the reader came from. */
+  from: z.string().max(64),
+  filters: z.array(FilterSchema).max(MAX_QUERY_FILTERS),
+});
+export type ThroughParam = z.infer<typeof ThroughParamSchema>;
+
 const BlockBase = {
   ...ContentBase,
   filters: z.array(FilterSchema).max(MAX_BLOCK_FILTERS).default([]),
   sort: z.array(SortSchema).max(MAX_BLOCK_FIELDS).default([]),
+  /** Off when absent (drill-through). */
+  drillThrough: DrillThroughSchema.optional(),
 };
 
 export const MIN_COLUMN_WIDTH = 40;
@@ -515,6 +544,7 @@ export function writeFeaturesUsed(definition: unknown): string[] {
     ...(usesIgnoreCase ? ["caseInsensitiveFilters"] : []),
     ...(blocks.some(usesValueFormats) ? ["valueFormats"] : []),
     ...(blocks.some((b) => record(b)?.type === "kpi") ? ["kpiTiles"] : []),
+    ...(blocks.some((b) => record(b)?.drillThrough !== undefined) ? ["drillThrough"] : []),
   ];
 }
 

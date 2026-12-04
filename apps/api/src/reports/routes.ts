@@ -16,6 +16,7 @@ import {
   DuplicateReportRequestSchema,
   defaultChartConfig,
   defaultDefinition,
+  isDataBlock,
   type ModelDefinition,
   MoveReportRequestSchema,
   type ReportDefinition,
@@ -251,6 +252,15 @@ export async function checkAgainstModel(
   }
   const problems = [
     ...reportProblems(def, model, kinds),
+    // Drill-through can't send readers back to the report they're in.
+    ...def.blocks.flatMap((b): ReportProblem[] =>
+      isDataBlock(b) &&
+      b.drillThrough &&
+      "report" in b.drillThrough &&
+      b.drillThrough.report === reportId
+        ? [{ blockId: b.id, code: "drill_through", message: "Drill-through can't open its own report" }]
+        : [],
+    ),
     ...calculationChangeProblems(previous, def, model, kinds),
     ...(await imageProblems(tx, reportId, def)),
   ];
