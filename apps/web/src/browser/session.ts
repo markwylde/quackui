@@ -1,6 +1,7 @@
 import {
   ChangePasswordRequestSchema,
   CreateUserRequestSchema,
+  DeleteUserRequestSchema,
   ForgotPasswordRequestSchema,
   LoginRequestSchema,
   OidcLinkRequestSchema,
@@ -15,8 +16,10 @@ import { z } from "zod";
 import { ME_KEY, useMe } from "@/auth";
 import { ApiError, api, ssoStartUrl } from "@/lib/api";
 import { tokensKey, USERS_KEY, userTokensKey } from "@/lib/keys";
+import { deletionDetail } from "@/lib/user-deletion";
 import { commandBinding, commandsFor, restrictCommands } from "./binding";
 import { available, CommandError, noInput, unavailable } from "./commands";
+import { askToDelete } from "./decisions";
 import { getBrowserWorkspace } from "./workspace";
 
 export function safeNext(next: string | null): string {
@@ -289,6 +292,50 @@ define(
   { userId, password: "example-password" },
   ({ qc }, input) =>
     updateUsers(qc, () => credentials(() => api.resetPassword(input.userId, input.password))),
+  admin,
+);
+
+define(
+  "users.deletion",
+  z.strictObject({ userId: z.uuid() }),
+  "Read what a user owns before deleting them",
+  "Counts of reports, folders, schedules, API tokens and share links",
+  "Reads user administration",
+  { userId },
+  (_ctx, input) => api.userDeletion(input.userId),
+  admin,
+);
+define(
+  "users.delete",
+  z.strictObject({ userId: z.uuid(), content: DeleteUserRequestSchema }),
+  "Delete a user",
+  "Pending decision",
+  "Deletes the account after confirmation; their reports and schedules go to transferTo or are deleted",
+  { userId, content: { content: "transfer", transferTo: userId } },
+  async ({ qc }, input) => {
+    const [summary, users] = await Promise.all([api.userDeletion(input.userId), api.listUsers()]);
+    const target = users.find((u) => u.id === input.userId);
+    const to =
+      input.content.content === "transfer"
+        ? (users.find((u) => u.id === (input.content as { transferTo: string }).transferTo)
+            ?.displayName ?? "the chosen user")
+        : null;
+    const workspace = getBrowserWorkspace();
+    if (!workspace) throw new CommandError("context_unavailable", "The workspace ended.");
+    return workspace.decisions.run(async (prompt) => {
+      const choice = await askToDelete(
+        prompt,
+        `user:${input.userId}`,
+        `Delete ${target?.displayName ?? "this user"}?`,
+        deletionDetail(summary, to),
+        "Delete user",
+      );
+      if (choice === "cancel") return { deleted: false };
+      await api.deleteUser(input.userId, input.content);
+      await qc.invalidateQueries({ queryKey: USERS_KEY });
+      return { deleted: true };
+    });
+  },
   admin,
 );
 

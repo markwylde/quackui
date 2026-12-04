@@ -663,6 +663,27 @@ export class RunService {
     );
   }
 
+  /**
+   * Requests a cancel of each run in the caller's transaction (user deletion): queued ones are
+   * cancelled now, running ones stop at their next check. Call `abortRuns` after commit.
+   */
+  async cancelIn(tx: SQL, runIds: string[], message: string): Promise<void> {
+    for (const runId of [...runIds].sort()) {
+      await lockScheduleOf(tx, runId);
+      const [row]: { status: string }[] = await tx`
+        UPDATE report_runs SET
+          cancel_requested_at = coalesce(cancel_requested_at, now()),
+          status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
+          finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END,
+          duration_ms = CASE WHEN status = 'queued' THEN 0 ELSE duration_ms END
+        WHERE id = ${runId} AND status IN ('queued', 'running')
+        RETURNING status`;
+      if (!row) continue;
+      if (row.status === "cancelled") await afterRun(tx, this.boss, runId);
+      await tx`INSERT INTO run_logs (run_id, level, message) VALUES (${runId}, 'warn', ${message})`;
+    }
+  }
+
   /** Aborts runs in this process (report deletion). */
   abortRuns(ids: string[]) {
     for (const id of ids) this.active.get(id)?.abort("cancel");

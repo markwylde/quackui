@@ -59,7 +59,7 @@ Before deleting the row:
 - Then write `user.delete` (target name "Deleted user", details: content choice, recipient id and name, counts) and delete the row.
 
 ### D8. Web
-The Users preview gains **Delete user** (danger), disabled with a reason for your own account. It opens a dialog that loads the summary, shows the counts, offers "Transfer to" (a select of other active editors and admins, preselected to the current admin) or "Delete them", shows server errors inline, and has a destructive confirm button. On success the list is invalidated and the selection cleared. Browser commands `users.deletion` (summary) and `users.delete` (`{ id, content, transferTo? }`, same confirmation via `askToDelete`).
+The Users preview gains **Delete user** (danger), disabled with a reason for your own account. It opens a dialog that loads the summary, shows the counts, offers "Transfer to" (a select of other active editors and admins, preselected to the current admin) or "Delete them", shows server errors inline, and has a destructive confirm button. On success the list is invalidated, so the user leaves it. Browser commands `users.deletion` (summary) and `users.delete` (`{ id, content, transferTo? }`, same confirmation via `askToDelete`).
 
 ## Risks / Trade-offs
 
