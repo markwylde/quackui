@@ -149,6 +149,13 @@ describe("types", () => {
       ['nullif([d:brand], "")', "text"],
       ["is_null([d:brand])", "boolean"],
       ['if(is_null([d:brand]), "none")', "text"],
+      ['date_trunc("month", [d:launched])', "date"],
+      ['date_add([d:launched], -3, "quarter")', "date"],
+      ['date_add([d:day], [d:price], "day")', "date"],
+      ["weekday([d:day]) + iso_week([d:day]) + iso_year([d:day])", "number"],
+      ['replace([d:brand], "u", "o")', "text"],
+      ["left([d:brand], 2)", "text"],
+      ["right([d:brand], [d:price])", "text"],
     ];
     for (const [f, kind] of cases) expect(ok(analyse(f, "dimension")).kind).toBe(kind as never);
   });
@@ -162,6 +169,30 @@ describe("types", () => {
     expect(err(analyse("substring([d:brand], 0)", "dimension")).message).toContain("1 or more");
     expect(err(analyse("substring([d:brand], 1, -1)", "dimension")).message).toContain("0 or more");
     expect(err(analyse("abs()", "dimension")).message).toBe("abs() takes 1 argument");
+    for (const bad of ['"hour"', '"Month"', "null", "[d:brand]"]) {
+      const e = err(analyse(`date_trunc(${bad}, [d:launched])`, "dimension"));
+      expect(e.message).toContain('"week", "month", "quarter", "year"');
+      expect(e.start).toBe("date_trunc(".length);
+    }
+    expect(err(analyse('date_add([d:launched], 1, "days")', "dimension")).message).toContain(
+      '"day", "week"',
+    );
+    const frac = err(analyse('date_add([d:launched], 1.5, "day")', "dimension"));
+    expect(frac.message).toContain("whole number");
+    expect(frac.start).toBe("date_add([d:launched], ".length);
+    expect(err(analyse('date_add([d:launched], 100001, "day")', "dimension")).message).toContain(
+      "-100,000 to 100,000",
+    );
+    expect(ok(analyse('date_add([d:launched], -100000, "day")', "dimension")).kind).toBe("date");
+    expect(err(analyse('date_trunc("month", [d:brand])', "dimension")).message).toContain(
+      "a date here",
+    );
+    expect(err(analyse("left([d:brand], -1)", "dimension")).message).toContain("0 or more");
+    expect(err(analyse("right([d:brand], 1.5)", "dimension")).message).toContain("whole number");
+    expect(err(analyse('replace([d:brand], "u")', "dimension")).message).toBe(
+      "replace() takes 3 arguments",
+    );
+    expect(err(analyse("weekday([d:brand])", "dimension")).message).toContain("a date here");
   });
 });
 
