@@ -14,6 +14,7 @@ export {
   isValidDate,
   type Kind,
   type Leaf,
+  MAX_DATE_ADD,
   type Role,
 } from "./check.ts";
 export {

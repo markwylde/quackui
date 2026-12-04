@@ -98,6 +98,26 @@ describe("calculation editor", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  test("offers the date and text functions in the function list", async () => {
+    const user = userEvent.setup();
+    editor();
+    const list = screen.getByLabelText("Insert a function") as HTMLSelectElement;
+    const names = [...list.options].map((o) => o.value);
+    for (const f of [
+      "date_trunc",
+      "date_add",
+      "weekday",
+      "iso_week",
+      "iso_year",
+      "replace",
+      "left",
+      "right",
+    ])
+      expect(names).toContain(f);
+    await user.selectOptions(list, "date_trunc");
+    expect((screen.getByLabelText("Formula") as HTMLTextAreaElement).value).toBe("date_trunc(");
+  });
+
   test("read-only shows the formula with labels and no way to save", () => {
     editor({ scope: "model", initial: model.calculations?.[0], readOnly: true });
     expect((screen.getByLabelText("Formula") as HTMLTextAreaElement).value).toBe(

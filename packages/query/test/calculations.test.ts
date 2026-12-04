@@ -145,6 +145,141 @@ describe("dimension calculations", () => {
   });
 });
 
+describe("date and text functions", () => {
+  /** Evaluates each formula as a dimension on product A, whose price is 10. */
+  const evalA = async (formulas: string[]) => {
+    const f = await edgeModel();
+    const calcs = formulas.map((formula, i) =>
+      rc(`f${i}`, "dimension", `if([d:pname] = "A", ${formula})`),
+    );
+    const r = await query(f, {
+      dimensions: calcs.map((c) => c.id),
+      calculations: calcs,
+      filters: [{ field: "d:pname", op: "eq", values: ["A"] }],
+    });
+    return r;
+  };
+  const iso = (v: unknown) =>
+    v instanceof Date ? v.toISOString().slice(0, 10) : v === null ? null : String(v);
+
+  test("date_trunc gives period starts", async () => {
+    const r = await evalA([
+      'date_trunc("week", date("2026-03-01"))',
+      'date_trunc("month", date("2026-03-18"))',
+      'date_trunc("quarter", date("2026-05-02"))',
+      'date_trunc("year", date("2026-05-02"))',
+      'date_trunc("week", date("2027-01-01"))',
+      'date_trunc("month", nullif(date("2026-01-01"), date("2026-01-01")))',
+    ]);
+    expect(r.rows[0]?.map(iso)).toEqual([
+      "2026-02-23",
+      "2026-03-01",
+      "2026-04-01",
+      "2026-01-01",
+      "2026-12-28",
+      null,
+    ]);
+    expect(r.compiled.columns.map((c) => c.kind)).toEqual(Array(6).fill("date"));
+    // Units pick the SQL shape; they are never parameters.
+    expect(r.compiled.params).not.toContain("week");
+  });
+
+  test("date_add clamps month ends and guards counts", async () => {
+    const r = await evalA([
+      'date_add(date("2026-01-31"), 1, "month")',
+      'date_add(date("2024-02-29"), -1, "year")',
+      'date_add(date("2026-03-01"), -2, "week")',
+      'date_add(date("2026-11-30"), 1, "quarter")',
+      'date_add(date("2026-12-30"), 3, "day")',
+      // Price 10: 10 / 4 isn't whole, and 10 * 100000 years is out of range.
+      'date_add(date("2026-01-01"), row([m:price]) / 4, "day")',
+      'date_add(date("2026-01-01"), row([m:price]) * 100000, "year")',
+      'date_add(date("2026-01-01"), row([m:price]) * 100, "year")',
+      'date_add(nullif(date("2026-01-01"), date("2026-01-01")), 1, "day")',
+    ]);
+    expect(r.rows[0]?.map(iso)).toEqual([
+      "2026-02-28",
+      "2023-02-28",
+      "2026-02-15",
+      "2027-02-28",
+      "2027-01-02",
+      null,
+      null,
+      "3026-01-01",
+      null,
+    ]);
+    expect(r.compiled.params).not.toContain("month");
+  });
+
+  test("a bare null where a date goes is empty, not a query error", async () => {
+    const r = await evalA([
+      'date_trunc("month", null)',
+      'date_add(null, 1, "month")',
+      'date_add(null, 1, "day")',
+      "weekday(null)",
+      "iso_week(null)",
+      "iso_year(null)",
+      "year(null)",
+      "days_between(null, null)",
+    ]);
+    expect(r.rows).toEqual([Array(8).fill(null)]);
+    expect(r.compiled.columns.map((c) => c.kind)).toEqual([
+      "date",
+      "date",
+      "date",
+      ...Array(5).fill("number"),
+    ]);
+  });
+
+  test("weekday and ISO week", async () => {
+    const r = await evalA([
+      'weekday(date("2026-03-01"))',
+      'weekday(date("2026-03-02"))',
+      'iso_week(date("2027-01-01"))',
+      'iso_year(date("2027-01-01"))',
+      'iso_week(date("2026-01-01"))',
+    ]);
+    expect(r.rows).toEqual([[7, 1, 53, 2026, 1]]);
+  });
+
+  test("replace, left and right", async () => {
+    const r = await evalA([
+      'replace("Duck duck", "uck", "ove")',
+      'replace("Duck", "", "x")',
+      'replace("Duck", nullif("u", "u"), "x")',
+      'replace("Duck", "", nullif("x", "x"))',
+      'left("Duck", 2)',
+      'right("Duck", 3)',
+      'right("Duck", 9)',
+      'left("Duck", 0)',
+      'left("Duck", row([m:price]) - 15)',
+      'left("Duck", row([m:price]) / 4)',
+      'right("Duck", row([m:price]) * 1e300)',
+      'substring("Duck", 2, row([m:price]) * 1e300)',
+      'substring("Duck", row([m:price]) * 1e300)',
+      'left("Dück", 2)',
+    ]);
+    expect(r.rows).toEqual([
+      [
+        "Dove dove",
+        "Duck",
+        null,
+        null,
+        "Du",
+        "uck",
+        "Duck",
+        "",
+        null,
+        null,
+        "Duck",
+        "uck",
+        "",
+        "Dü",
+      ],
+    ]);
+  });
+});
+
 /** The edge fixture, whose catalog types make `row()` and kinds checkable. */
 const edgeFixture = (f: Fixture) => f;
 
