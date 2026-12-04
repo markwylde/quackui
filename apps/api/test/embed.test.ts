@@ -8,7 +8,7 @@ import { embedViewer } from "../src/access/index.ts";
 import { modelSnapshot, rowAccessFor } from "../src/access/rows.ts";
 import { TOKEN_ROUTES } from "../src/auth/token-scopes.ts";
 import { SecretBox } from "../src/delivery/secrets.ts";
-import { createApp } from "../src/embed/apps.ts";
+import { createApp, rotateApp } from "../src/embed/apps.ts";
 import { VIEWS_PER_ADDRESS } from "../src/embed/routes.ts";
 import {
   checkClaims,
@@ -17,6 +17,7 @@ import {
   resolveAttributes,
   signatureValid,
 } from "../src/embed/token.ts";
+import { Limiter } from "../src/query/service.ts";
 import { CANT_SHOW } from "../src/share/view.ts";
 import { WRITE } from "./delivery-fixture.ts";
 import { everyoneId, reviewAll, type SourcesApp, startSourcesApp } from "./fixtures.ts";
@@ -390,6 +391,35 @@ describe.skipIf(!hasDb)("embedding", () => {
     }
   });
 
+  test("without a secret key, secrets can't be rotated either: 409", async () => {
+    const a = await newApp();
+    try {
+      await rotateApp(app.sql, new SecretBox(null), a.id, async () => {});
+      throw new Error("rotated");
+    } catch (err) {
+      expect([(err as Any).status, (err as Any).code]).toEqual([409, "secret_key_missing"]);
+    }
+  });
+
+  test("at most 100 apps; names are unique on rename too", async () => {
+    const a = await newApp({ name: "Unique one" });
+    const b = await newApp();
+    const taken = await call("PATCH", `/api/embed/apps/${b.id}`, admin(), { name: "UNIQUE ONE" });
+    expect([taken.status, taken.body.error.code]).toEqual([409, "embed_app_name_taken"]);
+    const [{ n }] = await app.sql`SELECT count(*)::int AS n FROM embed_apps`;
+    await app.sql`INSERT INTO embed_apps (name, origins, secret_sealed)
+      SELECT 'filler ' || i, '["https://a.example"]'::jsonb, 'v1:x'
+      FROM generate_series(1, ${100 - n}) i`;
+    const full = await call("POST", "/api/embed/apps", admin(), {
+      name: "One more",
+      origins: ["https://a.example"],
+      groupIds: [hr],
+    });
+    expect([full.status, full.body.error.code]).toEqual([409, "embed_app_limit"]);
+    await app.sql`DELETE FROM embed_apps WHERE name LIKE 'filler %'`;
+    await ok(call("DELETE", `/api/embed/apps/${a.id}`, admin()));
+  });
+
   test("a token shows the report with the rows its attributes allow", async () => {
     const a = await newApp();
     const shown = await view(a.id, token(a));
@@ -402,7 +432,9 @@ describe.skipIf(!hasDb)("embedding", () => {
     expect(rows(dev.body)).toEqual(["Dev"]);
     const none = await view(a.id, token(a, { attributes: undefined }));
     expect([none.body.rowScope, rows(none.body)]).toEqual(["none", []]);
+    await view(a.id, token(a), "198.51.100.7");
     const entry = (await audits("embed.view")).at(-1);
+    expect(entry.ip).toBe("198.51.100.7");
     expect(entry.actor_kind).not.toBe("user");
     expect(entry.actor_id).toBeNull();
     expect(JSON.parse(entry.details)).toMatchObject({
@@ -573,6 +605,51 @@ describe.skipIf(!hasDb)("embedding", () => {
     const rotated = await during(() => call("POST", `/api/embed/apps/${a.id}/rotate`, admin()));
     expect([rotated.status, rotated.body.error.code]).toEqual([401, "embed_token_invalid"]);
     expect((await audits("embed.view")).filter((e) => e.target_id === a.id)).toEqual([]);
+  });
+
+  test("an app deleted during a view releases nothing", async () => {
+    const a = await newApp();
+    const real = app.exports.fromShare.bind(app.exports);
+    app.exports.fromShare = async (...args) => {
+      const out = await real(...args);
+      await call("DELETE", `/api/embed/apps/${a.id}`, admin());
+      return out;
+    };
+    try {
+      const r = await view(a.id, token(a));
+      expect([r.status, r.body.error.code]).toEqual([401, "embed_token_invalid"]);
+    } finally {
+      app.exports.fromShare = real;
+    }
+  });
+
+  test("a full embed pool says busy, while share views keep their own", async () => {
+    const a = await newApp();
+    const acquire = app.exports.embeds.acquire.bind(app.exports.embeds);
+    const full = new Limiter(0, 0);
+    app.exports.embeds.acquire = (...args) => full.acquire(...args);
+    try {
+      const r = await view(a.id, token(a));
+      expect([r.status, r.body.error.code]).toEqual([503, "embed_busy"]);
+      expect(r.res.headers.get("retry-after")).toBe("10");
+      expect(app.exports.shares.running).toBe(0);
+    } finally {
+      app.exports.embeds.acquire = acquire;
+    }
+    expect((await view(a.id, token(a))).status).toBe(200);
+  });
+
+  test("renaming an attribute breaks tokens that use the old name", async () => {
+    const a = await newApp();
+    await ok(call("PATCH", `/api/attributes/${attribute}`, admin(), { name: "Squad" }));
+    try {
+      const old = await view(a.id, token(a));
+      expect([old.status, old.body.error.code]).toEqual([401, "embed_token_invalid"]);
+      const renamed = await view(a.id, token(a, { attributes: { Squad: ["Ops"] } }));
+      expect(rows(renamed.body)).toEqual(["Ops"]);
+    } finally {
+      await ok(call("PATCH", `/api/attributes/${attribute}`, admin(), { name: "Team" }));
+    }
   });
 
   test("views are limited per app and address", async () => {

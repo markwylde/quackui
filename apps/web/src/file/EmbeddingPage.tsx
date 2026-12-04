@@ -190,7 +190,15 @@ function AppPreview({ app: a }: { app: EmbedApp }) {
       </PreviewSection>
       {editing && <AppDialog app={a} onClose={() => setEditing(false)} />}
       {secret !== null && (
-        <SecretDialog app={a} secret={secret} rotated onClose={() => setSecret(null)} />
+        <SecretDialog
+          app={a}
+          secret={secret}
+          rotated
+          onClose={() => {
+            setSecret(null);
+            rotate.reset();
+          }}
+        />
       )}
     </>
   );

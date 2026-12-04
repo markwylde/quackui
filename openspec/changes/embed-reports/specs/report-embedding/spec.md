@@ -162,7 +162,7 @@ An embedded view SHALL carry the same content as a share link view: the report's
 - **THEN** that block says it can't be shown and the others show data
 
 ### Requirement: Release of an embedded view
-Before a computed view is returned, the app, its secret and its groups, and that the principal can still view the report, SHALL be checked again, and the report's revision and the principal's access compared with those the view was computed from. If the token no longer works the answer SHALL be its 401 or 404; if the report or access changed the answer SHALL be 503 with `Retry-After` and no data. The check, the audit entry and the app's last-use time SHALL be one transaction.
+Before a computed view is returned, the app, its secret and its groups, and that the principal can still view the report, SHALL be checked again, and the report's revision and the principal's access compared with those the view was computed from. If the token no longer works the answer SHALL be its 401 or 404; if the report or access changed the answer SHALL be 503 with `Retry-After` and no data. The check and the audit entry SHALL be one transaction. The app's last-use time SHALL be written after it, at most once a minute, and a failure to write it SHALL NOT fail the view.
 
 #### Scenario: Rotated during a view
 - **WHEN** an app's secret is rotated or the app deleted while a view's queries run
