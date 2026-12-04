@@ -378,25 +378,25 @@ describe("drill-through commands", () => {
   });
 });
 
-describe("drill-through properties", () => {
-  function Harness({ initial }: { initial: DataBlock }) {
-    const [block, set] = useState(initial);
-    return (
-      <>
-        <DrillThroughProperties
-          block={block}
-          reportId={REPORT}
-          modelId={MODEL}
-          model={definition}
-          fields={reportFieldIndex(definition, { calculations: [] })}
-          label={(id) => LABEL[id] ?? id}
-          set={set}
-        />
-        <output data-testid="setting">{JSON.stringify(block.drillThrough ?? null)}</output>
-      </>
-    );
-  }
+function Harness({ initial }: { initial: DataBlock }) {
+  const [block, set] = useState(initial);
+  return (
+    <>
+      <DrillThroughProperties
+        block={block}
+        reportId={REPORT}
+        modelId={MODEL}
+        model={definition}
+        fields={reportFieldIndex(definition, { calculations: [] })}
+        label={(id) => LABEL[id] ?? id}
+        set={set}
+      />
+      <output data-testid="setting">{JSON.stringify(block.drillThrough ?? null)}</output>
+    </>
+  );
+}
 
+describe("drill-through properties", () => {
   test("Off, Show rows with default columns and limit, and Open report on other reports", async () => {
     api(editor, { filters: [], blocks: [tableBlock()] });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -37,4 +37,4 @@
 
 ## 6. End to end
 
-- [ ] 6.1 Playwright: author turns on Show rows, reader opens rows from a table cell; Open report applies filters; screenshots light and dark
+- [x] 6.1 Playwright: author turns on Show rows, reader opens rows from a table cell; Open report applies filters; screenshots light and dark
