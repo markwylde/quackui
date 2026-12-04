@@ -13,6 +13,7 @@ import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
 import { USERS_KEY, userTokensKey } from "@/lib/keys";
+import { deletionDetail } from "@/lib/user-deletion";
 import { useShell } from "@/shell/context";
 import {
   Cell,
@@ -128,6 +129,10 @@ export function UsersPage() {
             user={current}
             isYou={current.id === shell.user.id}
             lastAdmin={current.role === "admin" && !current.disabled && activeAdmins <= 1}
+            recipients={(users.data ?? []).filter(
+              (u) => u.id !== current.id && !u.disabled && u.role !== "viewer",
+            )}
+            me={shell.user.id}
           />
         ) : (
           <PreviewEmpty>Select a user to change their role or reset their password.</PreviewEmpty>
@@ -162,13 +167,17 @@ function UserPreview({
   user,
   isYou,
   lastAdmin,
+  recipients,
+  me,
 }: {
   user: User;
   isYou: boolean;
   lastAdmin: boolean;
+  recipients: User[];
+  me: string;
 }) {
   const qc = useQueryClient();
-  const [dialog, setDialog] = useState<"role" | "reset" | null>(null);
+  const [dialog, setDialog] = useState<"role" | "reset" | "delete" | null>(null);
   const toggle = useMutation({
     mutationFn: () => api.updateUser(user.id, { disabled: !user.disabled }),
     onSuccess: async () => {
@@ -242,6 +251,16 @@ function UserPreview({
         >
           {user.disabled ? "Enable" : "Disable"}
         </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="text-bad"
+          aria-disabled={isYou || undefined}
+          title={isYou ? "You can’t delete your own account. Ask another admin." : undefined}
+          onClick={() => !isYou && setDialog("delete")}
+        >
+          Delete user
+        </Button>
       </PreviewActions>
       {toggle.error && <Alert>{message(toggle.error)}</Alert>}
       <PreviewSection title="Details">
@@ -262,6 +281,14 @@ function UserPreview({
         user={dialog === "reset" ? user : null}
         onClose={() => setDialog(null)}
       />
+      {dialog === "delete" && (
+        <DeleteUserDialog
+          user={user}
+          recipients={recipients}
+          me={me}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </>
   );
 }
@@ -459,6 +486,129 @@ function ResetPasswordDialog({ user, onClose }: { user: User | null; onClose: ()
           </Button>
           <Button type="submit" disabled={reset.isPending}>
             Reset password
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}
+
+function DeleteUserDialog({
+  user,
+  recipients,
+  me,
+  onClose,
+}: {
+  user: User;
+  recipients: User[];
+  me: string;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const summary = useQuery({
+    queryKey: [...USERS_KEY, user.id, "deletion"],
+    queryFn: () => api.userDeletion(user.id),
+  });
+  const [content, setContent] = useState<"transfer" | "delete">(
+    recipients.length ? "transfer" : "delete",
+  );
+  const [to, setTo] = useState(
+    () => (recipients.find((r) => r.id === me) ?? recipients[0])?.id ?? "",
+  );
+  const recipient = recipients.find((r) => r.id === to) ?? null;
+  const transfer = content === "transfer";
+  const remove = useMutation({
+    mutationFn: () =>
+      api.deleteUser(
+        user.id,
+        transfer ? { content: "transfer", transferTo: to } : { content: "delete" },
+      ),
+    onSuccess: async () => {
+      // Their own queries would only 404 now; drop them before the list refreshes.
+      onClose();
+      qc.removeQueries({ queryKey: [...USERS_KEY, user.id] });
+      await qc.invalidateQueries({ queryKey: USERS_KEY });
+    },
+  });
+  const ready = summary.data && (!transfer || recipient);
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title={`Delete ${user.displayName}?`}
+      description={user.email}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready) remove.mutate();
+        }}
+        className="flex flex-col gap-3.5"
+      >
+        {remove.error && <Alert>{message(remove.error)}</Alert>}
+        {summary.error && <Alert>{message(summary.error)}</Alert>}
+        {summary.data && (
+          <PreviewSection title="They own">
+            <PreviewRow k="Reports" v={String(summary.data.reports)} />
+            <PreviewRow k="Folders" v={String(summary.data.folders)} />
+            <PreviewRow k="Schedules" v={String(summary.data.schedules)} />
+            <PreviewRow k="API tokens" v={String(summary.data.apiTokens)} />
+            <PreviewRow k="Share links" v={String(summary.data.shareLinks)} />
+          </PreviewSection>
+        )}
+        <fieldset className="flex flex-col gap-1.5 text-[13px]">
+          <legend className="mb-1 text-xs font-medium text-fg-2">
+            Their reports and schedules
+          </legend>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="delete-content"
+              checked={transfer}
+              disabled={recipients.length === 0}
+              onChange={() => setContent("transfer")}
+              className="size-3.5 accent-[var(--color-ink)]"
+            />
+            Transfer to another editor or admin
+          </label>
+          {transfer && (
+            <div className="pl-5">
+              <Select
+                id="delete-recipient"
+                aria-label="Transfer to"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              >
+                {recipients.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.displayName} ({r.email})
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="delete-content"
+              checked={!transfer}
+              onChange={() => setContent("delete")}
+              className="size-3.5 accent-[var(--color-ink)]"
+            />
+            Delete them
+          </label>
+        </fieldset>
+        {summary.data && (
+          <p className="text-xs text-fg-2">
+            {deletionDetail(summary.data, transfer ? (recipient?.displayName ?? null) : null)}
+          </p>
+        )}
+        <DialogActions>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="danger" disabled={!ready || remove.isPending}>
+            {remove.isPending ? "Deleting…" : "Delete user"}
           </Button>
         </DialogActions>
       </form>

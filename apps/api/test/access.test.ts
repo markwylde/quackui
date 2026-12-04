@@ -1118,6 +1118,8 @@ describe.skipIf(!hasDb)("access control", () => {
         role: "admin",
         body: { password: "password-123" },
       },
+      "DELETE /api/users/:id": { kind: "item", role: "admin", body: { content: "delete" } },
+      "GET /api/users/:id/deletion": { kind: "item", role: "admin" },
       "GET /api/users/:id/tokens": { kind: "item", role: "admin" },
       "DELETE /api/users/:id/tokens/:tokenId": { kind: "item", role: "admin" },
       "GET /api/tokens": { kind: "open" },

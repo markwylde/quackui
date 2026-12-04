@@ -55,6 +55,7 @@ describe("token routes table", () => {
     expect(refusing.sort()).toEqual([
       "DELETE /api/share-links/:id",
       "DELETE /api/tokens/:id",
+      "DELETE /api/users/:id",
       "DELETE /api/users/:id/tokens/:tokenId",
       "GET /api/audit",
       "GET /api/audit/settings",
@@ -62,6 +63,7 @@ describe("token routes table", () => {
       "GET /api/share-links",
       "GET /api/share-settings",
       "GET /api/tokens",
+      "GET /api/users/:id/deletion",
       "GET /api/users/:id/tokens",
       "PATCH /api/users/:id",
       "POST /api/audit/export",

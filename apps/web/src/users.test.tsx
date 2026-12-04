@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { User } from "@quackui/shared";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { browserCommands } from "./browser/commands";
 import { admin, healthReady, mockApi, renderApp, viewer } from "./test/utils";
 
 afterEach(() => cleanup());
@@ -126,5 +127,116 @@ describe("File › Users", () => {
     expect(calls.find((c) => c.path.endsWith("/password"))?.body).toEqual({
       password: "temporary-one",
     });
+  });
+});
+
+const editor: User = {
+  ...viewer,
+  id: "00000000-0000-4000-8000-000000000004",
+  email: "ed@x.io",
+  displayName: "Eddie Editor",
+  role: "editor",
+};
+const summary = { reports: 2, folders: 1, schedules: 3, apiTokens: 1, shareLinks: 0 };
+
+describe("Deleting users", () => {
+  const setup = (onDelete?: () => { status?: number; body?: unknown }) => {
+    let users = [admin, editor, viewer];
+    const calls = mockApi({
+      "GET /api/auth/me": { body: { user: admin } },
+      "GET /api/health": healthReady,
+      "GET /api/users": () => ({ body: { users } }),
+      [`GET /api/users/${viewer.id}/tokens`]: { body: { tokens: [] } },
+      [`GET /api/users/${viewer.id}/attributes`]: { body: { attributes: [] } },
+      [`GET /api/users/${viewer.id}/deletion`]: { body: summary },
+      [`DELETE /api/users/${viewer.id}`]: () => {
+        const r = onDelete?.() ?? { status: 204 };
+        if ((r.status ?? 200) < 400) users = users.filter((u) => u.id !== viewer.id);
+        return r;
+      },
+    });
+    return calls;
+  };
+
+  test("transfer to the chosen editor; the user leaves the list", async () => {
+    const calls = setup();
+    renderApp(`/admin/users?selected=${viewer.id}`);
+    await screen.findByRole("row", { name: /^Administrator/ });
+    const user = userEvent.setup();
+    await user.click(await within(preview()).findByRole("button", { name: "Delete user" }));
+    const dialog = await screen.findByRole("dialog", { name: `Delete ${viewer.displayName}?` });
+    expect(await within(dialog).findByText(/2 reports and 1 folder/)).toBeTruthy();
+    const pick = within(dialog).getByLabelText("Transfer to") as HTMLSelectElement;
+    // Only active editors and admins other than the user; you by default.
+    expect([...pick.options].map((o) => o.value)).toEqual([admin.id, editor.id]);
+    expect(pick.value).toBe(admin.id);
+    fireEvent.change(pick, { target: { value: editor.id } });
+    expect(dialog.textContent).toContain("go to Eddie Editor");
+    await user.click(within(dialog).getByRole("button", { name: "Delete user" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.find((c) => c.method === "DELETE")?.body).toEqual({
+      content: "transfer",
+      transferTo: editor.id,
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("row", { name: new RegExp(`^${viewer.displayName}`) })).toBeNull(),
+    );
+  });
+
+  test("delete their content instead; a refusal shows in the dialog", async () => {
+    const calls = setup(() => ({
+      status: 409,
+      body: { error: { code: "conflict", message: "QuackUI needs at least one active admin" } },
+    }));
+    renderApp(`/admin/users?selected=${viewer.id}`);
+    await screen.findByRole("row", { name: /^Administrator/ });
+    const user = userEvent.setup();
+    await user.click(await within(preview()).findByRole("button", { name: "Delete user" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText(/2 reports/);
+    await user.click(within(dialog).getByLabelText("Delete them"));
+    expect(within(dialog).queryByLabelText("Transfer to")).toBeNull();
+    expect(dialog.textContent).toContain("are deleted");
+    await user.click(within(dialog).getByRole("button", { name: "Delete user" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain(
+      "at least one active admin",
+    );
+    expect(calls.find((c) => c.method === "DELETE")?.body).toEqual({ content: "delete" });
+  });
+
+  test("you can't delete your own account", async () => {
+    const calls = setup();
+    renderApp(`/admin/users?selected=${admin.id}`);
+    await screen.findByRole("row", { name: /^Administrator/ });
+    const del = await within(preview()).findByRole("button", { name: "Delete user" });
+    expect(del.getAttribute("aria-disabled")).toBe("true");
+    expect(del.getAttribute("title")).toContain("your own account");
+    await userEvent.click(del);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  test("commands read the summary and delete after the same confirmation", async () => {
+    const calls = setup();
+    renderApp("/admin/users");
+    await screen.findByRole("row", { name: /^Administrator/ });
+    const { invoke } = browserCommands.facade;
+    expect(await invoke("users.deletion", { userId: viewer.id })).toEqual({
+      ok: true,
+      value: summary,
+    });
+    const decide = async (content: unknown, button: string) => {
+      const r = await invoke("users.delete", { userId: viewer.id, content });
+      expect(r).toMatchObject({ ok: true, value: { state: "pending" } });
+      const d = await screen.findByRole("dialog");
+      if (button !== "Cancel") expect(d.textContent).toContain("Eddie Editor");
+      await userEvent.click(within(d).getByRole("button", { name: button }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    const transfer = { content: "transfer", transferTo: editor.id };
+    await decide(transfer, "Cancel");
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    await decide(transfer, "Delete user");
+    await waitFor(() => expect(calls.find((c) => c.method === "DELETE")?.body).toEqual(transfer));
   });
 });
