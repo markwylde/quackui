@@ -9,6 +9,7 @@ import {
   maskResults,
   pivot,
   type TabSections,
+  type ThroughPoint,
   tableFields,
 } from "@quackui/report";
 import {
@@ -26,18 +27,20 @@ import {
   type TableColumn,
 } from "@quackui/shared";
 import { AlertTriangle, Loader2, RotateCw } from "lucide-react";
-import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { timeAgo } from "@/lib/format";
 import { type BlockLoad, useBlockLoads } from "./blockViews";
 import { CrosstabView } from "./CrosstabView";
+import { ContextMenu, type MenuState } from "./canvas/ContextMenu";
 import { Chart } from "./charts/Chart";
 import type { ChartSlotMemory } from "./charts/chartPalette";
 import { TemplateChart } from "./charts/TemplateChart";
 import { KpiView } from "./KpiView";
 import { describeError, type SpecName } from "./results";
 import { type DrillHandler, TableView } from "./TableView";
+import { type ThroughHandler, useThroughHandler } from "./through";
 
 /** A block type's name, as menus and headings show it. */
 export const BLOCK_TYPE_LABEL: Record<BlockType, string> = {
@@ -163,6 +166,16 @@ export function BlockLoadView({
     return part?.main ? { ...part, main: part.main } : null;
   }, [main, rowTotals, colTotals, grand, comparison, sections, block.id, value]);
   const scale = useMemo(() => sections?.scale(block.id), [sections, block.id]);
+  const through = useThroughHandler({
+    block,
+    drill,
+    main: mode === "viewer" ? blockResults?.main : undefined,
+    section:
+      sectionField !== undefined && section?.value !== undefined
+        ? { field: sectionField, value: section.value }
+        : undefined,
+    title: blockTitle(block, label),
+  });
   const drillHandler: DrillHandler | undefined = useMemo(
     () =>
       onDrill
@@ -240,6 +253,7 @@ export function BlockLoadView({
       results={blockResults}
       label={label}
       drill={drillHandler}
+      through={through}
       edit={edit}
       slotMemory={slotMemory}
       scale={scale}
@@ -282,6 +296,7 @@ export const BlockResultView = memo(function BlockResultView({
   results: raw,
   label,
   drill,
+  through,
   edit,
   slotMemory,
   scale,
@@ -293,6 +308,8 @@ export const BlockResultView = memo(function BlockResultView({
   results: Partial<Record<SpecName, QueryResult>> & { main: QueryResult };
   label: (id: string) => string;
   drill?: DrillHandler;
+  /** Drill-through from cells, marks and KPI values (the report viewer's). */
+  through?: ThroughHandler;
   /** In the editor: parts are tagged for selection and drops. */
   edit?: BlockEdit;
   slotMemory?: ChartSlotMemory;
@@ -321,6 +338,47 @@ export const BlockResultView = memo(function BlockResultView({
         ),
     } satisfies DrillHandler;
   }, [drill, raw]);
+  // A mark with both a hierarchy drill and a drill-through asks which; otherwise it does the one.
+  const pointer = useRef({ x: 0, y: 0 });
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const onMark = useMemo(() => {
+    if (!through) return undefined;
+    return (point: ThroughPoint, drillTo: (() => void) | undefined) => {
+      if (!through.can(point)) return drillTo?.();
+      if (!drillTo) return through.open(point);
+      setMenu({
+        ...pointer.current,
+        label: `${title} actions`,
+        sections: [
+          {
+            items: [
+              { label: "Drill down", onSelect: drillTo },
+              { label: through.label, onSelect: () => through.open(point) },
+            ],
+          },
+        ],
+      });
+    };
+  }, [through, title]);
+  const chartMark =
+    onMark && effective.type === "chart"
+      ? (
+          m: { measure: string | null; category: ResultValue; series: ResultValue | undefined },
+          drillTo: (() => void) | undefined,
+        ) =>
+          onMark(
+            {
+              measure: m.measure,
+              values: {
+                ...(effective.category ? { [effective.category]: m.category } : {}),
+                ...(effective.series && m.series !== undefined
+                  ? { [effective.series]: m.series }
+                  : {}),
+              },
+            },
+            drillTo,
+          )
+      : undefined;
   const grid = useMemo(
     () => (effective.type === "crosstab" ? pivot(effective, results) : null),
     [effective, results],
@@ -359,6 +417,7 @@ export const BlockResultView = memo(function BlockResultView({
         result={main}
         scale={scale}
         drill={drillHandler}
+        through={through}
         columns={edit?.columns}
         headerExtra={edit?.headerExtra}
       />
@@ -378,6 +437,7 @@ export const BlockResultView = memo(function BlockResultView({
         slotMemory={slotMemory}
         result={main}
         resultRefs={{ category, series: effective.series ?? undefined }}
+        onMark={chartMark}
         parts={
           edit
             ? {
@@ -412,12 +472,15 @@ export const BlockResultView = memo(function BlockResultView({
         result={main}
         title={title}
         drill={drillHandler}
+        onMark={onMark}
         slotMemory={slotMemory}
         editing={!!edit}
       />
     );
   } else if (effective.type === "kpi") {
-    body = <KpiView block={effective} results={results} label={label} note={note} />;
+    body = (
+      <KpiView block={effective} results={results} label={label} note={note} through={through} />
+    );
   } else if (effective.type === "crosstab" && grid) {
     incomplete = grid.incomplete;
     body = (
@@ -427,6 +490,7 @@ export const BlockResultView = memo(function BlockResultView({
           grid={grid}
           label={label}
           drill={drillHandler}
+          through={through}
           formatters={formatters}
           columns={main?.columns}
         />
@@ -439,7 +503,13 @@ export const BlockResultView = memo(function BlockResultView({
     );
   }
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col">
+    <div
+      className="flex h-full min-h-0 flex-1 flex-col"
+      onPointerDownCapture={(e) => {
+        pointer.current = { x: e.clientX, y: e.clientY };
+      }}
+    >
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
       {incomplete && (
         <p
           role="status"

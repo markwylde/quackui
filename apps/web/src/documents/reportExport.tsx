@@ -158,13 +158,14 @@ export function useReportExport({
       imageReport: reportId,
     }));
   const printReason = () =>
-    printer.preparing
+    blocked ??
+    (printer.preparing
       ? "Preparing the printout…"
       : shownTab.blocks.length === 0
         ? def.blocks.length
           ? "This tab has no blocks"
           : "This report has no blocks"
-        : null;
+        : null);
 
   useExportCommands(
     active

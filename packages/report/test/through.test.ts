@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { DataBlock, ModelDefinition, ResultColumn } from "@quackui/shared";
+import type { DataBlock, Filter, ModelDefinition, ResultColumn } from "@quackui/shared";
 import {
   blockQueries,
   decodeThrough,
@@ -27,7 +27,13 @@ const model: ModelDefinition = {
     { id: "p", ref: ref("product"), role: "dimension", label: "Product" },
   ],
   dimensions: [
-    { id: "d:category", label: "Category", table: ref("product"), column: "category", kind: "text" },
+    {
+      id: "d:category",
+      label: "Category",
+      table: ref("product"),
+      column: "category",
+      kind: "text",
+    },
     { id: "d:order", label: "Order", table: ref("sales"), column: "order_id", kind: "number" },
     { id: "d:reason", label: "Reason", table: ref("returns"), column: "reason", kind: "text" },
     { id: "d:day", label: "Day", table: ref("sales"), column: "day", kind: "date" },
@@ -92,7 +98,9 @@ describe("anchor", () => {
   test("is the clicked measure, a calculation's first measure, or the block's first", () => {
     const b = crosstab();
     const r = def(b, {
-      calculations: [{ id: "rc:share", label: "Share", formula: "[m:ret] / [m:qty]", role: "measure" }],
+      calculations: [
+        { id: "rc:share", label: "Share", formula: "[m:ret] / [m:qty]", role: "measure" },
+      ],
     });
     const fields = fieldsOf(r);
     expect(throughAnchor(b, "m:ret", fields)).toBe("m:ret");
@@ -177,10 +185,17 @@ describe("rows spec", () => {
     const b = crosstab();
     const r = def(b);
     const fields = fieldsOf(r);
-    const out = throughRows(b, r, model, fields, {}, {
-      measure: "m:qty",
-      values: { "d:category": "A", "d:year": 2024 },
-    });
+    const out = throughRows(
+      b,
+      r,
+      model,
+      fields,
+      {},
+      {
+        measure: "m:qty",
+        values: { "d:category": "A", "d:year": 2024 },
+      },
+    );
     if (out.kind !== "ready") throw new Error(out.message);
     expect(out.table).toBe("Sales");
     expect(out.dropped).toEqual(["d:reason"]);
@@ -208,18 +223,18 @@ describe("rows spec", () => {
   test("is unavailable without a setting, an anchor or room for filters", () => {
     const fields = fieldsOf(def(crosstab()));
     const plain = crosstab({ drillThrough: undefined });
-    expect(throughRows(plain, def(plain), model, fields, {}, { measure: null, values: {} }).kind).toBe(
-      "unavailable",
-    );
+    expect(
+      throughRows(plain, def(plain), model, fields, {}, { measure: null, values: {} }).kind,
+    ).toBe("unavailable");
     const dims = block({
       id: "t",
       type: "table",
       columns: ["d:category"],
       drillThrough: { columns: ["d:order"] },
     });
-    expect(throughRows(dims, def(dims), model, fields, {}, { measure: null, values: {} }).kind).toBe(
-      "unavailable",
-    );
+    expect(
+      throughRows(dims, def(dims), model, fields, {}, { measure: null, values: {} }).kind,
+    ).toBe("unavailable");
   });
 });
 
@@ -232,7 +247,11 @@ describe("validation", () => {
   test("columns need a value per row and the block a measure", () => {
     expect(problems(crosstab())).toEqual([]);
     expect(
-      problems(crosstab({ drillThrough: { columns: ["m:rows", "m:qty~max", "d:nope", "d:order", "d:order"] } })),
+      problems(
+        crosstab({
+          drillThrough: { columns: ["m:rows", "m:qty~max", "d:nope", "d:order", "d:order"] },
+        }),
+      ),
     ).toEqual([
       ["drill_through", "m:rows"],
       ["drill_through", "m:qty~max"],
@@ -271,11 +290,11 @@ describe("editing", () => {
 
 describe("target report", () => {
   test("context round-trips through the URL and skips fields the target lacks", () => {
-    const param = {
+    const param: { from: string; filters: Filter[] } = {
       from: "r1",
       filters: [
-        { field: "d:category", op: "eq" as const, values: ["Bikes & co ✓"] },
-        { field: "rc:mine", op: "eq" as const, values: [1] },
+        { field: "d:category", op: "eq", values: ["Bikes & co ✓"] },
+        { field: "rc:mine", op: "eq", values: [1] },
       ],
     };
     const decoded = decodeThrough(encodeThrough(param));
@@ -284,7 +303,7 @@ describe("target report", () => {
     expect(decodeThrough(null)).toBeNull();
     const fields = fieldsOf(def(crosstab()));
     expect(targetFilters(param.filters, fields)).toEqual({
-      applied: [param.filters[0]],
+      applied: param.filters.slice(0, 1),
       skipped: ["rc:mine"],
     });
   });

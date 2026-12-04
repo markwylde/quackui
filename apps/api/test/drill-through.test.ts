@@ -92,10 +92,9 @@ describe.skipIf(!hasDb)("drill-through API (drill-through)", () => {
   });
 
   test("invalid settings and a target that is the report itself are refused", async () => {
-    const bad = await create(
-      { blocks: [table({ columns: [`${qty}~max`, "d:nope"] })] },
-      ["drillThrough"],
-    );
+    const bad = await create({ blocks: [table({ columns: [`${qty}~max`, "d:nope"] })] }, [
+      "drillThrough",
+    ]);
     expect(bad.status).toBe(400);
     const problems = (await readJson(bad)).error.details.problems.map(
       (p: { code: string; itemId?: string }) => [p.code, p.itemId],
@@ -105,8 +104,9 @@ describe.skipIf(!hasDb)("drill-through API (drill-through)", () => {
       ["unknown_field", "d:nope"],
     ]);
 
-    const saved = (await readJson(await create({ blocks: [table({ columns: [order] })] }, ["drillThrough"])))
-      .report;
+    const saved = (
+      await readJson(await create({ blocks: [table({ columns: [order] })] }, ["drillThrough"]))
+    ).report;
     const self = await app.req(`/api/reports/${saved.id}`, {
       method: "PUT",
       json: {
@@ -140,7 +140,12 @@ describe.skipIf(!hasDb)("drill-through API (drill-through)", () => {
     const viewer = await createUser(app, "viewer");
     const r = await app.req(`/api/models/${modelId}/query`, {
       json: {
-        spec: { dimensions: [order, category], measures: [qty], limit: 3, detail: { measure: qty } },
+        spec: {
+          dimensions: [order, category],
+          measures: [qty],
+          limit: 3,
+          detail: { measure: qty },
+        },
       },
       cookie: viewer,
     });

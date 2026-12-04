@@ -258,7 +258,13 @@ export async function checkAgainstModel(
       b.drillThrough &&
       "report" in b.drillThrough &&
       b.drillThrough.report === reportId
-        ? [{ blockId: b.id, code: "drill_through", message: "Drill-through can't open its own report" }]
+        ? [
+            {
+              blockId: b.id,
+              code: "drill_through",
+              message: "Drill-through can't open its own report",
+            },
+          ]
         : [],
     ),
     ...calculationChangeProblems(previous, def, model, kinds),

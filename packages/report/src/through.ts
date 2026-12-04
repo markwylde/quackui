@@ -6,8 +6,6 @@ import {
   type DataBlock,
   DEFAULT_DRILL_THROUGH_LIMIT,
   type Filter,
-  type ThroughParam,
-  ThroughParamSchema,
   MAX_QUERY_FILTERS,
   type ModelDefinition,
   type QuerySpec,
@@ -17,6 +15,8 @@ import {
   type ResultValue,
   refKey,
   type TableRef,
+  type ThroughParam,
+  ThroughParamSchema,
 } from "@quackui/shared";
 import { drillFilters } from "./drill.ts";
 import { blockFields, type FieldIndex, type FieldInfo } from "./fields.ts";
@@ -111,8 +111,7 @@ export function throughFilters(
   if (waiting.length) return null;
   const isMeasure = (id: string) => fields.get(id)?.role === "measure";
   const values = { ...point.values };
-  if (ctx.section && !(ctx.section.field in values))
-    values[ctx.section.field] = ctx.section.value;
+  if (ctx.section && !(ctx.section.field in values)) values[ctx.section.field] = ctx.section.value;
   const all = [
     ...rf,
     ...original.filters.filter((f) => !isMeasure(f.field)),

@@ -491,8 +491,7 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
       return `${measure.expr ? rowExpr(measure.expr, kind) : col(measure.table, measure.column as string)} AS m${index}`;
     });
     const cols = [...dims, ...values];
-    if (!pass.latestOver)
-      return `SELECT ${cols.join(", ")}\n  ${from.join("\n  ")}${whereSql}`;
+    if (!pass.latestOver) return `SELECT ${cols.join(", ")}\n  ${from.join("\n  ")}${whereSql}`;
     // Only the rows at the latest date, as a semi-additive aggregate reads them.
     const names = [
       ...plan.resolved.dims.map((_, i) => `d${i}`),

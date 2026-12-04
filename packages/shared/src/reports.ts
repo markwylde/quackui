@@ -25,8 +25,8 @@ import { isPeriodToken, WRITE_FEATURES } from "./periods.ts";
 import {
   FILTER_OPS,
   FilterSchema,
-  MAX_QUERY_FILTERS,
   FilterValueSchema,
+  MAX_QUERY_FILTERS,
   SortSchema,
   TimeZoneSchema,
 } from "./query.ts";

@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { CellContent, cellColors, cellProps } from "./ConditionalCell";
 import { formatValue } from "./results";
+import { type ThroughHandler, ThroughValue } from "./through";
 
 /** Rows per page for a block that doesn't set its own. */
 export const TABLE_PAGE_SIZE = DEFAULT_PAGE_SIZE;
@@ -126,11 +127,14 @@ export const TableView = memo(function TableView({
   result,
   scale = result,
   drill,
+  through,
   columns,
   headerExtra,
 }: {
   block: TableBlock;
   result: QueryResult;
+  /** Measure cells open the rows behind them, or another report. */
+  through?: ThroughHandler;
   /** The rows that set colour scales' ends, when they are more than those shown. */
   scale?: QueryResult;
   drill?: DrillHandler;
@@ -218,8 +222,16 @@ export const TableView = memo(function TableView({
             )}
             {rows.map((row, offset) => {
               const r = start + offset;
-              const byField = drill
-                ? Object.fromEntries(cols.map(({ id, i }) => [id, row[i] ?? null]))
+              const byField =
+                drill || through
+                  ? Object.fromEntries(cols.map(({ id, i }) => [id, row[i] ?? null]))
+                  : EMPTY_ROW;
+              const dims = through
+                ? Object.fromEntries(
+                    cols
+                      .filter((c) => c.col.role === "dimension")
+                      .map(({ id }) => [id, byField[id] ?? null]),
+                  )
                 : EMPTY_ROW;
               return (
                 <tr key={r}>
@@ -246,6 +258,13 @@ export const TableView = memo(function TableView({
                               row={byField}
                               text={text}
                               drill={drill}
+                              styled={!!style}
+                            />
+                          ) : through && !col.masked ? (
+                            <ThroughValue
+                              through={through}
+                              point={{ measure: id, values: dims }}
+                              text={text}
                               styled={!!style}
                             />
                           ) : undefined}

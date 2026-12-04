@@ -448,7 +448,10 @@ export type ColumnPatch = Partial<Omit<TableColumn, "field">>;
  * header text means the field's label. Returns the block itself when nothing changes.
  */
 /** A block with its drill-through set, or turned off when `drillThrough` is undefined. */
-export function setDrillThrough(block: DataBlock, drillThrough: DrillThrough | undefined): DataBlock {
+export function setDrillThrough(
+  block: DataBlock,
+  drillThrough: DrillThrough | undefined,
+): DataBlock {
   const { drillThrough: _old, ...rest } = block;
   return drillThrough ? ({ ...rest, drillThrough } as DataBlock) : (rest as DataBlock);
 }

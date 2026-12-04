@@ -30,7 +30,7 @@ export * from "./parts.ts";
 export * from "./pivot.ts";
 export * from "./queries.ts";
 export * from "./sections.ts";
+export * from "./through.ts";
 export * from "./truncation.ts";
 export * from "./turn.ts";
 export * from "./validate.ts";
-export * from "./through.ts";

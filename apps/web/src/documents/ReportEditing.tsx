@@ -1499,6 +1499,7 @@ export function ReportEditing({
                     def={def}
                     model={model}
                     modelId={initial.model.id}
+                    reportId={reportId}
                     fields={fields}
                     label={label}
                     problems={problems.filter((p) => p.blockId === sel.id)}

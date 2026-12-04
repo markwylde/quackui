@@ -19,6 +19,7 @@ import { ArrowDown, ArrowUp, Minus } from "lucide-react";
 import { useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { CellContent, cellColors, cellProps } from "./ConditionalCell";
+import { type ThroughHandler, ThroughValue } from "./through";
 
 const PERCENT: ColumnFormat = { kind: "percent", decimals: 1 };
 const DASH = "—";
@@ -50,8 +51,11 @@ export function KpiView({
   results,
   label,
   note: given,
+  through,
 }: {
   block: KpiBlock;
+  /** The value opens the rows behind it, or another report. */
+  through?: ThroughHandler;
   results: { main: QueryResult; comparison?: QueryResult };
   label: (id: string) => string;
   /** Why there is no comparison although the KPI asks for one. */
@@ -98,7 +102,16 @@ export function KpiView({
           style?.kind === "rule" && style.bold && "font-black",
         )}
       >
-        <CellContent style={style} text={value} />
+        <CellContent style={style} text={value}>
+          {through && block.measure && value !== MASK && value !== DASH ? (
+            <ThroughValue
+              through={through}
+              point={{ measure: block.measure, values: {} }}
+              text={value}
+              styled
+            />
+          ) : undefined}
+        </CellContent>
       </p>
       {block.target && (
         <p data-kpi-target="" className="truncate text-sm text-stone-600 tabular-nums">

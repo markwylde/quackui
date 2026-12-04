@@ -127,9 +127,8 @@ describe("detail queries", () => {
 
   test("refuse fields without a row value or out of reach", async () => {
     const f = await sampleModel();
-    const count = f.def.measures.find(
-      (m) => m.column === null && m.table.table === "sales",
-    )?.id as string;
+    const count = f.def.measures.find((m) => m.column === null && m.table.table === "sales")
+      ?.id as string;
     expect(count).toBeDefined();
     const base = { dimensions: [category], detail: { measure: salesQty } };
     expect(await problems({ ...base, measures: [count] })).toEqual([["not_in_detail", count]]);
@@ -157,9 +156,7 @@ describe("detail queries", () => {
     const out = await compileWith({
       dimensions: [category],
       measures: ["rc:avg"],
-      calculations: [
-        { id: "rc:avg", label: "Avg", formula: `[${salesQty}] / 2`, role: "measure" },
-      ],
+      calculations: [{ id: "rc:avg", label: "Avg", formula: `[${salesQty}] / 2`, role: "measure" }],
       detail: { measure: salesQty },
     } as QuerySpecInput);
     expect("problems" in out && out.problems.map((p) => p.code)).toContain("not_in_detail");

@@ -50,13 +50,18 @@ function buildPlan(
   version: number,
   answers?: BlockContext["answers"],
   drills?: Record<string, DrillState | null>,
+  through?: BlockContext["through"],
 ) {
   const specs: QuerySpec[] = [];
   const indexes = new Map<string, number>();
   const blocks = new Map<string, PlannedBlock>();
   for (const block of definition.blocks) {
     if (!isDataBlock(block)) continue;
-    const q = blockQueries(block, definition, model, { answers, drill: drills?.[block.id] });
+    const q = blockQueries(block, definition, model, {
+      answers,
+      drill: drills?.[block.id],
+      ...(through ? { through } : {}),
+    });
     if (q.kind !== "ready") continue;
     const parts: PlannedBlock["parts"] = queryParts(q.specs).map(([name, spec]) => {
       const key = JSON.stringify(spec);
@@ -152,6 +157,7 @@ export function useReportRefresh({
   shown = definition,
   answers,
   drills,
+  through,
   publication,
   setPublication,
   flushPreview,
@@ -165,6 +171,8 @@ export function useReportRefresh({
   shown?: ReportDefinition;
   answers?: BlockContext["answers"];
   drills?: Record<string, DrillState | null>;
+  /** Context filters of a report opened by drill-through. */
+  through?: BlockContext["through"];
   publication: RefreshPublication | null;
   setPublication: (publication: RefreshPublication) => void;
   flushPreview?: () => void;
@@ -172,8 +180,8 @@ export function useReportRefresh({
 }) {
   const qc = useQueryClient();
   const plan = useMemo(
-    () => buildPlan(definition, model, version, answers, drills),
-    [definition, model, version, answers, drills],
+    () => buildPlan(definition, model, version, answers, drills, through),
+    [definition, model, version, answers, drills, through],
   );
   const [pending, setPending] = useState<Pending | null>(null);
   const [held, setHeld] = useState<Pending | null>(null);
@@ -226,7 +234,7 @@ export function useReportRefresh({
     }
     const controller = new AbortController();
     const displayed =
-      definition === shown ? plan : buildPlan(shown, model, version, answers, drills);
+      definition === shown ? plan : buildPlan(shown, model, version, answers, drills, through);
     const frozen: Outcomes = new Map();
     for (const [id, b] of plan.blocks) {
       if (displayed.blocks.get(id)?.key !== b.key) continue;

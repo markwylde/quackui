@@ -28,12 +28,12 @@
 
 ## 5. Web app
 
-- [ ] 5.1 `ThroughHandler` in `BlockLoadView`; clickable measure cells in `TableView` and `CrosstabView` (totals included); KPI value button; chart mark menu in `Chart` and `TemplateChart`
-- [ ] 5.2 `DetailRowsDialog`: runs the spec, names the table and dropped columns, context chips, rows table with formats and masks, truncation note, errors (incl. `query_too_large`) with retry
-- [ ] 5.3 Target report: navigate with `?through=`; `ReportDocument` reads it, applies filters to every block (skipping unknown fields and those beyond the cap), banner with skipped fields and Clear; export, print and schedule disabled while it applies
-- [ ] 5.4 Properties section: Off / Show rows (columns without row counts, limit) / Open report (same-model reports, not itself), with help text on which table's rows are listed
-- [ ] 5.5 Browser commands `blocks.drillThrough.get|set|clear` with help text
-- [ ] 5.6 Component tests: table cell opens dialog with the right spec, crosstab total, KPI, chart menu, not offered in the editor, hierarchy drill plus section context, target banner/skips/clear/export disabled, properties editing, commands
+- [x] 5.1 `ThroughHandler` in `BlockLoadView`; clickable measure cells in `TableView` and `CrosstabView` (totals included); KPI value button; chart mark menu in `Chart` and `TemplateChart`
+- [x] 5.2 `DetailRowsDialog`: runs the spec, names the table and dropped columns, context chips, rows table with formats and masks, truncation note, errors (incl. `query_too_large`) with retry
+- [x] 5.3 Target report: navigate with `?through=`; `ReportDocument` reads it, applies filters to every block (skipping unknown fields and those beyond the cap), banner with skipped fields and Clear; export, print and schedule disabled while it applies
+- [x] 5.4 Properties section: Off / Show rows (columns without row counts, limit) / Open report (same-model reports, not itself), with help text on which table's rows are listed
+- [x] 5.5 Browser commands `blocks.drillThrough.get|set|clear` with help text
+- [x] 5.6 Component tests: table cell opens dialog with the right spec, crosstab total, KPI, chart menu, not offered in the editor, hierarchy drill plus section context, target banner/skips/clear/export disabled, properties editing, commands
 
 ## 6. End to end
 

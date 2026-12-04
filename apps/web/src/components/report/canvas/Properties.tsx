@@ -13,6 +13,7 @@ import {
   partField,
   removeFromZone,
   removePartField,
+  reportFieldIndex,
   resolveField,
   setColumn,
   setConditional,
@@ -46,7 +47,7 @@ import {
   type ValueFormat,
 } from "@quackui/shared";
 import { ArrowDown, ArrowUp, ChevronRight, Trash2, X } from "lucide-react";
-import { lazy, Suspense, useId, useState } from "react";
+import { lazy, Suspense, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -61,6 +62,7 @@ import { FormatControl } from "../FormatControl";
 import { FilterZone } from "../filters";
 import { timeZones } from "../periods";
 import { ConditionalEditor } from "./ConditionalEditor";
+import { DrillThroughProperties } from "./DrillThroughProperties";
 import { KpiProperties } from "./KpiProperties";
 import { partName } from "./Outline";
 
@@ -289,12 +291,15 @@ export function BlockProperties({
   notify,
   onDuplicate,
   onRemove,
+  reportId,
 }: {
   block: DataBlock;
   def: ReportDefinition;
   model: ModelDefinition;
   modelId: string;
   fields: Map<string, FieldInfo>;
+  /** The saved report, which drill-through can't target; absent for a new one. */
+  reportId?: string;
   label: (id: string) => string;
   problems: ReportProblem[];
   dispatch: (a: Action) => void;
@@ -303,6 +308,7 @@ export function BlockProperties({
   onRemove: () => void;
 }) {
   const calcs = useReportCalculations();
+  const fieldIndex = useMemo(() => reportFieldIndex(model, def), [model, def]);
   const set = (b: DataBlock) => dispatch({ type: "block", id: block.id, block: b });
   const mode = def.layout.mode;
   const shown = [...new Set(blockFields(block))];
@@ -700,6 +706,18 @@ export function BlockProperties({
                   : "Filter on a measure the block shows"
               }
               onChange={(fs) => set({ ...block, filters: withoutIds(fs) })}
+            />
+          </Section>
+
+          <Section title="Drill-through">
+            <DrillThroughProperties
+              block={block}
+              reportId={reportId}
+              modelId={modelId}
+              model={model}
+              fields={fieldIndex}
+              label={label}
+              set={set}
             />
           </Section>
 
