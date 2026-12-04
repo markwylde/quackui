@@ -169,15 +169,19 @@ The web service SHALL send `Content-Security-Policy`, `X-Content-Type-Options: n
 - **THEN** that policy still applies, and the missing headers are added
 
 ### Requirement: Framing denied by default
-The Content Security Policy of the web service SHALL deny framing by every site, including its own origin, on every response that carries it, and no setting SHALL turn this off.
+The Content Security Policy of the web service SHALL deny framing by every site, including its own origin, on every response that carries it. The only exception SHALL be the page of an embedding app at `/embed/<app id>`, which SHALL allow framing by exactly that app's allowed origins; no other setting SHALL open framing.
 
 #### Scenario: Another site frames the app
-- **WHEN** a page on any origin loads a QuackUI page in a frame
+- **WHEN** a page on any origin loads a QuackUI page other than an embed page in a frame
 - **THEN** the browser refuses to show it because of `frame-ancestors 'none'`
 
 #### Scenario: API response with its own policy
 - **WHEN** the API answers with its own `Content-Security-Policy`
 - **THEN** `frame-ancestors 'none'` is enforced as well
+
+#### Scenario: Embed page
+- **WHEN** an origin allowed by app A frames `/embed/<A>`
+- **THEN** the response's policy names that origin in `frame-ancestors`, and no policy on it denies framing
 
 ### Requirement: Restricted content sources
 The Content Security Policy SHALL load scripts, fonts and data only from QuackUI's own origin, with no inline script and no `eval`, and SHALL forbid child frames, plugins, `<base>` and forms that submit elsewhere. Ordinary links and redirects to other sites SHALL still work. Images and fonts MAY also come from `data:` URLs, and styles MAY be inline.

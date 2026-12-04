@@ -90,7 +90,7 @@ Sessions SHALL be server-side records referenced by an `HttpOnly`, `SameSite=Lax
 - **THEN** the browser keeps its session cookie and the user stays signed in
 
 ### Requirement: Authenticated API
-All API endpoints except `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `GET /api/auth/me`, `GET /api/auth/options`, `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback` and `POST /api/share/view` SHALL require a valid session or, where the endpoint accepts one, a valid API token, and return 401 otherwise. `GET /api/auth/me` SHALL return the current user or 401. Linking single sign-on to an account SHALL require a session and be CSRF-protected. `GET /api/auth/options` SHALL return only the offered sign-in methods, the SSO button label and whether password reset is offered.
+All API endpoints except `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `GET /api/auth/me`, `GET /api/auth/options`, `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback`, `POST /api/share/view`, `POST /api/embed/view` and `GET /api/embed/apps/:id/frame` SHALL require a valid session or, where the endpoint accepts one, a valid API token, and return 401 otherwise. `GET /api/auth/me` SHALL return the current user or 401. Linking single sign-on to an account SHALL require a session and be CSRF-protected. `GET /api/auth/options` SHALL return only the offered sign-in methods, the SSO button label and whether password reset is offered.
 
 #### Scenario: Anonymous request
 - **WHEN** a request without a session or API token calls a protected endpoint
@@ -103,6 +103,10 @@ All API endpoints except `GET /api/health`, `POST /api/auth/login`, `POST /api/a
 #### Scenario: Share view
 - **WHEN** a same-origin request without a session views a share link
 - **THEN** it is answered from the link alone, and a session sent with it changes nothing
+
+#### Scenario: Embedded view
+- **WHEN** a same-origin request without a session sends an embed token
+- **THEN** it is answered from the token alone, and a session sent with it changes nothing
 
 ### Requirement: CSRF protection
 State-changing API requests (POST, PUT, PATCH, DELETE) SHALL be rejected with 403 unless their `Origin` header exactly matches (scheme, host and port) the public origin: `QUACKUI_PUBLIC_URL` when set, otherwise the scheme and host the web proxy received. A missing or `null` Origin SHALL be rejected. Requests authenticated by an API token, which browsers do not send by themselves, SHALL be exempt.
@@ -216,7 +220,7 @@ An account created by SSO SHALL have no password. Password sign-in to it SHALL f
 ### Requirement: Required password change
 An account SHALL be required to change its password when that password is the default bootstrap password, or was set by an admin creating the account or resetting its password since this requirement applied, until the account's own password change or a reset by link succeeds. While required, a session created by password sign-in SHALL only be able to read its own user, change its password and sign out, besides endpoints that need no session; every other request SHALL return 403 with code `password_change_required` and have no effect, whatever the role. A bootstrap password other than the default SHALL NOT be required to change. Sessions created by single sign-on SHALL NOT be restricted.
 
-The web app SHALL show a change-password page instead of any other page except the share page, offering sign-out, and SHALL continue to the page first requested once the password is changed. Admins SHALL see in File › Users which accounts must change their password.
+The web app SHALL show a change-password page instead of any other page except the share page and the embed page, offering sign-out, and SHALL continue to the page first requested once the password is changed. Admins SHALL see in File › Users which accounts must change their password.
 
 #### Scenario: Upgrade
 - **WHEN** an install whose admin still has the default password is upgraded
@@ -253,6 +257,10 @@ The web app SHALL show a change-password page instead of any other page except t
 #### Scenario: Requested page
 - **WHEN** a signed-out user opens a report URL, signs in with an initial password and changes it
 - **THEN** only the change-password page shows until then, and the report opens afterwards
+
+#### Scenario: Embed page
+- **WHEN** someone whose session must change its password opens an embed page
+- **THEN** the embedded report shows
 
 ### Requirement: Forgotten password request
 When password reset email is available, anyone SHALL be able to request a reset link for an email address without signing in. The response, its status and its timing SHALL NOT reveal whether an account exists or is eligible. A link SHALL be sent only to an active account that has a password, may sign in with it under the password policy, and whose address the chosen destination may send to. Reset SHALL be available only while the public URL and secret key are set and an enabled email destination is chosen for account email; otherwise requests SHALL return 404 and the sign-in page SHALL NOT offer it. The link SHALL use the configured public URL, never request headers.
