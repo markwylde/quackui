@@ -40,7 +40,7 @@ Shared folders SHALL form a tree, and every report SHALL be in exactly one folde
 - **THEN** the API answers 400 `folder_too_deep`
 
 ### Requirement: Folder management
-Only admins SHALL create, rename or delete top-level shared folders, and move any shared folder. An editor SHALL be able to create a subfolder in a folder they can edit, and to rename or delete a folder below the top level when they can edit its parent. Within their own My reports, a user with the editor role SHALL manage subfolders; nobody SHALL rename, move or delete a My reports root.
+Only admins SHALL create, rename or delete top-level shared folders, and move any shared folder. An editor SHALL be able to create a subfolder in a folder they can edit, and to rename or delete a folder below the top level when they can edit its parent. Within their own My reports, a user with the editor role SHALL manage subfolders; nobody SHALL rename, move or delete a My reports root, which goes only with its user.
 
 #### Scenario: Editor of a top-level folder
 - **WHEN** an editor with edit on top-level "Sales" tries to delete "Sales" itself
@@ -49,6 +49,10 @@ Only admins SHALL create, rename or delete top-level shared folders, and move an
 #### Scenario: Grant on a subfolder only
 - **WHEN** an editor has edit on "HR/Public" and none on "HR"
 - **THEN** they can create folders inside Public but cannot rename or delete Public
+
+#### Scenario: User deleted
+- **WHEN** an admin deletes a user
+- **THEN** that user's My reports root is gone, after its contents were transferred or deleted
 
 ### Requirement: Folder grants
 Admins SHALL be able to grant a group **view** or **edit** on a shared folder. Grants SHALL be inherited by all descendants. A user's access to a folder SHALL be the highest level granted to any of their groups on it or an ancestor. Grants SHALL only add access. A user who can see a folder but not its parent SHALL see it listed without the names or contents of ancestors they cannot see.
@@ -62,7 +66,7 @@ Admins SHALL be able to grant a group **view** or **edit** on a shared folder. G
 - **THEN** they see "Public" as a top entry and learn nothing about "HR" or its other contents
 
 ### Requirement: Private folders
-Every user SHALL have a **My reports** folder, which MAY contain subfolders. Only its owner and admins SHALL see it and its contents. It SHALL NOT take grants. Disabling a user SHALL keep their private reports, which admins MAY move.
+Every user SHALL have a **My reports** folder, which MAY contain subfolders. Only its owner and admins SHALL see it and its contents. It SHALL NOT take grants. Disabling a user SHALL keep their private reports, which admins MAY move. Deleting a user SHALL transfer their private reports to another user's My reports or delete them.
 
 #### Scenario: Another editor
 - **WHEN** an editor requests a report in a colleague's My reports by its URL
@@ -71,6 +75,10 @@ Every user SHALL have a **My reports** folder, which MAY contain subfolders. Onl
 #### Scenario: Admin
 - **WHEN** an admin browses users' private folders, including a disabled user's
 - **THEN** they can open, change, move and delete the reports in them
+
+#### Scenario: Transferred
+- **WHEN** a deleted user's reports are transferred to an editor
+- **THEN** only that editor and admins see them
 
 ### Requirement: Model use grants
 Admins SHALL be able to grant groups **use** of a model. A user SHALL be able to see, read and query a model only when they are an admin or belong to a group with use of it. A newly created model SHALL have no grants. Saving a new model version SHALL keep its grants.
@@ -136,7 +144,7 @@ Access SHALL be evaluated on each request from current grants and memberships, i
 - **THEN** the run is `failed` with `access_denied` and records no results
 
 ### Requirement: Schedule ownership
-Every schedule SHALL have an owner: the user who last created or saved it, including enabling or disabling it. When a turn fires, and again when its run executes, the owner the turn fired under SHALL be active and able to edit the report's schedules: editor role or higher, edit on the folder and use of the model. Otherwise the run SHALL be `failed` with `owner_unavailable` before any query, and the schedule SHALL stay saved.
+Every schedule SHALL have an owner: the user who last created or saved it, including enabling or disabling it, or the user it was transferred to when its owner was deleted. When a turn fires, and again when its run executes, the owner the turn fired under SHALL be active and able to edit the report's schedules: editor role or higher, edit on the folder and use of the model. Otherwise the run SHALL be `failed` with `owner_unavailable` before any query, and the schedule SHALL stay saved.
 
 #### Scenario: Owner disabled
 - **WHEN** a schedule fires after its owner was disabled
@@ -149,6 +157,10 @@ Every schedule SHALL have an owner: the user who last created or saved it, inclu
 #### Scenario: Take ownership
 - **WHEN** a user who can edit the report's schedules saves the flagged schedule
 - **THEN** that user becomes its owner and later turns run
+
+#### Scenario: Owner deleted with transfer
+- **WHEN** a schedule's owner is deleted and their content transferred to an editor who can edit the report
+- **THEN** the editor owns the schedule and its later turns run as them
 
 ### Requirement: Run principal
 Every run SHALL record the user it executes as: the requester for a manual run, and the schedule's owner at firing time for a scheduled run. Changing a schedule's owner or deleting the schedule SHALL NOT change the principal of a run already fired. The Schedules tab SHALL show each owner and flag one who cannot run the schedule, and saving another user's schedule SHALL warn that ownership will change.
