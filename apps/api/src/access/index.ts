@@ -6,15 +6,26 @@
  * edit on everything. Hidden items throw the same 404 as unknown ids; visible items the caller
  * may not change throw 403.
  */
-import { FOLDER_MAX_DEPTH, MY_REPORTS, type Permission, type Role } from "@quackui/shared";
+import {
+  type AttributeKind,
+  type FilterValue,
+  FOLDER_MAX_DEPTH,
+  MY_REPORTS,
+  type Permission,
+  type Role,
+} from "@quackui/shared";
 import type { SQL } from "bun";
 import { errors, HttpError } from "../http.ts";
 
+/** Attribute values an actor holds instead of those stored for its id (an embedded viewer's). */
+export type ActorAttribute = { id: string; kind: AttributeKind; vals: FilterValue[] };
+
 /**
- * Who reads or changes something. `group` marks a share link's viewer, who is in that group and
- * Everyone and nothing else, whatever `id` is: see `linkViewer`.
+ * Who reads or changes something. `group` marks a share link's or embedded viewer, who is in that
+ * group and Everyone and nothing else, whatever `id` is: see `linkViewer`. `attributes`, when
+ * present, are the actor's only attribute values: see `embedViewer`.
  */
-export type Actor = { id: string; role: Role; group?: string };
+export type Actor = { id: string; role: Role; group?: string; attributes?: ActorAttribute[] };
 
 /** The nil id belongs to no user, so it matches no membership, attribute value or private folder. */
 const NO_USER = "00000000-0000-0000-0000-000000000000";
@@ -24,6 +35,14 @@ export const linkViewer = (groupId: string): Actor => ({
   id: NO_USER,
   role: "viewer",
   group: groupId,
+});
+
+/** The principal of an embedded view (embed-reports D1): a group, Everyone and the token's attribute values. */
+export const embedViewer = (groupId: string, attributes: ActorAttribute[]): Actor => ({
+  id: NO_USER,
+  role: "viewer",
+  group: groupId,
+  attributes,
 });
 
 export const NONE = 0;

@@ -71,9 +71,15 @@ define(
   { page: "reports" },
   async ({ shell }, input) => {
     if (
-      (["users", "groups", "attributes", "destinations", "shareLinks", "audit"].includes(
-        input.page,
-      ) &&
+      ([
+        "users",
+        "groups",
+        "attributes",
+        "destinations",
+        "shareLinks",
+        "embedding",
+        "audit",
+      ].includes(input.page) &&
         shell.user.role !== "admin") ||
       (input.page === "new" && shell.user.role === "viewer")
     )

@@ -28,9 +28,13 @@ const ROW_NOTICE = {
   none: "No data is available: this link may show no rows.",
 } as const;
 
-function payloadOf(v: ShareView): PrintPayload {
+/** What PrintLayout draws for a view of a link or an embed. */
+export function payloadOf(
+  v: ShareView,
+  rowNotice: Record<NonNullable<ShareView["rowScope"]>, string | null> = ROW_NOTICE,
+): PrintPayload {
   const notice = (code: ExportNotice["code"], message: string): ExportNotice => ({ code, message });
-  const rows = v.rowScope && ROW_NOTICE[v.rowScope];
+  const rows = v.rowScope && rowNotice[v.rowScope];
   return {
     title: v.title,
     source: "live",
@@ -226,7 +230,7 @@ function Notice({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** A report that can't be drawn says so instead of leaving an empty page. */
-class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+export class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };

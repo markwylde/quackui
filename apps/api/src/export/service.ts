@@ -204,6 +204,8 @@ export class ExportService {
   readonly limiter: Limiter;
   /** Views of share links, apart from exports. */
   readonly shares = new Limiter(SHARE_CONCURRENCY, SHARE_QUEUE);
+  /** Embedded views (embed-reports D7), apart from share links and exports. */
+  readonly embeds = new Limiter(SHARE_CONCURRENCY, SHARE_QUEUE);
   private readonly render: PdfRenderer;
 
   constructor(
@@ -443,8 +445,10 @@ export class ExportService {
     report: { id: string; name: string; modelId: string; definition: ReportDefinition },
     answers: RunAnswers,
     client?: AbortSignal,
+    pool: "share" | "embed" = "share",
   ): Promise<{ view: ShareView; accessKey: string }> {
-    return this.slot(this.shares, client, async (signal, remainingMs) => {
+    const limiter = pool === "embed" ? this.embeds : this.shares;
+    return this.slot(limiter, client, async (signal, remainingMs) => {
       const def = report.definition;
       const { loaded, planned, labels, completedAt } = await this.compute(
         viewer,

@@ -5,6 +5,7 @@ import { AccountPage } from "@/file/AccountPage";
 import { AttributesPage } from "@/file/AttributesPage";
 import { AuditPage } from "@/file/AuditPage";
 import { DestinationsPage } from "@/file/DestinationsPage";
+import { EmbeddingPage } from "@/file/EmbeddingPage";
 import { GroupsPage } from "@/file/GroupsPage";
 import { HomePage } from "@/file/HomePage";
 import { ModelsPage } from "@/file/ModelsPage";
@@ -30,6 +31,7 @@ const PAGES: Record<FilePage, () => ReactNode> = {
   attributes: () => <AttributesPage />,
   destinations: () => <DestinationsPage />,
   shareLinks: () => <ShareLinksPage />,
+  embedding: () => <EmbeddingPage />,
   audit: () => <AuditPage />,
   account: () => <AccountPage />,
 };

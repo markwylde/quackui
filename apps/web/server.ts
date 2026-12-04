@@ -12,7 +12,7 @@ import {
   resolveClientAddress,
   type TrustedProxies,
 } from "./forwarded.ts";
-import { withSecurityHeaders } from "./headers.ts";
+import { asEmbedPage, withSecurityHeaders } from "./headers.ts";
 
 const HOP_BY_HOP = [
   "connection",
@@ -45,7 +45,13 @@ export type WebServerOptions = {
 export const PROXY_TIMEOUT_MARGIN_S = 10;
 
 const BATCH_ROUTE = /^\/api\/models\/[^/]+\/query\/batch\/?$/;
-const EXPORT_ROUTE = /^\/api\/(?:(?:(?:reports|runs)\/[^/]+|audit)\/export|share\/view)\/?$/;
+const EXPORT_ROUTE =
+  /^\/api\/(?:(?:(?:reports|runs)\/[^/]+|audit)\/export|share\/view|embed\/view)\/?$/;
+/** An embedding app's page: `/embed/<app id>`. */
+const EMBED_PAGE =
+  /^\/embed\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/?$/;
+/** How long an embed page waits for its app's origins before denying framing. */
+export const EMBED_LOOKUP_TIMEOUT_MS = 2000;
 
 /**
  * How long the proxy waits for a long-running API route (batch queries, exports and share views), in ms, or
@@ -189,13 +195,36 @@ export function createWebServer(opts: WebServerOptions) {
     });
   }
 
-  async function index(req: Request): Promise<Response> {
+  async function index(req: Request, cache = "no-cache"): Promise<Response> {
     const path = resolve(staticRoot, "index.html");
     if (!(await Bun.file(path).exists())) return new Response("UI not built", { status: 503 });
     return sendFile(req, path, {
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-cache",
+      "cache-control": cache,
     });
+  }
+
+  /** The origins that may frame an app's page, from the API; none when it can't say. */
+  async function embedOrigins(appId: string): Promise<string[]> {
+    try {
+      const res = await fetch(`${apiBase}/api/embed/apps/${appId}/frame`, {
+        signal: AbortSignal.timeout(EMBED_LOOKUP_TIMEOUT_MS),
+      });
+      if (!res.ok) return [];
+      const body = (await res.json()) as { origins?: unknown };
+      return Array.isArray(body.origins)
+        ? body.origins.filter((o): o is string => typeof o === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** An embed page: the app, framable by its own origins only, never stored by a cache. */
+  async function embedPage(req: Request, appId: string): Promise<Response> {
+    const res = await index(req, "no-store");
+    if (!res.ok) return res;
+    return asEmbedPage(res, await embedOrigins(appId.toLowerCase()));
   }
 
   async function respond(req: Request, server: Bun.Server<undefined>): Promise<Response> {
@@ -214,6 +243,8 @@ export function createWebServer(opts: WebServerOptions) {
     if (url.pathname === "/healthz") return new Response("ok");
     if (req.method !== "GET" && req.method !== "HEAD")
       return new Response("Method Not Allowed", { status: 405 });
+    const embed = EMBED_PAGE.exec(url.pathname);
+    if (embed?.[1]) return embedPage(req, embed[1]);
     const file = await serveStatic(req, url.pathname);
     if (file) return file;
     // Missing build assets are real 404s; everything else is a client-side route.

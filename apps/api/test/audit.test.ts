@@ -168,6 +168,11 @@ const RECORDED = [
   "POST /api/reports/:id/share-links",
   "DELETE /api/share-links/:id",
   "PUT /api/share-settings",
+  "POST /api/embed/view",
+  "POST /api/embed/apps",
+  "PATCH /api/embed/apps/:id",
+  "DELETE /api/embed/apps/:id",
+  "POST /api/embed/apps/:id/rotate",
 ];
 
 /** Those that don't, and why. */

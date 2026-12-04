@@ -87,6 +87,7 @@ describe("navigation", () => {
       "Attributes",
       "Destinations",
       "Share links",
+      "Embedding",
       "Audit log",
       "Account",
     ]);
@@ -110,6 +111,7 @@ describe("navigation", () => {
     expect(fileLinks()).not.toContain("Attributes");
     expect(fileLinks()).not.toContain("Destinations");
     expect(fileLinks()).not.toContain("Share links");
+    expect(fileLinks()).not.toContain("Embedding");
     expect(fileLinks()).not.toContain("Audit log");
     expect(fileLinks()).toContain("New");
   });

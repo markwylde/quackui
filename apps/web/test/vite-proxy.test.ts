@@ -65,4 +65,6 @@ test("export routes are proxied with the export time limit plus a margin", async
   expect(proxy[EXPORT_PROXY_ROUTE]?.proxyTimeout).toBe(130_000);
   expect(new RegExp(EXPORT_PROXY_ROUTE).test("/api/runs/x/export")).toBe(true);
   expect(new RegExp(EXPORT_PROXY_ROUTE).test("/api/runs/x/results")).toBe(false);
+  expect(new RegExp(EXPORT_PROXY_ROUTE).test("/api/embed/view")).toBe(true);
+  expect(new RegExp(EXPORT_PROXY_ROUTE).test("/api/embed/apps")).toBe(false);
 });

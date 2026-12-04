@@ -31,6 +31,7 @@ export const SHARE_LINKS_KEY = ["share-links"] as const;
 export const ALL_SHARE_LINKS_KEY = ["share-links", "all"] as const;
 export const shareLinksKey = (reportId: string) => ["share-links", reportId] as const;
 export const SHARE_SETTINGS_KEY = ["share-settings"] as const;
+export const EMBED_APPS_KEY = ["embed-apps"] as const;
 export const revisionsKey = (reportId: string) => ["revisions", reportId] as const;
 /** Counts restores of a report, so an open editor reloads the restored revision. */
 export const restoredKey = (reportId: string) => ["restored", reportId] as const;

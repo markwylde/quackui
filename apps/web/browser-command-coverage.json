@@ -239,6 +239,12 @@
     "shareLinks.setSettings",
     "workspace.filterList"
   ],
+  "File / Embedding": [
+    "embedding.list",
+    "embedding.update",
+    "embedding.delete",
+    "workspace.filterList"
+  ],
   "File / Audit log": [
     "audit.list",
     "audit.export",

@@ -14,6 +14,7 @@ import {
   ColumnPreviewResponseSchema,
   ColumnSecurityResponseSchema,
   type CreateAttributeRequest,
+  type CreateEmbedAppRequest,
   type CreateFolderRequest,
   type CreateModelRequest,
   type CreateReportRequest,
@@ -30,6 +31,10 @@ import {
   DraftResponseSchema,
   decodeExportNotices,
   defaultDefinition,
+  EmbedAppListResponseSchema,
+  EmbedAppResponseSchema,
+  EmbedAppSecretResponseSchema,
+  type EmbedViewRequest,
   EXPORT_NOTICES_HEADER,
   type ExportNotice,
   FolderGrantsResponseSchema,
@@ -98,6 +103,7 @@ import {
   TestDestinationResponseSchema,
   TokenListResponseSchema,
   type UpdateAttributeRequest,
+  type UpdateEmbedAppRequest,
   type UpdateFolderRequest,
   type UpdateModelRequest,
   type UpdateReportRequest,
@@ -276,6 +282,22 @@ export const api = {
     (await request("/api/share-links", ShareLinkListResponseSchema)).links,
   revokeShareLink: (id: string) => request(`/api/share-links/${id}`, null, { method: "DELETE" }),
   shareSettings: () => request("/api/share-settings", ShareSettingsSchema),
+  /** The embed page's only request; it never signs anyone out. */
+  viewEmbed: (body: EmbedViewRequest, signal?: AbortSignal) =>
+    request("/api/embed/view", ShareViewSchema, { body, signal, silent401: true }),
+  embedApps: async () => (await request("/api/embed/apps", EmbedAppListResponseSchema)).apps,
+  createEmbedApp: (body: CreateEmbedAppRequest) =>
+    request("/api/embed/apps", EmbedAppSecretResponseSchema, { body }),
+  updateEmbedApp: async (id: string, body: UpdateEmbedAppRequest) =>
+    (
+      await request(`/api/embed/apps/${id}`, EmbedAppResponseSchema, {
+        method: "PATCH",
+        body,
+      })
+    ).app,
+  rotateEmbedApp: (id: string) =>
+    request(`/api/embed/apps/${id}/rotate`, EmbedAppSecretResponseSchema, { method: "POST" }),
+  deleteEmbedApp: (id: string) => request(`/api/embed/apps/${id}`, null, { method: "DELETE" }),
   saveShareSettings: (body: ShareSettings) =>
     request("/api/share-settings", ShareSettingsSchema, { method: "PUT", body }),
   listUserTokens: async (userId: string) =>

@@ -11,6 +11,7 @@ export * from "./chart-templates.ts";
 export * from "./column-security.ts";
 export * from "./conditional.ts";
 export * from "./delivery.ts";
+export * from "./embed.ts";
 export * from "./errors.ts";
 export * from "./export.ts";
 export * from "./formats.ts";
