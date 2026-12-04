@@ -109,7 +109,9 @@ export function EmbedPage() {
     case "expired":
       return (
         <Message>
-          <span role="alert">This session has expired. Reload the page to see the report.</span>
+          <span role="alert">
+            This session has expired. Reload the page around it to see the report.
+          </span>
         </Message>
       );
     case "unavailable":

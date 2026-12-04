@@ -225,12 +225,14 @@ export type TokenApp = {
 };
 
 export async function appForToken(sql: SQL, id: string, lock = false): Promise<TokenApp | null> {
-  const [row]: (Omit<TokenApp, "groups"> & { groups: unknown })[] = lock
-    ? await sql`SELECT a.id, a.name::text AS name, a.secret_sealed, a.secret_version,
-        (SELECT coalesce(json_agg(group_id), '[]'::json) FROM embed_app_groups
-         WHERE app_id = a.id) AS groups
-        FROM embed_apps a WHERE a.id = ${id} FOR SHARE OF a`
-    : await sql`SELECT a.id, a.name::text AS name, a.secret_sealed, a.secret_version,
+  // Lock first, then read in a new statement: a statement that waited on the lock would still read
+  // the groups as they were before the change it waited for.
+  if (lock) {
+    const [held] = await sql`SELECT 1 FROM embed_apps WHERE id = ${id} FOR SHARE`;
+    if (!held) return null;
+  }
+  const [row]: (Omit<TokenApp, "groups"> & { groups: unknown })[] =
+    await sql`SELECT a.id, a.name::text AS name, a.secret_sealed, a.secret_version,
         (SELECT coalesce(json_agg(group_id), '[]'::json) FROM embed_app_groups
          WHERE app_id = a.id) AS groups
         FROM embed_apps a WHERE a.id = ${id}`;

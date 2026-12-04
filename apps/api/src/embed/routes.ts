@@ -106,10 +106,10 @@ async function admit(ctx: Ctx, appId: string, token: string): Promise<Admitted> 
   const checked = checkClaims(parsed.payload, Math.floor(Date.now() / 1000), app.id);
   if (!checked.ok) throw checked.reason === "expired" ? expired() : invalid();
   const claims = checked.claims;
-  const attributes = resolveAttributes(claims.attributes, await definedAttributes(sql));
-  if (!attributes) throw invalid();
   const group = claims.group.toLowerCase();
   if (!app.groups.includes(group)) throw notFound();
+  const attributes = resolveAttributes(claims.attributes, await definedAttributes(sql));
+  if (!attributes) throw invalid();
   const principal = embedViewer(
     group,
     attributes.map(({ id, kind, vals }) => ({ id, kind, vals })),
@@ -155,8 +155,6 @@ async function release(ctx: Ctx, seen: Admitted, accessKey: string, view: ShareV
       (await accessKeyNow(tx, principal, report.model_id)) !== accessKey
     )
       throw busy("What this embed may show has just changed; try again");
-    await tx`UPDATE embed_apps SET last_used_at = now() WHERE id = ${app.id}
-      AND (last_used_at IS NULL OR last_used_at < now() - ${LAST_USED_EVERY}::interval)`;
     await ctx.audit(tx, {
       action: "embed.view",
       target: { type: "embed_app", id: app.id, name: now.name },
@@ -169,6 +167,12 @@ async function release(ctx: Ctx, seen: Admitted, accessKey: string, view: ShareV
       },
     });
   });
+  // After the views' shared locks are gone: writing under them would deadlock concurrent views.
+  await ctx.deps.sql`UPDATE embed_apps SET last_used_at = now() WHERE id = ${app.id}
+    AND (last_used_at IS NULL OR last_used_at < now() - ${LAST_USED_EVERY}::interval)`.catch(
+    (err: unknown) =>
+      log.warn("embedding app last use not saved", { app: app.id, err: String(err) }),
+  );
   return view;
 }
 

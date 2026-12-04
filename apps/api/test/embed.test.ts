@@ -418,6 +418,21 @@ describe.skipIf(!hasDb)("embedding", () => {
     expect(used.last_used_at).not.toBeNull();
   });
 
+  test("several views of one app at once all load", async () => {
+    const a = await newApp();
+    const all = await Promise.all([1, 2, 3, 4].map(() => view(a.id, token(a))));
+    expect(all.map((v) => v.status)).toEqual([200, 200, 200, 200]);
+    const [used] = await app.sql`SELECT last_used_at FROM embed_apps WHERE id = ${a.id}`;
+    expect(used.last_used_at).not.toBeNull();
+  });
+
+  test("a group the app doesn't list is not found, before attributes are read", async () => {
+    const a = await newApp();
+    const t = token(a, { group: other, attributes: { Unknown: ["x"] } });
+    const r = await view(a.id, t);
+    expect([r.status, r.body.error.code]).toEqual([404, "embed_not_found"]);
+  });
+
   test("bad tokens get one invalid answer; expired ones say so", async () => {
     const a = await newApp();
     const b = await newApp();
