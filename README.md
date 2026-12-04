@@ -68,6 +68,14 @@ appears to come from the proxy and shares one sign-in limit.
 - **Schedules** run as their **owner**, whoever last saved them. If the owner is disabled or can no
   longer edit the report, the schedule's runs fail with `owner_unavailable` until someone who can
   edit it saves it again.
+- **Deleting a user** (File › Users › Delete user, admins only, never your own account) shows what
+  they own first, then either **transfers** their My reports into a "Transferred reports" folder of
+  another editor's or admin's My reports and makes that person owner of their schedules, or
+  **deletes** their private reports and the schedules they owned. Their sessions, API tokens, share
+  links and queued runs end, and their address leaves schedule recipient lists. Runs, revisions,
+  deliveries and the audit log stay, with their name and email replaced by "Deleted user". The
+  last active admin, and while password sign-in is for admins only the last admin with a password,
+  can't be deleted.
 
 Upgrading keeps today's access: existing reports move to a **Shared** folder that Everyone can edit,
 and Everyone can use existing models. Report names become unique per folder and model. Back up Postgres first;

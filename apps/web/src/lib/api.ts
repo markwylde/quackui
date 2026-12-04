@@ -1,3 +1,4 @@
+import type { DeleteUserRequest } from "@quackui/shared";
 import {
   type AcknowledgeOverlap,
   AttributeListResponseSchema,
@@ -111,6 +112,8 @@ import {
   UploadSourceResponseSchema,
   type User,
   UserAttributesResponseSchema,
+  type UserDeletionSummary,
+  UserDeletionSummarySchema,
   UserListResponseSchema,
   UserResponseSchema,
   VersionListResponseSchema,
@@ -258,6 +261,10 @@ export const api = {
     (await request(`/api/users/${id}`, UserResponseSchema, { method: "PATCH", body })).user,
   resetPassword: async (id: string, password: string): Promise<User> =>
     (await request(`/api/users/${id}/password`, UserResponseSchema, { body: { password } })).user,
+  userDeletion: (id: string): Promise<UserDeletionSummary> =>
+    request(`/api/users/${id}/deletion`, UserDeletionSummarySchema),
+  deleteUser: (id: string, body: DeleteUserRequest) =>
+    request(`/api/users/${id}`, null, { method: "DELETE", body }),
 
   listTokens: async () => (await request("/api/tokens", TokenListResponseSchema)).tokens,
   /** The only response holding the token itself; don't cache it. */

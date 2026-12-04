@@ -17,6 +17,8 @@
     "users.create",
     "users.update",
     "users.resetPassword",
+    "users.deletion",
+    "users.delete",
     "users.tokens",
     "users.revokeToken",
     "users.attributes",

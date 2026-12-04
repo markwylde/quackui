@@ -14,6 +14,7 @@ export const AUDIT_ACTIONS = {
     "user.create",
     "user.update",
     "user.password_reset",
+    "user.delete",
     "token.create",
     "token.revoke",
     "group.create",

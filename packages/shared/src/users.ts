@@ -24,3 +24,20 @@ export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
 
 export const UserResponseSchema = z.object({ user: UserSchema });
 export type UserResponse = z.infer<typeof UserResponseSchema>;
+
+/** Deleting a user: their content goes to another user or is deleted with them (delete-users). */
+export const DeleteUserRequestSchema = z.discriminatedUnion("content", [
+  z.object({ content: z.literal("transfer"), transferTo: z.uuid() }),
+  z.object({ content: z.literal("delete") }),
+]);
+export type DeleteUserRequest = z.infer<typeof DeleteUserRequestSchema>;
+
+/** What a user owns, shown before deleting them. */
+export const UserDeletionSummarySchema = z.object({
+  reports: z.number().int(),
+  folders: z.number().int(),
+  schedules: z.number().int(),
+  apiTokens: z.number().int(),
+  shareLinks: z.number().int(),
+});
+export type UserDeletionSummary = z.infer<typeof UserDeletionSummarySchema>;

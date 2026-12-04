@@ -117,6 +117,7 @@ const RECORDED = [
   "POST /api/users",
   "PATCH /api/users/:id",
   "POST /api/users/:id/password",
+  "DELETE /api/users/:id",
   "POST /api/tokens",
   "DELETE /api/tokens/:id",
   "DELETE /api/users/:id/tokens/:tokenId",

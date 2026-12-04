@@ -20,6 +20,7 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   "user.create": "Created user",
   "user.update": "Changed user",
   "user.password_reset": "Reset password",
+  "user.delete": "Deleted user",
   "token.create": "Created API token",
   "token.revoke": "Revoked API token",
   "group.create": "Created group",
