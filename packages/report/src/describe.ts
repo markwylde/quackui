@@ -8,6 +8,7 @@ import {
   type RunLabels,
 } from "@quackui/shared";
 import { valueLabel } from "./chart.ts";
+import { activeSelections, type Selections } from "./crossfilter.ts";
 import type { DrillState } from "./drill.ts";
 
 const OP_TEXT: Record<FilterOp, string> = {
@@ -43,14 +44,19 @@ export function filterText(
 }
 
 /**
- * The prompt answers and report filters in effect, and each block's drill path, as facts for a
+ * The prompt answers and report filters in effect, each block's drill path and cross-filter
+ * selection, as facts for a
  * exported file's information sheet or a printout's header.
  */
 export function describeContext(
   def: ReportDefinition,
   answers: Record<string, PromptAnswer | undefined>,
   labels: RunLabels,
-  opts: { drill?: Record<string, DrillState | null>; blockTitle?: (id: string) => string } = {},
+  opts: {
+    drill?: Record<string, DrillState | null>;
+    selections?: Selections;
+    blockTitle?: (id: string) => string;
+  } = {},
 ): ExportFact[] {
   const label = (id: string) => labels.fields[id] ?? id;
   const facts: ExportFact[] = [];
@@ -77,6 +83,14 @@ export function describeContext(
     facts.push({
       label: `Drill: ${opts.blockTitle?.(blockId) ?? blockId}`,
       value: `${label(state.field)}: ${state.steps.map((s) => valueLabel(s.value)).join(" > ")}`,
+    });
+  }
+  for (const { block, terms } of activeSelections(def, opts.selections ?? {})) {
+    facts.push({
+      label: `Selection: ${opts.blockTitle?.(block.id) ?? block.id}`,
+      value: terms
+        .map((t) => filterText({ field: t.field, op: "eq", values: [t.value] }, label))
+        .join(", "),
     });
   }
   return facts;

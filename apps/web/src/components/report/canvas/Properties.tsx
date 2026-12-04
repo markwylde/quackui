@@ -683,6 +683,31 @@ export function BlockProperties({
             </Section>
           )}
 
+          <Section title="Interactions">
+            {block.type !== "kpi" && (
+              <label className="flex items-center gap-2 text-[13px]">
+                <input
+                  type="checkbox"
+                  checked={!!block.crossFilter}
+                  onChange={(e) =>
+                    set({ ...block, crossFilter: e.target.checked ? true : undefined })
+                  }
+                />
+                Clicks filter other blocks
+              </label>
+            )}
+            <label className="flex items-center gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                checked={!block.ignoreCrossFilters}
+                onChange={(e) =>
+                  set({ ...block, ignoreCrossFilters: e.target.checked ? undefined : true })
+                }
+              />
+              Filtered by other blocks
+            </label>
+          </Section>
+
           <Section title="Filters">
             <FilterZone
               fields={fields}

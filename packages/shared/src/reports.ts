@@ -74,6 +74,10 @@ const BlockBase = {
   ...ContentBase,
   filters: z.array(FilterSchema).max(MAX_BLOCK_FILTERS).default([]),
   sort: z.array(SortSchema).max(MAX_BLOCK_FIELDS).default([]),
+  /** Clicking a value in Reading selects it and filters the tab's other blocks (cross-filter). */
+  crossFilter: z.literal(true).optional(),
+  /** Not filtered by selections in the tab's other blocks. */
+  ignoreCrossFilters: z.literal(true).optional(),
 };
 
 export const MIN_COLUMN_WIDTH = 40;
@@ -515,6 +519,11 @@ export function writeFeaturesUsed(definition: unknown): string[] {
     ...(usesIgnoreCase ? ["caseInsensitiveFilters"] : []),
     ...(blocks.some(usesValueFormats) ? ["valueFormats"] : []),
     ...(blocks.some((b) => record(b)?.type === "kpi") ? ["kpiTiles"] : []),
+    ...(blocks.some(
+      (b) => record(b)?.crossFilter === true || record(b)?.ignoreCrossFilters === true,
+    )
+      ? ["crossFilters"]
+      : []),
   ];
 }
 

@@ -1,9 +1,13 @@
 import {
+  activeSelections,
+  applySelections,
   type DrillState,
   drillUp,
   reportFieldIndex,
+  type Selections,
   tabBlocks,
   tabOrFirst,
+  toggleSelection,
   validateAnswer,
 } from "@quackui/report";
 import {
@@ -60,6 +64,7 @@ import {
   ReportRefreshView,
   useReportRefresh,
 } from "@/components/report/refresh";
+import { SelectionBar } from "@/components/report/SelectionBar";
 import { TabBar } from "@/components/report/TabBar";
 import { ModelRowScopeNotice } from "@/components/rows/notices";
 import { ShareDialog } from "@/components/share/ShareDialog";
@@ -309,10 +314,17 @@ function ReportReading({
   const [sharing, setSharing] = useState(false);
   const def = r.definition;
   const tab = tabOrFirst(def, tabId);
-  const blocks = useMemo(() => tabBlocks(def, tab.id), [def, tab.id]);
   const { label, promptLabel } = useLabels(model, def);
   const { answers, ignored } = useMemo(() => readAnswers(params, def, model), [params, def, model]);
   const [drills, setDrills] = useState<Record<string, DrillState | null>>({});
+  const [selections, setSelections] = useState<Selections>({});
+  // The report as the screen queries it: receiving blocks carry the selections (cross-filter D3).
+  const viewed = useMemo(() => applySelections(def, selections), [def, selections]);
+  const blocks = useMemo(() => tabBlocks(viewed, tab.id), [viewed, tab.id]);
+  const tabSelections = useMemo(
+    () => activeSelections(def, selections, tab.id),
+    [def, selections, tab.id],
+  );
   const decisions = useDecisions();
   const [actual, setActual] = useState(false);
   const [fit, setFit] = useState(1);
@@ -323,7 +335,7 @@ function ReportReading({
     modelId: r.model.id,
     version: modelVersion,
     model,
-    definition: def,
+    definition: viewed,
     answers,
     drills,
     publication,
@@ -342,6 +354,7 @@ function ReportReading({
     modelId: r.model.id,
     answers,
     drills,
+    selections,
     refreshView: refresh.view,
     qc,
     label,
@@ -402,7 +415,7 @@ function ReportReading({
     doc.active
       ? {
           docId: doc.id,
-          definition: def,
+          definition: viewed,
           tabId: tab.id,
           selectTab: setTab,
           modelId: r.model.id,
@@ -430,6 +443,11 @@ function ReportReading({
           },
           setDrill: (blockId, drill) =>
             setDrills((previous) => ({ ...previous, [blockId]: drill })),
+          selections,
+          setSelection: (blockId, terms) =>
+            setSelections(({ [blockId]: _old, ...rest }) =>
+              terms.length ? { ...rest, [blockId]: terms } : rest,
+            ),
           zoom: (zoom) => setActual(zoom === 1),
         }
       : null,
@@ -635,6 +653,24 @@ function ReportReading({
                 panelId={panelId}
               />
             )}
+            <SelectionBar
+              selections={tabSelections}
+              label={label}
+              blockName={(id) => {
+                const b = def.blocks.find((x) => x.id === id);
+                return b ? blockTitle(b, label) : id;
+              }}
+              onClear={(id) => setSelections(({ [id]: _cleared, ...rest }) => rest)}
+              onClearAll={() =>
+                setSelections((s) =>
+                  Object.fromEntries(
+                    Object.entries(s).filter(
+                      ([id]) => !tabSelections.some((a) => a.block.id === id),
+                    ),
+                  ),
+                )
+              }
+            />
             <div
               id={panelId}
               {...(def.tabs.length > 1
@@ -654,11 +690,13 @@ function ReportReading({
                   tab={tab}
                   modelId={r.model.id}
                   model={model}
-                  report={def}
+                  report={viewed}
                   blocks={blocks}
                   answers={answers}
                   drills={drills}
                   onDrill={(id, next) => setDrills({ ...drills, [id]: next })}
+                  selections={selections}
+                  onSelect={(id, terms) => setSelections((s) => toggleSelection(s, id, terms))}
                   label={label}
                   promptLabel={promptLabel}
                   actual={actual}

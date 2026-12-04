@@ -352,6 +352,58 @@ describe.skipIf(!hasDb)("report export", () => {
       expect(info).toContain("Drill:");
     });
 
+    test("cross-filter selections filter the export as on screen and are recorded", async () => {
+      const crossed = {
+        ...definition,
+        blocks: definition.blocks.map((b) => (b.id === "c" ? { ...b, crossFilter: true } : b)),
+      };
+      const create = (writeFeatures?: string[]) =>
+        app.req("/api/reports", {
+          json: {
+            name: `Crossed ${crypto.randomUUID()}`,
+            modelId,
+            definition: crossed,
+            ...(writeFeatures ? { writeFeatures } : {}),
+          },
+          cookie: app.admin,
+        });
+      const refused = await create(["relativeDates"]);
+      expect(refused.status).toBe(409);
+      expect((await errorOf(refused)).details).toMatchObject({ missing: ["crossFilters"] });
+      const saved = await create(["relativeDates", "crossFilters"]);
+      expect(saved.status).toBe(201);
+      const id = (await readJson(saved)).report.id;
+      const cats = await readJson(
+        await app.req(`/api/models/${modelId}/query`, {
+          json: { spec: { dimensions: [category], sort: [{ field: category, dir: "asc" }] } },
+          cookie: app.admin,
+        }),
+      );
+      const picked = cats.rows[0][0] as string;
+      const csv = async (selections: object) => {
+        const res = await exportReport({ format: "csv", blockId: "t", selections }, app.admin, id);
+        expect(res.status).toBe(200);
+        return (await res.text()).trim().split("\r\n").slice(1);
+      };
+      const all = await csv({});
+      const some = await csv({ c: [{ field: category, value: picked }] });
+      expect(some.length).toBeGreaterThan(0);
+      expect(some.length).toBeLessThan(all.length);
+      expect(some.every((line) => line.startsWith(picked))).toBe(true);
+      // A selection in a block that doesn't send is ignored.
+      expect(await csv({ t: [{ field: category, value: picked }] })).toEqual(all);
+      const book = await sheets(
+        await exportReport(
+          { format: "xlsx", selections: { c: [{ field: category, value: picked }] } },
+          app.admin,
+          id,
+        ),
+      );
+      const info = JSON.stringify(book.Information);
+      expect(info).toContain("Selection: Chart");
+      expect(info).toContain(picked);
+    });
+
     test("an unanswered required prompt makes its blocks unavailable", async () => {
       const required = {
         ...definition,

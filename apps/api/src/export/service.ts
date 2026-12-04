@@ -16,12 +16,14 @@ import {
   writeXlsx,
 } from "@quackui/export";
 import {
+  applySelections,
   type BlockQueries,
   blockQueries,
   type DrillState,
   hasMasked,
   orderedBlocks,
   pivot,
+  type Selections,
   type TabSections,
   tabSections,
 } from "@quackui/report";
@@ -285,12 +287,14 @@ export class ExportService {
       );
     const answers = request.answers as RunAnswers;
     const drill = request.drill as Record<string, DrillState | null>;
+    // The viewer's cross-filter selections, as on screen; only sending blocks' count.
+    const shown = applySelections(def, request.selections as Selections);
 
     const file = await this.slot(this.limiter, client, async (signal, remainingMs) => {
       const badImages = draft ? await imageProblems(this.sql, reportId, def) : [];
       const { loaded, planned, labels, completedAt } = await this.compute(
         actor,
-        { modelId: row.model_id, def, target, answers, drill },
+        { modelId: row.model_id, def: shown, target, answers, drill },
         { signal, remainingMs },
         (loaded) => {
           if (!draft) return;
@@ -333,6 +337,7 @@ export class ExportService {
               return state ? [[p.block.id, state] as const] : [];
             }),
           ),
+          selections: request.selections as Selections,
           blockTitle: (id) => titles.get(id) ?? id,
         }),
         periods: labelledPeriods(periods, labels),

@@ -1,4 +1,10 @@
-import { type BlockSpecs, blockQueries, type DrillState } from "@quackui/report";
+import {
+  applySelections,
+  type BlockSpecs,
+  blockQueries,
+  type DrillState,
+  type Selections,
+} from "@quackui/report";
 import {
   type Block,
   type ExportFormat,
@@ -10,7 +16,7 @@ import {
 } from "@quackui/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import { Download, FileSpreadsheet, FileText, Printer } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useExportCommands } from "@/browser/export";
 import { useExports } from "@/components/export/exports";
 import { livePrintPayload, onlyTab, resultPeriodList } from "@/components/print/payloads";
@@ -53,6 +59,7 @@ export function useReportExport({
   modelId,
   answers,
   drills,
+  selections,
   refreshView,
   qc,
   label,
@@ -75,6 +82,8 @@ export function useReportExport({
   modelId: string;
   answers?: Record<string, PromptAnswer | undefined>;
   drills?: Record<string, DrillState | null>;
+  /** The viewer's cross-filter selections, applied as on screen. */
+  selections?: Selections;
   refreshView: RefreshView;
   qc: QueryClient;
   label: (id: string) => string;
@@ -85,6 +94,8 @@ export function useReportExport({
   /** Print is offered in Reading only. */
   reading: boolean;
 }) {
+  // The report as the screen queries it; `def` stays the one compared with the saved report.
+  const shown = useMemo(() => applySelections(def, selections ?? {}), [def, selections]);
   const read = useCallback(
     (specs: BlockSpecs): BlockState =>
       refreshView.blockState(specs) ?? readBlockPreview(qc, modelId, specs, refreshView.scope),
@@ -94,8 +105,8 @@ export function useReportExport({
     const given: RunAnswers = {};
     for (const [k, v] of Object.entries(answers ?? {})) if (v !== undefined) given[k] = v;
     // The dates the screen shows, so the file can say when its own dates differ.
-    const held = def.blocks.filter(isDataBlock).flatMap((b) => {
-      const q = blockQueries(b, def, model, { answers, drill: drills?.[b.id] ?? null });
+    const held = shown.blocks.filter(isDataBlock).flatMap((b) => {
+      const q = blockQueries(b, shown, model, { answers, drill: drills?.[b.id] ?? null });
       if (q.kind !== "ready") return [];
       const s = read(q.specs);
       return s.status === "success" ? [s.results] : [];
@@ -104,6 +115,7 @@ export function useReportExport({
     return {
       answers: given,
       drill: drills ?? {},
+      ...(selections && Object.keys(selections).length ? { selections } : {}),
       ...(JSON.stringify(def) !== JSON.stringify(savedDef) ? { definition: def } : {}),
       ...(screenPeriods.length ? { screenPeriods } : {}),
     };
@@ -112,13 +124,13 @@ export function useReportExport({
   const printer = usePrint();
 
   const blockReason = (block: Block) =>
-    liveBlockReason(block, def, model, answers, drills?.[block.id], promptLabel);
+    liveBlockReason(block, shown, model, answers, drills?.[block.id], promptLabel);
   const reportReason =
     exports.blocked ??
     blocked ??
     (def.blocks.length === 0
       ? "This report has no blocks"
-      : def.blocks.every((b) => blockReason(b))
+      : shown.blocks.every((b) => blockReason(b))
         ? NO_DATA
         : null);
   const reason = (format: ExportFormat, blockId?: string): string | null => {
@@ -129,7 +141,7 @@ export function useReportExport({
       return format === "pdf" && reportReason === NO_DATA && !def.blocks.some(isDataBlock)
         ? null
         : reportReason;
-    const block = def.blocks.find((b) => b.id === blockId);
+    const block = shown.blocks.find((b) => b.id === blockId);
     if (!block) return "That block isn’t in this report";
     if (format === "pdf") return "PDF export is whole-report only";
     return blockReason(block);
@@ -141,7 +153,7 @@ export function useReportExport({
   const run = (format: ExportFormat, blockId?: string) => () =>
     void exportFile(format, blockId).catch(() => {});
 
-  const shownTab = onlyTab(def, tabId);
+  const shownTab = onlyTab(shown, tabId);
   const print = () =>
     printer.print(() => ({
       ...livePrintPayload({
@@ -150,6 +162,7 @@ export function useReportExport({
         model,
         answers,
         drills,
+        selections,
         read,
         label,
         promptLabel,

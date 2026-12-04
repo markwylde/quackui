@@ -77,3 +77,10 @@ test("model default formats need the value formats feature", () => {
     }),
   ).toEqual(["valueFormats"]);
 });
+
+test("either cross-filter setting needs its feature", () => {
+  const used = (b: object) => writeFeaturesUsed({ blocks: [{ id: "t", type: "table", ...b }] });
+  expect(used({})).toEqual([]);
+  expect(used({ crossFilter: true })).toEqual(["crossFilters"]);
+  expect(used({ ignoreCrossFilters: true })).toEqual(["crossFilters"]);
+});

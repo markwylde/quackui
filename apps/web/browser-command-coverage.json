@@ -176,6 +176,7 @@
     "reports.setTimeZone",
     "reports.setAnswers",
     "reports.drill",
+    "reports.crossFilter",
     "reports.refresh",
     "reports.results",
     "reports.inspectRendering",

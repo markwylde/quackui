@@ -6,6 +6,7 @@ import {
   type DrillState,
   describeContext,
   hasMasked,
+  type Selections,
 } from "@quackui/report";
 import {
   type Block,
@@ -108,6 +109,7 @@ export function livePrintPayload({
   model,
   answers,
   drills,
+  selections,
   read,
   label,
   promptLabel,
@@ -118,6 +120,7 @@ export function livePrintPayload({
   model: ModelDefinition;
   answers?: Record<string, PromptAnswer | undefined>;
   drills?: Record<string, DrillState | null>;
+  selections?: Selections;
   /** The results on screen for a block's queries. */
   read: (specs: BlockSpecs) => BlockState;
   label: (id: string) => string;
@@ -166,6 +169,7 @@ export function livePrintPayload({
       { fields: labels, prompts },
       {
         drill: drills,
+        selections,
         blockTitle: (id) => names.get(id) ?? id,
       },
     ),

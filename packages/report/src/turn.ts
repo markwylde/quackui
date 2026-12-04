@@ -90,7 +90,15 @@ export function turnInto(
   const isMeasure = (id: string) => fields.get(id)?.role === "measure";
   const dims = order.filter((id) => !isMeasure(id));
   const measures = order.filter(isMeasure);
-  const base = { id: block.id, title: block.title, tabId: block.tabId, layout: block.layout };
+  const base = {
+    id: block.id,
+    title: block.title,
+    tabId: block.tabId,
+    layout: block.layout,
+    // Cross-filter settings belong to the block, whatever it shows.
+    ...(block.crossFilter ? { crossFilter: true as const } : {}),
+    ...(block.ignoreCrossFilters ? { ignoreCrossFilters: true as const } : {}),
+  };
   // A table turned crosstab (or back) keeps its header setting.
   const headers =
     (block.type === "table" || block.type === "crosstab") && block.fixedHeaders === false
