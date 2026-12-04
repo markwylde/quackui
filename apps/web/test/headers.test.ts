@@ -2,10 +2,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createWebServer } from "../server.ts";
+import { CANONICAL_ORIGIN_RE } from "@quackui/shared";
+import { embedPolicy, FRAME_ORIGIN_RE } from "../headers.ts";
+import { createWebServer, longRouteTimeout } from "../server.ts";
 
 const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+const APP = "11111111-1111-4111-8111-111111111111";
+const BAD_APP = "22222222-2222-4222-8222-222222222222";
+const SLOW_APP = "33333333-3333-4333-8333-333333333333";
+const UNKNOWN_APP = "44444444-4444-4444-8444-444444444444";
 
 let dir: string;
 let empty: string;
@@ -40,6 +47,15 @@ beforeAll(() => {
       if (pathname === "/api/policy")
         return new Response("x", { headers: { "referrer-policy": "no-referrer" } });
       if (pathname === "/api/down") return Response.json({ status: "down" }, { status: 503 });
+      const frame = /^\/api\/embed\/apps\/([^/]+)\/frame$/.exec(pathname)?.[1];
+      if (frame === APP)
+        return Response.json({ origins: ["https://portal.example.com", "http://localhost:5173"] });
+      if (frame === BAD_APP)
+        return Response.json({
+          origins: ["https://a.example; script-src *", "https://ok.example"],
+        });
+      if (frame === SLOW_APP) return new Promise<Response>(() => {});
+      if (frame) return Response.json({ error: { code: "not_found" } }, { status: 404 });
       if (pathname === "/api/sso") {
         const headers = new Headers({ location: "https://idp.example/authorize" });
         headers.append("set-cookie", "a=1; HttpOnly");
@@ -114,6 +130,68 @@ describe("security headers", () => {
     const p = await fetch(`${base}/api/policy`);
     expect(p.headers.get("referrer-policy")).toBe("no-referrer");
     expect(p.headers.get("content-security-policy")).toBe(CSP);
+  });
+});
+
+describe("embed pages", () => {
+  const frameAncestors = (r: Response) =>
+    (r.headers.get("content-security-policy") ?? "")
+      .split(";")
+      .map((d) => d.trim())
+      .filter((d) => d.startsWith("frame-ancestors"));
+
+  test("an app's page is framable by its origins only, and never stored", async () => {
+    const r = await fetch(`${base}/embed/${APP}`);
+    expect(r.status).toBe(200);
+    expect(frameAncestors(r)).toEqual([
+      "frame-ancestors https://portal.example.com http://localhost:5173",
+    ]);
+    expect(r.headers.get("content-security-policy")).toBe(
+      CSP.replace(
+        "frame-ancestors 'none'",
+        "frame-ancestors https://portal.example.com http://localhost:5173",
+      ),
+    );
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await r.text()).toBe("<!doctype html>");
+    const upper = await fetch(`${base}/embed/${APP.toUpperCase()}/`);
+    expect(frameAncestors(upper)[0]).toContain("https://portal.example.com");
+  });
+
+  test("an unknown app, a slow API or a broken one keeps framing denied", async () => {
+    for (const url of [
+      `${base}/embed/${UNKNOWN_APP}`,
+      `${base}/embed/${SLOW_APP}`,
+      `${serve(dir, "http://127.0.0.1:1")}/embed/${APP}`,
+    ]) {
+      const r = await fetch(url);
+      expect(r.status).toBe(200);
+      expect(frameAncestors(r)).toEqual(["frame-ancestors 'none'"]);
+    }
+  }, 10_000);
+
+  test("stored origins can't add directives", async () => {
+    const r = await fetch(`${base}/embed/${BAD_APP}`);
+    expect(frameAncestors(r)).toEqual(["frame-ancestors https://ok.example"]);
+    expect(r.headers.get("content-security-policy")).not.toContain("script-src *");
+    expect(embedPolicy(["'self'", "*", "https://x.example/path"])).toEndWith(
+      "frame-ancestors 'none'",
+    );
+  });
+
+  test("other pages, a malformed app id and the share page stay unframable", async () => {
+    for (const path of ["/reports", "/share", `/embed/${APP}/x`, "/embed/not-an-id", "/embed"])
+      expectDefaults(await fetch(`${base}${path}`));
+  });
+
+  test("the web image's origin pattern is the shared one", () => {
+    expect(FRAME_ORIGIN_RE.source).toBe(CANONICAL_ORIGIN_RE.source);
+  });
+
+  test("embedded views get the long-route timeout", () => {
+    expect(longRouteTimeout("POST", "/api/embed/view", { exportTimeoutS: 300 })).toBe(310_000);
+    expect(longRouteTimeout("GET", "/api/embed/view", { exportTimeoutS: 300 })).toBeNull();
   });
 });
 

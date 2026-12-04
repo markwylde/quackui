@@ -227,12 +227,9 @@ export async function rowAccessFor(
     );
     const mine = rules.filter((r) => groups.has(String(r.group_id).toLowerCase()));
     if (!mine.some((r) => r.unrestricted)) {
-      const attributes = new Map(
-        ((parseJson<AttributeRow[]>(row?.attributes) ?? []) as AttributeRow[]).map((a) => [
-          String(a.id).toLowerCase(),
-          a,
-        ]),
-      );
+      const held: AttributeRow[] =
+        user.attributes ?? ((parseJson<AttributeRow[]>(row?.attributes) ?? []) as AttributeRow[]);
+      const attributes = new Map(held.map((a) => [String(a.id).toLowerCase(), a]));
       filter = canonicalRowFilter({
         kind: "anyOf",
         rules: mine

@@ -5,12 +5,14 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { App } from "./App";
 import { installBrowserCommands } from "./browser/commands";
+import { isEmbedPath } from "./components/embed/embed";
 import { isSharePath } from "./components/share/share";
 import "@fontsource-variable/inter";
 import "./styles.css";
 
-// Share pages have no commands.
-if (!isSharePath(window.location.pathname)) installBrowserCommands();
+// Share and embed pages have no commands.
+const path = window.location.pathname;
+if (!isSharePath(path) && !isEmbedPath(path)) installBrowserCommands();
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },

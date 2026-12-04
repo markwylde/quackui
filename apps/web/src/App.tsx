@@ -1,8 +1,10 @@
 import { Route, Routes, useLocation } from "react-router";
 import { RequireAuth, useUnauthorizedRedirect } from "./auth";
 import { useSessionCommands } from "./browser/session";
+import { isEmbedPath } from "./components/embed/embed";
 import { isSharePath } from "./components/share/share";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
+import { EmbedPage } from "./pages/EmbedPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
@@ -17,7 +19,9 @@ import { Shell } from "./shell/Shell";
 export function App() {
   const { pathname } = useLocation();
   // Outside sign-in and everything that asks who is signed in.
-  return isSharePath(pathname) ? <SharePage /> : <SignedIn />;
+  if (isSharePath(pathname)) return <SharePage />;
+  if (isEmbedPath(pathname)) return <EmbedPage />;
+  return <SignedIn />;
 }
 
 function SignedIn() {

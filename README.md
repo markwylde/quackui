@@ -329,6 +329,54 @@ days), a group and optionally a password, and keeps the prompt answers applied w
   wrong passwords in all. Behind a proxy, set `QUACKUI_TRUSTED_PROXIES` so addresses are told apart.
 - **Audit log.** Creating, revoking, the setting, every view and every wrong password are recorded.
 
+## Embedding
+
+Reports can be shown inside another application, to that application's own users, without QuackUI
+accounts. An admin registers the application in **File › Embedding** with:
+
+- **Allowed origins**, such as `https://portal.example.com`: the only sites that may frame its
+  reports. `http` is accepted only for `localhost` and loopback addresses.
+- **Groups** (not Everyone) its tokens may use. A viewer reads data as a member of one of them and
+  Everyone: reports in folders those can view, rows by row security, columns by column security.
+
+Creating the app, or **Rotate secret**, shows a signing secret once (it needs `QUACKUI_SECRET_KEY`,
+and is stored encrypted with it). Keep it on the host's server. For each page view, the host's
+server signs a short-lived HS256 JWT and frames `https://<quackui>/embed/<app id>#<token>`:
+
+```js
+import { createHmac } from "node:crypto";
+
+const b64 = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
+
+export function embedToken(secret, claims) {
+  const input = `${b64({ alg: "HS256", typ: "JWT" })}.${b64(claims)}`;
+  return `${input}.${createHmac("sha256", secret).update(input).digest("base64url")}`;
+}
+
+// const now = Math.floor(Date.now() / 1000);
+// embedToken(secret, { iss: appId, report: reportId, group: groupId, sub: user.id,
+//   iat: now, exp: now + 300, attributes: { Region: [user.region] } });
+```
+
+Any JWT library works too (HS256, the secret string as the key).
+
+- **Claims.** `iss` the app id, `report` the report id (from its address), `group` one of the
+  app's groups, `sub` your user's id (up to 200 characters, kept in the audit log), `iat` and `exp`
+  at most 600 seconds apart. `attributes` sets user attributes by name, for row rules that use them;
+  the viewer has no others. Unknown attribute names and values of the wrong kind make the token
+  invalid, so renaming an attribute needs the host to send the new name.
+- **The token is the credential.** Whoever holds it can view until it expires, from anywhere;
+  allowed origins only decide who may frame the page. Issue a new one per page view. The page reads
+  it from the fragment, which browsers don't send, and removes it from the address.
+- **The page.** The report's tabs and blocks with current data and prompt defaults, scaled to the
+  frame, with no QuackUI header. Add `?theme=dark` or `?theme=light` before the `#` to fix the
+  theme. Viewers can't edit, change prompts, drill or export.
+- **Stopping it.** Deleting the app stops all its embeds at once. Rotating the secret stops tokens
+  signed with the old one immediately, so embeds fail until the host uses the new one.
+- **Limits.** 300 views per app and address in 15 minutes, and a small number computed at once,
+  apart from share links and exports. Every view is in the audit log with the app, report, group,
+  `sub`, attribute names (not values) and address.
+
 ## Report history
 
 Every save keeps the report's name, description and content as a revision, with who saved it and
@@ -451,7 +499,7 @@ the audit log.
 
 **File › Audit log** shows admins who did what and when: sign-ins (refused ones too), changes to
 users, API tokens, groups, grants, row and column security, edits to reports, folders, models, sources, schedules and
-destinations, exports, deliveries, and share links and their views. Entries can be filtered and exported as CSV, and the export
+destinations, exports, deliveries, share links and their views, and embedding apps and embedded views. Entries can be filtered and exported as CSV, and the export
 is recorded too.
 
 - **What an entry holds.** The time, the person (and the API token, if one was used), the action, the item, the client's IP address and

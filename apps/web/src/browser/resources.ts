@@ -16,6 +16,7 @@ import {
   DestinationRequestSchema,
   DestinationSchema,
   DraftRequestSchema,
+  EmbedAppSchema,
   FolderGrantsResponseSchema,
   FolderSchema,
   GroupRequestSchema,
@@ -42,6 +43,7 @@ import {
   TestDestinationRequestSchema,
   TestDestinationResponseSchema,
   UpdateAttributeRequestSchema,
+  UpdateEmbedAppRequestSchema,
   UserAttributeSchema,
   UserAttributeValuesSchema,
 } from "@quackui/shared";
@@ -55,6 +57,7 @@ import {
   UNSAVED_RESTORE,
 } from "@/components/report/versions";
 import { SETTING_CONFIRM } from "@/components/share/share";
+import { DELETE_DETAIL as EMBED_DELETE_DETAIL } from "@/file/EmbeddingPage";
 import { ApiError, api } from "@/lib/api";
 import { retentionText } from "@/lib/audit";
 import { localId } from "@/lib/id";
@@ -65,6 +68,7 @@ import {
   columnSecurityKey,
   DESTINATIONS_KEY,
   destinationsChanged,
+  EMBED_APPS_KEY,
   FOLDERS_KEY,
   folderGrantsKey,
   GROUPS_KEY,
@@ -1427,6 +1431,71 @@ define(
         return { saved: true, ...saved };
       } finally {
         await qc.invalidateQueries({ queryKey: SHARE_LINKS_KEY });
+      }
+    });
+  },
+  admin,
+);
+
+// Any script in the page can call commands, so none creates an app, rotates its secret or returns one.
+const embedAppsResult = {
+  description:
+    "Embedding apps with name, allowed origins, groups and last use; never their secrets",
+  schema: z.array(EmbedAppSchema),
+  relatedCommands: ["embedding.update", "embedding.delete"],
+};
+define(
+  "embedding.list",
+  noInput,
+  "List embedding apps",
+  embedAppsResult,
+  "Reads every embedding app",
+  {},
+  () => api.embedApps(),
+  admin,
+);
+define(
+  "embedding.update",
+  z.strictObject({ appId: id }).extend(UpdateEmbedAppRequestSchema.shape),
+  "Change an embedding app's name, allowed origins or groups",
+  { description: "The app as saved", schema: EmbedAppSchema },
+  "Changes which sites may frame its reports, and which groups its tokens may use, from the next view",
+  { appId: exampleId, origins: ["https://portal.example.com"] },
+  async ({ qc }, { appId, ...body }) => {
+    try {
+      return await api.updateEmbedApp(appId, body);
+    } finally {
+      await qc.invalidateQueries({ queryKey: EMBED_APPS_KEY });
+    }
+  },
+  admin,
+);
+define(
+  "embedding.delete",
+  z.strictObject({ appId: id }),
+  "Delete an embedding app",
+  "Whether it was deleted, or a pending decision",
+  "Every embed of the app stops at once",
+  { appId: exampleId },
+  async ({ qc }, { appId }) => {
+    const apps = await api.embedApps();
+    const app = apps.find((a) => a.id === appId.toLowerCase());
+    if (!app) throw new CommandError("not_found", "No embedding app has this id.");
+    const { decisions } = requireWorkspace();
+    return decisions.run(async (prompt) => {
+      const choice = await askToDelete(
+        prompt,
+        `embed-app:${app.id}`,
+        `Delete ${app.name}?`,
+        EMBED_DELETE_DETAIL,
+        "Delete app",
+      );
+      if (choice === "cancel") return { deleted: false };
+      try {
+        await api.deleteEmbedApp(app.id);
+        return { deleted: true };
+      } finally {
+        await qc.invalidateQueries({ queryKey: EMBED_APPS_KEY });
       }
     });
   },

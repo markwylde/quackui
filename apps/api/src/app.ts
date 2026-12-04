@@ -11,6 +11,7 @@ import { tokenRoutes } from "./auth/token-routes.ts";
 import { applyTokenScopes } from "./auth/token-scopes.ts";
 import { tokenResolver } from "./auth/tokens.ts";
 import { deliveryRoutes } from "./delivery/routes.ts";
+import { embedRoutes } from "./embed/routes.ts";
 import { exportRoutes } from "./export/routes.ts";
 import { healthRoutes } from "./health.ts";
 import { type AppDeps, errorResponse, errors, makeHandler } from "./http.ts";
@@ -51,6 +52,7 @@ export function createRoutes(input: AppDeps) {
     ...exportRoutes(handler),
     ...deliveryRoutes(handler),
     ...shareRoutes(handler),
+    ...embedRoutes(handler),
     ...auditRoutes(handler),
   };
   applyTokenScopes(routes);
