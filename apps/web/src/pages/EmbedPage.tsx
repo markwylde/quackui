@@ -146,7 +146,7 @@ function Fitted({ payload }: { payload: PrintPayload }) {
   useLayoutEffect(() => {
     const el = frame.current;
     if (!el) return;
-    const fit = () => setScale(Math.min(1, el.clientWidth / PRINT_WIDTH));
+    const fit = () => setScale(Math.min(1, (el.clientWidth - 24) / PRINT_WIDTH));
     fit();
     if (typeof ResizeObserver === "undefined") return;
     const o = new ResizeObserver(fit);
@@ -154,7 +154,8 @@ function Fitted({ payload }: { payload: PrintPayload }) {
     return () => o.disconnect();
   }, []);
   return (
-    <main ref={frame} className="h-full overflow-auto bg-canvas" data-embed-view>
+    // Reports are drawn on light paper in either theme, as on share pages: the whole frame is paper.
+    <main ref={frame} className="min-h-dvh overflow-auto bg-[#fff] p-3" data-embed-view>
       <div className="mx-auto w-fit" style={scale < 1 ? { zoom: scale } : undefined}>
         <Boundary>
           <PrintLayout payload={payload} />
@@ -166,7 +167,7 @@ function Fitted({ payload }: { payload: PrintPayload }) {
 
 function Message({ children }: { children: ReactNode }) {
   return (
-    <main className="flex h-full flex-col items-center justify-center gap-3 bg-canvas px-4 text-center text-[13px] text-fg-3">
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-canvas px-4 text-center text-[13px] text-fg-3">
       {children}
     </main>
   );

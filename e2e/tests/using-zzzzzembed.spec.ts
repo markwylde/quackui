@@ -124,7 +124,12 @@ test("an app embeds a report in another site with a signed token", async ({ page
   const now = Math.floor(Date.now() / 1000);
   const claims = { iss: app, report, group, sub: "customer-42", iat: now, exp: now + 300 };
   const quackui = new URL(page.url()).origin;
-  const guest = await browser.newContext({ viewport: { width: 1100, height: 680 } });
+  // The host page is served by the test, so Chromium counts it as public and asks before it may
+  // frame QuackUI on localhost; a real host and QuackUI are both public.
+  const guest = await browser.newContext({
+    viewport: { width: 1100, height: 680 },
+    permissions: ["local-network-access"],
+  });
   const host = await guest.newPage();
   const requests: string[] = [];
   host.on("request", (r) => requests.push(r.url()));

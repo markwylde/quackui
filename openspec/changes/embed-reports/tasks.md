@@ -22,8 +22,8 @@
 
 ## 4. Integration
 
-- [ ] 4.1 Add an e2e test: admin creates an app with the test host's origin, a host page served on a second origin (`http://127.0.0.1:<port>` from the test while QuackUI is on `localhost`) frames a signed token and the report shows, a page on another origin is refused framing and a bad token shows nothing (row limiting by token attributes is covered by the API tests); screenshots of File › Embedding and the embedded report in light and dark; verify with `scripts/e2e.sh`
-- [ ] 4.2 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` and `openspec validate --all`; verify all pass
+- [x] 4.1 Add an e2e test: admin creates an app with the test host's origin, a host page served on a second origin (`http://127.0.0.1:<port>` from the test while QuackUI is on `localhost`) frames a signed token and the report shows, a page on another origin is refused framing and a bad token shows nothing (row limiting by token attributes is covered by the API tests); screenshots of File › Embedding and the embedded report in light and dark; verify with `scripts/e2e.sh`
+- [x] 4.2 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` and `openspec validate --all`; verify all pass
 
 ## Workflow follow-up
 
