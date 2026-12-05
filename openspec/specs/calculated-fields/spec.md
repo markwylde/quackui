@@ -19,11 +19,16 @@ A formula SHALL support:
 - `+ - * /`, comparisons, `and`, `or`, `not` and parentheses;
 - `if`, `coalesce`, `nullif`, `is_null`, `abs`, `round`, `floor`, `ceil`;
 - `concat`, `upper`, `lower`, `trim`, `length`, `substring`, `contains`, `replace`, `left`, `right`;
-- `year`, `quarter`, `month`, `day`, `days_between`, `date_trunc`, `date_add`, `weekday`, `iso_week`, `iso_year`.
+- `year`, `quarter`, `month`, `day`, `days_between`, `date_trunc`, `date_add`, `weekday`, `iso_week`, `iso_year`;
+- in measure calculations, the analytic functions `running_total`, `rank`, `percent_of_total`, `previous` and `year_ago`.
 
 #### Scenario: Price band
 - **WHEN** a dimension is defined as `if([List price] >= 100, "Premium", "Standard")`
 - **THEN** it is accepted as a text dimension
+
+#### Scenario: Share of total
+- **WHEN** a measure is defined as `percent_of_total([Net amount])`
+- **THEN** it is accepted as a number measure
 
 ### Requirement: Text and number functions
 Text functions SHALL count characters and be case-sensitive. `substring(text, start, length?)` SHALL count `start` from 1, require whole numbers with `start` at least 1 and `length` at least 0, and give empty text past the end. `contains(text, part)` SHALL be true when `part` occurs in `text`. `round(x, digits?)` SHALL round halves away from zero, with `digits` a literal from -10 to 10, default 0.
@@ -87,7 +92,7 @@ A dimension calculation SHALL be evaluated for each row before grouping. It SHAL
 - **THEN** it is rejected, saying no referenced table reaches both
 
 ### Requirement: Measure calculations
-A measure calculation SHALL combine literals and aggregates: references to measures, optionally with another allowed aggregation; other measure calculations; and `sum`, `avg`, `min`, `max`, `count` or `count_distinct` over one dimension or dimension calculation, as that aggregation allows its type. A field used outside an aggregate that is not a measure SHALL be rejected, and aggregates SHALL not be nested.
+A measure calculation SHALL combine literals and aggregates: references to measures, optionally with another allowed aggregation; other measure calculations; `sum`, `avg`, `min`, `max`, `count` or `count_distinct` over one dimension or dimension calculation, as that aggregation allows its type; and analytic functions over those. A field used outside an aggregate that is not a measure SHALL be rejected, except as an analytic function's dimension argument, and aggregates SHALL not be nested.
 
 #### Scenario: Ratio of aggregates
 - **WHEN** a measure is defined as `[Margin] / [Net amount]`
@@ -96,6 +101,10 @@ A measure calculation SHALL combine literals and aggregates: references to measu
 #### Scenario: Sum of a row calculation
 - **WHEN** a measure is defined as `sum([Line value])`
 - **THEN** each group sums the line value of its rows
+
+#### Scenario: Growth on last year
+- **WHEN** a measure is defined as `[Net amount] / year_ago([Net amount], [Year]) - 1`
+- **THEN** it is accepted, with Year as a dimension argument rather than a value
 
 ### Requirement: Calculation limits
 A calculation SHALL be rejected if it references no field (dimension) or no aggregate (measure), exceeds 2,000 characters, or after expansion 200 operations, 20 nesting levels or 20 distinct aggregates, or forms a cycle. A model SHALL hold at most 200 calculations, a report 30, and a query 1,000 expanded operations. Excess SHALL be refused without building the full expansion.
