@@ -62,6 +62,9 @@ async function run(job: QueryJob): Promise<QueryReply> {
   con = c;
   try {
     await c.run("SET TimeZone = 'UTC'");
+    // A CSV file is read only with the dialect recorded at introspection, never detected again.
+    if (job.attachments.some((a) => a.format === "csv" && !a.dialect))
+      return { ok: false, code: "containment", error: "A CSV source has no recorded format" };
     try {
       await openSources(c, job.attachments);
     } catch (e) {

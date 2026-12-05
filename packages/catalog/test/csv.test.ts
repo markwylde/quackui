@@ -160,6 +160,14 @@ test("settings override detection", async () => {
   expect(off.catalog.tables[0]?.rowCount).toBe(2);
   expect(cols(off.catalog.tables[0])).toEqual(["column0:VARCHAR", "column1:VARCHAR"]);
 
+  // Every row numeric: detection finds no header; the admin says the first row is one.
+  const numeric = join(dir, "numeric.csv");
+  csv(numeric, "2020,2021\n1,2\n3,4");
+  expect((await introspect(numeric, opts(dir))).catalog.tables[0]?.rowCount).toBe(3);
+  const on = await introspect(numeric, opts(dir, { header: true }));
+  expect(on.catalog.tables[0]?.rowCount).toBe(2);
+  expect(cols(on.catalog.tables[0])).toEqual(["2020:BIGINT", "2021:BIGINT"]);
+
   const skip = join(dir, "skip.csv");
   csv(skip, "exported by tool\nid,v\n1,NA\n2,3");
   const s = await introspect(skip, opts(dir, { skipRows: 1, nullString: "NA" }));

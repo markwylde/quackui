@@ -104,6 +104,16 @@ test("the query sandbox reads CSV with its recorded dialect, joins formats and w
   const stale = await run("SELECT sum(order_id) FROM o.main.orders");
   expect(stale).toMatchObject({ ok: false, code: "source_changed" });
   expect(JSON.stringify(stale)).not.toContain("service interrupted");
+
+  // Without a recorded dialect the worker refuses rather than detect one itself.
+  const undetected = await runQueryWorker(
+    job(
+      "SELECT 1",
+      attachments.map((a) => ({ ...a, dialect: undefined })),
+    ),
+    { timeoutMs: 30_000 },
+  );
+  expect(undetected).toMatchObject({ ok: false, code: "containment" });
 });
 
 describe.skipIf(!hasDb)("CSV sources", () => {
@@ -209,8 +219,10 @@ describe.skipIf(!hasDb)("CSV sources", () => {
     expect((await query(spec)).cached).toBe(true);
     writeFileSync(file(), `${ORDERS}4,1,100,secret-d\n`);
     expect(await query(spec)).toMatchObject({ cached: false, rows: [[135.5]] });
+    // A file still being written: the next scan reads the rows there are by then.
     await app.sources.run();
     expect((await sourceByPath(app, "finance/orders.csv")).status).toBe("ready");
+    expect((await detail()).catalog.tables[0].rowCount).toBe(4);
     writeFileSync(file(), ORDERS);
     await app.sources.run();
   });
@@ -261,7 +273,15 @@ describe.skipIf(!hasDb)("CSV sources", () => {
     ])
       expect((await settings({ settings: bad })).status).toBe(400);
     const kinds = (await sourceByPath(app, "kinds.duckdb")).id;
+    const [kindsBefore] = await app.sql`SELECT status, updated_at FROM sources WHERE id = ${kinds}`;
     expect((await settings({ settings: {} }, app.admin, kinds)).status).toBe(409);
+    expect((await app.sql`SELECT status, updated_at FROM sources WHERE id = ${kinds}`)[0]).toEqual(
+      kindsBefore,
+    );
+    expect(
+      await app.sql`SELECT 1 FROM audit_log WHERE action = 'source.csv_settings'
+                    AND target_id = ${kinds}`,
+    ).toHaveLength(0);
     expect(
       (await settings({ settings: {} }, app.admin, "00000000-0000-4000-8000-000000000000")).status,
     ).toBe(404);
@@ -344,6 +364,26 @@ describe.skipIf(!hasDb)("CSV sources", () => {
     expect((await detail()).source.status).toBe("ready");
     expect((await settings({ settings: {} })).status).toBe(200);
     await app.sources.run();
+  });
+
+  test("settings saved during an introspection that fails leave it pending, not in error", async () => {
+    await app.sql`UPDATE sources SET status = 'pending' WHERE id = ${source}`;
+    const opening = app.sources.openingOf.bind(app.sources);
+    let saved: Promise<Response> | undefined;
+    const spy = spyOn(app.sources, "openingOf").mockImplementation((row) => {
+      saved = settings({ settings: { delimiter: "," } });
+      return { ...opening(row), path: join(app.dataDir, "finance/gone.csv") };
+    });
+    try {
+      await app.sources.introspectOne(source);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await saved)?.status).toBe(200);
+    expect((await detail()).source).toMatchObject({ status: "pending", error: null });
+    expect((await settings({ settings: {} })).status).toBe(200);
+    await app.sources.run();
+    expect((await detail()).source.status).toBe("ready");
   });
 
   test("a missing file keeps its settings and status", async () => {

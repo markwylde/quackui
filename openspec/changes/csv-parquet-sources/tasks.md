@@ -24,7 +24,7 @@
 - [x] 3.4 Upload accepts CSV by name when contents are neither format; CSV probe; error wording with a CSV branch in the probe failure message
 - [x] 3.5 `PUT /api/sources/:id/csv-settings` (admin, 404/409/400, row lock without the advisory lock, version bump, pending, audit, scan request)
 - [x] 3.6 Query service passes format and recorded dialect to the worker; `fileState` includes `introspected_at` for CSV; a missing or invalid dialect fails closed; CSV conversion errors map to 409 `source_not_ready` with the reason and request a rescan
-- [x] 3.7 API tests: discovery and upload of CSV, unknown text upload, Parquet named `.csv`, settings endpoint (roles, validation, non-CSV, re-read, kept across rescans, audit), query over CSV, cross-format join, cache invalidated by file change and by settings change, sandbox refuses other CSV files, settings saved during an introspection, stale dialect → 409 and rescan, column security hides detected columns, hive-style folder adds no column, header-only and empty files
+- [x] 3.7 API tests: discovery and upload of CSV, unknown text upload, Parquet named `.csv`, settings endpoint (roles, validation, non-CSV, re-read, kept across rescans, audit), query over CSV, cross-format join, cache invalidated by file change and by settings change, sandbox refuses other CSV files, settings saved during an introspection (succeeding or failing), stale dialect → 409 and rescan, column security hides detected columns, empty file → error (hive-style folders and header-only files are covered in the catalog tests)
 
 ## 4. Web
 

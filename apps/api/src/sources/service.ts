@@ -259,8 +259,8 @@ export class SourcesService {
   private async introspectPending(): Promise<void> {
     const tried = new Set<string>();
     for (;;) {
-      const rows: { id: string }[] = await this.sql`
-        SELECT id FROM sources WHERE status = 'pending' OR (status = 'ready' AND needs_refresh)
+      const rows: { id: string; csv_settings_version: number }[] = await this.sql`
+        SELECT id, csv_settings_version FROM sources WHERE status = 'pending' OR (status = 'ready' AND needs_refresh)
         ORDER BY status = 'pending' DESC, created_at, id`;
       const next = rows.find((r) => !tried.has(r.id));
       if (!next) return;
@@ -272,7 +272,8 @@ export class SourcesService {
         const message = err instanceof Error ? err.message : String(err);
         log.error("source introspection failed", { source: next.id, error: message });
         await this.sql`UPDATE sources SET status = 'error', error = ${message}, updated_at = now()
-                       WHERE id = ${next.id} AND status IN ('pending', 'ready')`;
+                       WHERE id = ${next.id} AND status IN ('pending', 'ready')
+                         AND csv_settings_version = ${next.csv_settings_version}`;
       }
     }
   }

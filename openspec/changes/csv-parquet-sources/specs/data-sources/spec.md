@@ -124,7 +124,7 @@ The system SHALL open source files read-only, with extension loading and externa
 
 #### Scenario: CSV row that does not fit
 - **WHEN** a CSV file's column is detected as a number from its first rows and a later row holds text in that column
-- **THEN** the source shows status `error` with DuckDB's reason, which names the line, and other sources are introspected normally
+- **THEN** the source shows status `error` with a reason naming the line, without the row's values or column names, and other sources are introspected normally
 
 ### Requirement: Sources screens
 File › Sources SHALL list every source with name, location (`data` or `uploads`), relative path, size, table count, status and last scan time, with a preview of the selected source (its format, its tables and the main actions). Opening a source SHALL open a source document listing its tables (with row counts and comments) and, per table, its columns (type, nullability, comment, primary key, unique and foreign key markers, approximate distinct count), plus its relationships. For a CSV source the preview and document SHALL also show the detected dialect, and the document SHALL show its read settings. A rescan or upload SHALL update the list without reloading the page. Rescan, Upload, New model from this source and changing CSV read settings SHALL be offered to admins only.
@@ -222,7 +222,7 @@ Introspection of a CSV source SHALL detect its dialect (delimiter, quote, escape
 
 #### Scenario: Recorded dialect no longer fits
 - **WHEN** a ready CSV source's file changes so that a row no longer fits the recorded types, and a query runs before the next scan
-- **THEN** the query answers 409 `source_not_ready` with DuckDB's reason naming the line, never columns that differ from the catalog, and a rescan is requested
+- **THEN** the query answers 409 `source_not_ready` with a reason naming the line, without the row's values or column names, never columns that differ from the catalog, and a rescan is requested
 
 #### Scenario: Detected columns under column security
 - **WHEN** a viewer without a grant opens a CSV source with a protected column
