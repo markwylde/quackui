@@ -101,7 +101,7 @@ test("an uploaded Parquet file is a source with one table, and drafts a model", 
     mimeType: "application/octet-stream",
     buffer: Buffer.from("id,name\n1,a\n2,b\n"),
   });
-  await expect(page.getByText("not a DuckDB database or Parquet file")).toBeVisible();
+  await expect(page.getByText("not a DuckDB database, Parquet file or CSV file")).toBeVisible();
   await shot(page, "parquet-upload-refused");
 });
 

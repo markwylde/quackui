@@ -23,6 +23,7 @@ import {
   type CreateTokenRequest,
   CreateTokenResponseSchema,
   type CreateUserRequest,
+  type CsvSettings,
   DeliveryListResponseSchema,
   DestinationListResponseSchema,
   type DestinationRequest,
@@ -98,6 +99,7 @@ import {
   ShareViewSchema,
   SourceDetailResponseSchema,
   SourceListResponseSchema,
+  SourceResponseSchema,
   SqlPreviewSchema,
   type TestDestinationRequest,
   TestDestinationResponseSchema,
@@ -309,6 +311,11 @@ export const api = {
   getSource: (id: string) => request(`/api/sources/${id}`, SourceDetailResponseSchema),
   scanSources: () => request("/api/sources/scan", null, { method: "POST" }),
   deleteSource: (id: string) => request(`/api/sources/${id}`, null, { method: "DELETE" }),
+  saveCsvSettings: (id: string, settings: CsvSettings) =>
+    request(`/api/sources/${id}/csv-settings`, SourceResponseSchema, {
+      method: "PUT",
+      body: { settings },
+    }),
   uploadSource,
 
   draftModel: (body: DraftRequest) => request("/api/models/draft", DraftResponseSchema, { body }),

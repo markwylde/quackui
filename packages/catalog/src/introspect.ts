@@ -6,13 +6,23 @@ import {
   type CatalogStats,
   type CatalogTable,
   type ColumnStats,
+  type CsvDialect,
+  type CsvSettings,
   type Dependency,
   type ForeignKey,
   tableKey,
 } from "@quackui/shared";
 import { hierarchyChains } from "./chains.ts";
 import type { SourceFormat } from "./discover.ts";
-import { IntrospectError, ident, openSources, parquetTable } from "./open.ts";
+import {
+  csvErrorMessage,
+  fileTable,
+  IntrospectError,
+  ident,
+  isCsvReadError,
+  openSources,
+  type SourceFile,
+} from "./open.ts";
 import { isSupportedType, kindOfType } from "./types.ts";
 
 export const SAMPLE_ROWS = 100_000;
@@ -25,9 +35,26 @@ export type IntrospectOptions = {
   roots: string[];
   /** Test hook: runs after the containment check, just before DuckDB opens the file. */
   beforeOpen?: () => void | Promise<void>;
+  /** The format the registered name says; required for CSV. */
+  format?: SourceFormat;
+  /** CSV read settings to detect the dialect with. */
+  settings?: CsvSettings;
 };
 
-export type IntrospectResult = { catalog: Catalog; stats: CatalogStats };
+export type IntrospectResult = {
+  catalog: Catalog;
+  stats: CatalogStats;
+  /** CSV only: the dialect the catalog was read with. */
+  csvDialect?: CsvDialect;
+};
+
+const sourceOf = (path: string, opts: IntrospectOptions): SourceFile => ({
+  alias: "src",
+  path,
+  roots: opts.roots,
+  ...(opts.format ? { format: opts.format } : {}),
+  ...(opts.settings ? { settings: opts.settings } : {}),
+});
 
 export { IntrospectError };
 
@@ -48,8 +75,8 @@ export async function introspect(path: string, opts: IntrospectOptions): Promise
   const all = async (sql: string): Promise<Row[]> =>
     (await con.runAndReadAll(sql)).getRowObjectsJson() as Row[];
   try {
-    const source = { alias: "src", path, roots: opts.roots };
-    const [format] = await openSources(con, [source], opts.beforeOpen);
+    const [opened] = await openSources(con, [sourceOf(path, opts)], opts.beforeOpen);
+    const format = opened?.format;
 
     const tables = await readStructure(all, format);
     const stats: CatalogStats = {
@@ -58,27 +85,44 @@ export async function introspect(path: string, opts: IntrospectOptions): Promise
       dependencies: [],
       sampled: false,
     };
-    for (const t of tables) {
-      const from = `src.${ident(t.schema)}.${ident(t.name)}`;
-      const [countRow] = await all(`SELECT count(*)::BIGINT AS n FROM ${from}`);
-      t.rowCount = Number(countRow?.n ?? 0);
-      const sampled = t.rowCount > SAMPLE_ROWS;
-      if (sampled) stats.sampled = true;
-      const sampleFrom = sampled
-        ? `(SELECT * FROM ${from} USING SAMPLE reservoir(${SAMPLE_ROWS} ROWS) REPEATABLE (${SAMPLE_SEED}))`
-        : from;
-      const colStats = await columnStats(all, t, sampleFrom);
-      await uniqueness(all, t, from, colStats);
-      stats.columns[tableKey(t.schema, t.name)] = colStats;
-      const fdSampled = t.rowCount > EXACT_FD_MAX_ROWS;
-      stats.dependencies.push(
-        ...(await dependencies(all, t, fdSampled ? sampleFrom : from, !fdSampled)),
-      );
+    try {
+      await collect(all, tables, stats);
+    } catch (e) {
+      // A CSV row that doesn't fit the detected dialect shows up only when the whole file is read.
+      if (format === "csv" && isCsvReadError(e))
+        throw new IntrospectError(`Could not read the CSV file: ${csvErrorMessage(e)}`);
+      throw e;
     }
-    return { catalog: { tables }, stats };
+    return opened?.dialect
+      ? { catalog: { tables }, stats, csvDialect: opened.dialect }
+      : { catalog: { tables }, stats };
   } finally {
     con.closeSync();
     db.closeSync();
+  }
+}
+
+async function collect(
+  all: (sql: string) => Promise<Row[]>,
+  tables: CatalogTable[],
+  stats: CatalogStats,
+) {
+  for (const t of tables) {
+    const from = `src.${ident(t.schema)}.${ident(t.name)}`;
+    const [countRow] = await all(`SELECT count(*)::BIGINT AS n FROM ${from}`);
+    t.rowCount = Number(countRow?.n ?? 0);
+    const sampled = t.rowCount > SAMPLE_ROWS;
+    if (sampled) stats.sampled = true;
+    const sampleFrom = sampled
+      ? `(SELECT * FROM ${from} USING SAMPLE reservoir(${SAMPLE_ROWS} ROWS) REPEATABLE (${SAMPLE_SEED}))`
+      : from;
+    const colStats = await columnStats(all, t, sampleFrom);
+    await uniqueness(all, t, from, colStats);
+    stats.columns[tableKey(t.schema, t.name)] = colStats;
+    const fdSampled = t.rowCount > EXACT_FD_MAX_ROWS;
+    stats.dependencies.push(
+      ...(await dependencies(all, t, fdSampled ? sampleFrom : from, !fdSampled)),
+    );
   }
 }
 
@@ -90,11 +134,8 @@ export async function structure(path: string, opts: IntrospectOptions): Promise<
   });
   const con = await db.connect();
   try {
-    const [format] = await openSources(
-      con,
-      [{ alias: "src", path, roots: opts.roots }],
-      opts.beforeOpen,
-    );
+    const [opened] = await openSources(con, [sourceOf(path, opts)], opts.beforeOpen);
+    const format = opened?.format;
     const tables = await readStructure(
       async (sql) => (await con.runAndReadAll(sql)).getRowObjectsJson() as Row[],
       format,
@@ -114,11 +155,18 @@ export async function probe(path: string, opts: IntrospectOptions): Promise<numb
   });
   const con = await db.connect();
   try {
-    const source = { alias: "src", path, roots: opts.roots };
-    const [format] = await openSources(con, [source], opts.beforeOpen);
-    if (format === "parquet") {
-      // Opening reads only the footer; a row shows whether the data itself can be read.
-      await con.run(`SELECT * FROM src.main.${ident(parquetTable(path))} LIMIT 1`);
+    const [opened] = await openSources(con, [sourceOf(path, opts)], opts.beforeOpen);
+    if (opened?.format === "parquet" || opened?.format === "csv") {
+      // Opening reads only the footer or a sample; rows show whether the data itself can be read.
+      try {
+        await con.run(`SELECT * FROM src.main.${ident(fileTable(path))} LIMIT 100`);
+      } catch (e) {
+        throw new IntrospectError(
+          opened.format === "csv"
+            ? `Could not read the CSV file: ${csvErrorMessage(e)}`
+            : ((e as Error).message.split("\n")[0] ?? "").trim(),
+        );
+      }
       return 1;
     }
     const r = await con.runAndReadAll(
@@ -135,9 +183,9 @@ async function readStructure(
   all: (sql: string) => Promise<Row[]>,
   format: SourceFormat | undefined,
 ): Promise<CatalogTable[]> {
-  // A DuckDB file's own views are not listed; a Parquet source is exactly one view.
+  // A DuckDB file's own views are not listed; a Parquet or CSV source is exactly one view.
   const tableRows = await all(
-    format === "parquet"
+    format === "parquet" || format === "csv"
       ? `SELECT schema_name, view_name AS table_name, comment FROM duckdb_views()
          WHERE database_name = 'src' AND NOT internal`
       : `SELECT schema_name, table_name, comment FROM duckdb_tables()

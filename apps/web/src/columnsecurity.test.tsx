@@ -74,6 +74,7 @@ const detail = {
     id: SOURCE,
     name: "hr.duckdb",
     location: "data",
+    format: "duckdb",
     relativePath: "hr.duckdb",
     sizeBytes: 1,
     status: "ready",

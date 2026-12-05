@@ -1,8 +1,8 @@
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
-  detectFormat,
   discover,
+  fileFormat,
   fingerprint,
   formatOfName,
   type IntrospectResult,
@@ -13,7 +13,7 @@ import type { SQL } from "bun";
 import type { Config } from "../config.ts";
 import { holdSourceLock, LOCKS, tryAdvisoryLock } from "../db.ts";
 import { log } from "../log.ts";
-import type { SourceRow } from "./repo.ts";
+import { csvSettingsOf, type SourceRow } from "./repo.ts";
 import type { WorkerReply, WorkerRequest } from "./worker.ts";
 
 export const INTROSPECT_TIMEOUT_MS = 5 * 60_000;
@@ -124,6 +124,17 @@ export class SourcesService {
     return [row.location === "data" ? this.config.dataDir : this.config.uploadsDir];
   }
 
+  /** How a worker opens this source: its format by name and, for CSV, the saved settings. */
+  openingOf(row: SourceRow): Pick<WorkerRequest, "path" | "roots" | "format" | "settings"> {
+    const format = formatOfName(row.relative_path) ?? undefined;
+    return {
+      path: this.pathOf(row),
+      roots: this.rootsFor(row),
+      ...(format ? { format } : {}),
+      ...(format === "csv" ? { settings: csvSettingsOf(row) } : {}),
+    };
+  }
+
   pathOf(row: Pick<SourceRow, "location" | "relative_path">): string {
     return join(
       row.location === "data" ? this.config.dataDir : this.config.uploadsDir,
@@ -177,7 +188,7 @@ export class SourcesService {
             st.isFile() &&
             isContained(path, this.rootsFor(r)) &&
             format !== null &&
-            detectFormat(path) === format
+            fileFormat(path, path) === format
           )
             present = { size: st.size, mtime: Math.floor(st.mtimeMs) };
         } catch {
@@ -227,7 +238,7 @@ export class SourcesService {
       if (!row) return;
       try {
         const catalog = await runCatalogWorker<Catalog>(
-          { op: "structure", path: this.pathOf(row), roots: this.rootsFor(row) },
+          { op: "structure", ...this.openingOf(row) },
           Math.min(STRUCTURE_TIMEOUT_MS, this.opts.introspectTimeoutMs ?? INTROSPECT_TIMEOUT_MS),
         );
         if (fingerprint(catalog) === row.fingerprint) return;
@@ -248,8 +259,8 @@ export class SourcesService {
   private async introspectPending(): Promise<void> {
     const tried = new Set<string>();
     for (;;) {
-      const rows: { id: string }[] = await this.sql`
-        SELECT id FROM sources WHERE status = 'pending' OR (status = 'ready' AND needs_refresh)
+      const rows: { id: string; csv_settings_version: number }[] = await this.sql`
+        SELECT id, csv_settings_version FROM sources WHERE status = 'pending' OR (status = 'ready' AND needs_refresh)
         ORDER BY status = 'pending' DESC, created_at, id`;
       const next = rows.find((r) => !tried.has(r.id));
       if (!next) return;
@@ -261,7 +272,8 @@ export class SourcesService {
         const message = err instanceof Error ? err.message : String(err);
         log.error("source introspection failed", { source: next.id, error: message });
         await this.sql`UPDATE sources SET status = 'error', error = ${message}, updated_at = now()
-                       WHERE id = ${next.id} AND status IN ('pending', 'ready')`;
+                       WHERE id = ${next.id} AND status IN ('pending', 'ready')
+                         AND csv_settings_version = ${next.csv_settings_version}`;
       }
     }
   }
@@ -277,25 +289,38 @@ export class SourcesService {
       let result: IntrospectResult;
       try {
         result = await runCatalogWorker<IntrospectResult>(
-          { op: "introspect", path: this.pathOf(row), roots: this.rootsFor(row) },
+          { op: "introspect", ...this.openingOf(row) },
           this.opts.introspectTimeoutMs ?? INTROSPECT_TIMEOUT_MS,
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         log.warn("source introspection failed", { source: row.relative_path, error: message });
-        await sql`UPDATE sources SET status = 'error', error = ${message}, updated_at = now() WHERE id = ${id}`;
+        // Not when the CSV settings changed meanwhile: the read they asked for is still to come.
+        await sql`UPDATE sources SET status = 'error', error = ${message}, updated_at = now()
+                  WHERE id = ${id} AND csv_settings_version = ${row.csv_settings_version}`;
         return;
       }
       const fp = fingerprint(result.catalog);
-      await sql.begin(async (tx) => {
-        await tx`INSERT INTO source_catalogs (source_id, catalog, stats, updated_at)
-                 VALUES (${id}, ${result.catalog}::jsonb, ${result.stats}::jsonb, now())
+      const published = await sql.begin(async (tx) => {
+        const [current] = await tx`
+          SELECT csv_settings_version FROM sources WHERE id = ${id} FOR UPDATE`;
+        if (!current || current.csv_settings_version !== row.csv_settings_version) return false;
+        const dialect = result.csvDialect ?? null;
+        await tx`INSERT INTO source_catalogs (source_id, catalog, stats, csv_dialect, updated_at)
+                 VALUES (${id}, ${result.catalog}::jsonb, ${result.stats}::jsonb, ${dialect}::jsonb, now())
                  ON CONFLICT (source_id) DO UPDATE SET catalog = EXCLUDED.catalog, stats = EXCLUDED.stats,
-                   updated_at = now()`;
+                   csv_dialect = EXCLUDED.csv_dialect, updated_at = now()`;
         await tx`UPDATE sources SET status = 'ready', needs_refresh = false, error = NULL, fingerprint = ${fp},
                  table_count = ${result.catalog.tables.length}, introspected_at = now(), updated_at = now()
                  WHERE id = ${id}`;
+        return true;
       });
+      if (!published) {
+        log.info("source introspection discarded: CSV settings changed", {
+          source: row.relative_path,
+        });
+        return;
+      }
       log.info("source introspected", {
         source: row.relative_path,
         tables: result.catalog.tables.length,

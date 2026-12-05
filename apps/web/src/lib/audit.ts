@@ -59,6 +59,7 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   "model.delete": "Deleted model",
   "source.upload": "Uploaded source",
   "source.delete": "Deleted source",
+  "source.csv_settings": "Changed CSV read settings",
   "schedule.create": "Created schedule",
   "schedule.update": "Changed schedule",
   "schedule.delete": "Deleted schedule",

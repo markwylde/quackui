@@ -18,6 +18,7 @@ import { plural, SOURCE_STATUS, SourceStatusBadge, sourceWhere, when } from "@/c
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
+import { dialectLine, FORMAT_LABEL } from "@/lib/csv-settings";
 import { formatBytes, formatCount, timeAgo } from "@/lib/format";
 import { localId } from "@/lib/id";
 import { SOURCES_KEY, sourcesPollInterval } from "@/lib/keys";
@@ -385,7 +386,7 @@ export function SourcesPage() {
   return (
     <FilePage
       title="Sources"
-      sub="DuckDB and Parquet files in the data folder, plus uploads. Rescan to pick up new or changed files."
+      sub="DuckDB, Parquet and CSV files in the data folder, plus uploads. Rescan to pick up new or changed files."
       actions={
         isAdmin && (
           <>
@@ -398,7 +399,7 @@ export function SourcesPage() {
             <input
               ref={fileInput}
               type="file"
-              accept=".duckdb,.ddb,.db,.parquet"
+              accept=".duckdb,.ddb,.db,.parquet,.csv,.tsv"
               className="hidden"
               aria-label="Data file to upload"
               onChange={onFile}
@@ -490,7 +491,7 @@ export function SourcesPage() {
             <>
               <Database aria-hidden className="size-6 text-fg-faint" strokeWidth={1.5} />
               <span>
-                No DuckDB or Parquet files yet. Put files in the data folder
+                No DuckDB, Parquet or CSV files yet. Put files in the data folder
                 {isAdmin ? " and rescan, or upload one" : ""}.
               </span>
             </>
@@ -548,7 +549,7 @@ function SourcePreview({
   const detail = useQuery({
     queryKey: ["source", source.id],
     queryFn: () => api.getSource(source.id),
-    enabled: source.status === "ready",
+    enabled: source.status === "ready" || source.format === "csv",
   });
   const scan = useMutation({
     mutationFn: api.scanSources,
@@ -625,6 +626,14 @@ function SourcePreview({
         )}
       </PreviewActions>
       {scan.error && <Alert>{message(scan.error)}</Alert>}
+      <PreviewRow
+        k="Format"
+        v={
+          source.format === "csv"
+            ? dialectLine(detail.data?.csv?.dialect)
+            : FORMAT_LABEL[source.format]
+        }
+      />
       {ready && (
         <PreviewSection title="Tables" empty={detail.isPending ? "Loading…" : "No tables."}>
           {tables.length

@@ -3,6 +3,7 @@ export {
   type Candidate,
   detectFormat,
   discover,
+  fileFormat,
   formatOfName,
   isContained,
   SOURCE_EXTENSIONS,
@@ -20,7 +21,16 @@ export {
   SAMPLE_ROWS,
   structure,
 } from "./introspect.ts";
-export { openSources, type SourceFile } from "./open.ts";
+export {
+  csvErrorMessage,
+  fileTable,
+  isCsvReadError,
+  type OpenedSource,
+  openSources,
+  readCsvSql,
+  type SourceFile,
+  sniffCsv,
+} from "./open.ts";
 export {
   initialDraft,
   type PublishedDefinition,

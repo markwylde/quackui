@@ -51,6 +51,8 @@ test("aliases are normalised and de-duplicated", () => {
   expect(defaultAlias("finance/sales-2024.duckdb")).toBe("sales_2024");
   expect(defaultAlias("2024.db")).toBe("s_2024");
   expect(defaultAlias("Sales 2024.Parquet")).toBe("sales_2024");
+  expect(defaultAlias("Budget 2025.CSV")).toBe("budget_2025");
+  expect(defaultAlias("visits.tsv")).toBe("visits");
   expect(defaultAlias("2024.parquet")).toBe("s_2024");
   expect(defaultAlias("売上.parquet")).toBe("source");
   expect(defaultAlias(".parquet")).toBe("source");

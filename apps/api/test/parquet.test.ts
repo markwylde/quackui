@@ -336,8 +336,8 @@ describe.skipIf(!hasDb)("Parquet sources", () => {
     const data = Buffer.from(bytes);
     data.fill(0xff, 4, 60);
     for (const [body, why] of [
-      [Buffer.from("id,name\n1,a\n2,b\n"), "not a DuckDB database or Parquet file"],
-      [bytes.subarray(0, bytes.length - 5), "not a DuckDB database or Parquet file"],
+      [Buffer.from("id,name\n1,a\n2,b\n"), "not a DuckDB database, Parquet file or CSV file"],
+      [bytes.subarray(0, bytes.length - 5), "not a DuckDB database, Parquet file or CSV file"],
       [footer, "could not be opened as a Parquet file"],
       [data, "could not be opened as a Parquet file"],
     ] as const) {

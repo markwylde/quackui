@@ -81,7 +81,7 @@ export function HomePage() {
       title={firstRun ? "Welcome to QuackUI" : `${greeting()}, ${user.displayName}`}
       sub={
         firstRun
-          ? "Reports are built on models, and models on DuckDB or Parquet sources."
+          ? "Reports are built on models, and models on DuckDB, Parquet or CSV sources."
           : "Start something new, or pick up where you left off."
       }
     >

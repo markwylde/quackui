@@ -103,7 +103,7 @@ File › Reports, Models, Sources, Runs and Users SHALL each show a filterable l
 
 ### Requirement: Home
 File › Home SHALL show:
-- start actions for the user's role (New report; for admins also New model and Add a DuckDB file);
+- start actions for the user's role (New report; for admins also New model and Add a data file);
 - recently opened documents, with Reopen last session;
 - a Needs attention list of models that need review and sources that are missing or in error;
 - recent runs.

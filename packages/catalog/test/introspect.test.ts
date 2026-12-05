@@ -346,7 +346,7 @@ test("openSources exposes a database under an alias and refuses escaping paths",
     const outside = mkdtempSync(join(tmpdir(), "quackui-outside-"));
     const source = { alias: 'we"ird', path: file, roots: [work] };
     await expect(openSources(con, [{ ...source, roots: [outside] }])).rejects.toThrow(/outside/);
-    expect(await openSources(con, [source])).toEqual(["duckdb"]);
+    expect(await openSources(con, [source])).toEqual([{ format: "duckdb" }]);
     const rows = (await con.runAndReadAll('SELECT x FROM "we""ird".main.t')).getRows();
     expect(rows).toEqual([[7]]);
     await expect(con.run('INSERT INTO "we""ird".main.t VALUES (1)')).rejects.toThrow();

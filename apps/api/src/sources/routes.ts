@@ -1,17 +1,38 @@
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { detectFormat, formatOfName, SOURCE_EXTENSIONS, type SourceFormat } from "@quackui/catalog";
-import { tableKey, UPLOAD_NAME_MAX } from "@quackui/shared";
+import { tableKey, UPLOAD_NAME_MAX, UpdateCsvSettingsRequestSchema } from "@quackui/shared";
 import { withheldColumns } from "../access/columns.ts";
 import { type Actor, isAdmin, requireSource, usableSources } from "../access/index.ts";
 import { securedTablesOf } from "../access/rows.ts";
 import { LOCKS } from "../db.ts";
 import { errors, type Handler, json } from "../http.ts";
 import { log } from "../log.ts";
-import { catalogOf, type SourceRow, type SourceWithCatalogRow, toSource, UUID_RE } from "./repo.ts";
+import {
+  catalogOf,
+  csvDialectOf,
+  csvSettingsOf,
+  dialectSummary,
+  type SourceRow,
+  type SourceWithCatalogRow,
+  toSource,
+  UUID_RE,
+} from "./repo.ts";
 import { runCatalogWorker } from "./service.ts";
 
 const PROBE_TIMEOUT_MS = 60_000;
+
+const FORMAT_NOUN: Record<SourceFormat, string> = {
+  duckdb: "a DuckDB database",
+  parquet: "a Parquet file",
+  csv: "a CSV file",
+};
+
+/** The CSV settings and detected dialect of a CSV source, for the detail response. */
+const csvOf = (row: SourceWithCatalogRow) =>
+  formatOfName(row.relative_path) === "csv"
+    ? { settings: csvSettingsOf(row), dialect: dialectSummary(csvDialectOf(row)) }
+    : null;
 
 function sourceId(params: Record<string, string>): string {
   const id = params.id ?? "";
@@ -89,21 +110,23 @@ export function sourceRoutes(handler: Handler) {
           }
           if (ctx.req.signal.aborted || (Number.isFinite(declared) && bytes !== declared))
             throw errors.badRequest("Upload transfer was interrupted");
-          const format = detectFormat(tmp);
+          const rawName = new URL(ctx.req.url).searchParams.get("name") ?? "";
+          // DuckDB and Parquet by contents; CSV, which has no marker, only by name.
+          const format: SourceFormat | null =
+            detectFormat(tmp) ?? (formatOfName(rawName) === "csv" ? "csv" : null);
           if (!format)
-            throw errors.badRequest("That file is not a DuckDB database or Parquet file");
-          const name = sanitizeUploadName(
-            new URL(ctx.req.url).searchParams.get("name") ?? "",
-            format,
-          );
+            throw errors.badRequest(
+              "That file is not a DuckDB database, Parquet file or CSV file (CSV files must end in .csv or .tsv)",
+            );
+          const name = sanitizeUploadName(rawName, format);
           try {
             await runCatalogWorker<number>(
-              { op: "probe", path: tmp, roots: [incoming] },
+              { op: "probe", path: tmp, roots: [incoming], format },
               PROBE_TIMEOUT_MS,
             );
           } catch (err) {
             throw errors.badRequest(
-              `That file could not be opened as a ${format === "parquet" ? "Parquet file" : "DuckDB database"}: ${(err as Error).message}`,
+              `That file could not be opened as ${FORMAT_NOUN[format]}: ${(err as Error).message}`,
             );
           }
           if (ctx.req.signal.aborted) throw errors.badRequest("Upload transfer was interrupted");
@@ -142,21 +165,58 @@ export function sourceRoutes(handler: Handler) {
       }),
     },
 
+    "/api/sources/:id/csv-settings": {
+      PUT: handler({ access: "admin", body: UpdateCsvSettingsRequestSchema }, async (ctx, body) => {
+        const id = sourceId(ctx.params);
+        const { sql, sources } = ctx.deps;
+        // Not under the per-source advisory lock, which an introspection holds for minutes: the
+        // version bump makes that introspection discard its result instead (design D7).
+        const row = await sql.begin(async (tx) => {
+          const [r]: SourceRow[] = await tx`SELECT * FROM sources WHERE id = ${id} FOR UPDATE`;
+          if (!r) throw errors.notFound("Source not found");
+          if (formatOfName(r.relative_path) !== "csv")
+            throw errors.conflict("Read settings apply to CSV sources only");
+          const [u]: SourceRow[] = await tx`
+              UPDATE sources SET csv_settings = ${body.settings}::jsonb,
+                csv_settings_version = csv_settings_version + 1,
+                status = CASE WHEN status = 'missing' THEN status ELSE 'pending' END,
+                needs_refresh = false, updated_at = now()
+              WHERE id = ${id} RETURNING *`;
+          await ctx.audit(tx, {
+            action: "source.csv_settings",
+            target: { type: "source", id, name: r.name },
+            details: { settings: body.settings },
+          });
+          return u as SourceRow;
+        });
+        try {
+          await sources.requestScan();
+        } catch (err) {
+          log.warn("source scan request after CSV settings failed", {
+            source: id,
+            error: String(err),
+          });
+        }
+        return { source: toSource(row) };
+      }),
+    },
+
     "/api/sources/:id": {
       GET: handler({ access: "viewer" }, async (ctx) => {
         const id = sourceId(ctx.params);
         await requireSource(ctx.deps.sql, ctx.user as Actor, id);
         const [row]: SourceWithCatalogRow[] = await ctx.deps.sql`
-          SELECT s.*, c.catalog, c.stats FROM sources s
+          SELECT s.*, c.catalog, c.stats, c.csv_dialect FROM sources s
           LEFT JOIN source_catalogs c ON c.source_id = s.id WHERE s.id = ${id}`;
         if (!row) throw errors.notFound("Source not found");
         const { catalog, stats } = catalogOf(row);
         const user = ctx.user as Actor;
-        if (isAdmin(user) || !catalog) return { source: toSource(row), catalog, stats };
+        const csv = csvOf(row);
+        if (isAdmin(user) || !catalog) return { source: toSource(row), catalog, stats, csv };
         // Statistics of tables a row-secured model reads are withheld from non-admins (D10).
         const secured = await securedTablesOf(ctx.deps.sql, id);
         const shown = await withheldColumns(ctx.deps.sql, user, id, catalog, stats);
-        if (!secured.size || !shown.catalog) return { source: toSource(row), ...shown };
+        if (!secured.size || !shown.catalog) return { source: toSource(row), ...shown, csv };
         const keyOf = (t: { schema: string; name: string }) => tableKey(t.schema, t.name);
         return {
           source: toSource(row),
@@ -175,6 +235,7 @@ export function sourceRoutes(handler: Handler) {
             dependencies: shown.stats.dependencies.filter((d) => !secured.has(d.table)),
           },
           withheldStats: [...secured].sort(),
+          csv,
         };
       }),
       DELETE: handler({ access: "admin" }, async (ctx) => {
