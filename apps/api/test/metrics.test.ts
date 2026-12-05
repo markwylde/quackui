@@ -1,9 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { SQL } from "bun";
+import { SQL } from "bun";
+import { createRoutes, notFound } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
+import type { AppDeps } from "../src/http.ts";
 import { HttpError } from "../src/http.ts";
 import {
+  httpDuration,
   httpRequests,
   METRICS_CONTENT_TYPE,
+  queryDuration,
   queryExecutions,
   recordDeliveryAttempt,
   recordRunEnd,
@@ -144,6 +149,7 @@ describe("registry", () => {
       release();
     }
     expect(queryExecutions.get({ outcome: "busy" })).toBe(before + 1);
+    expect(queryDuration.count({ outcome: "busy" })).toBe(0);
     expect(renderMetrics()).toContain("quackui_query_running ");
   });
 
@@ -286,6 +292,7 @@ describe.skipIf(!hasDb)("GET /metrics", () => {
     const unauth = { method: "GET", route: "/api/reports/:id", status: "401" };
     const unmatched = { method: "GET", route: "unmatched", status: "404" };
     const before = [health, report, unauth, unmatched].map(get);
+    const timed = httpDuration.count({ method: "GET", route: "/api/health" });
     const cookie = (await open.login(ADMIN.email, ADMIN.password)).cookie ?? "";
     await open.req("/api/health");
     for (let i = 0; i < 3; i++) await open.req(`/api/reports/${crypto.randomUUID()}`, { cookie });
@@ -298,6 +305,7 @@ describe.skipIf(!hasDb)("GET /metrics", () => {
       (before[2] ?? 0) + 1,
       (before[3] ?? 0) + 3,
     ]);
+    expect(httpDuration.count({ method: "GET", route: "/api/health" })).toBe(timed + 1);
     const text = await (await scrape(open)).text();
     expect(labelValues(text, "quackui_http_requests_total", "route")).not.toContain("/metrics");
   });
@@ -360,4 +368,28 @@ describe.skipIf(!hasDb)("GET /metrics", () => {
       expect(line).not.toMatch(/SELECT/i);
     }
   });
+});
+
+test("a database that can't be reached: the scrape still answers 200, with database_up 0", async () => {
+  const sql = new SQL("postgres://x:y@127.0.0.1:1/none", { max: 1, connectionTimeout: 1 });
+  const server = Bun.serve({
+    port: 0,
+    routes: createRoutes({
+      sql,
+      config: loadConfig({}),
+      samples: () => ({ status: "disabled" }),
+    } as AppDeps),
+    fetch: (req) => notFound(req),
+  });
+  try {
+    const r = await fetch(`http://127.0.0.1:${server.port}/metrics`);
+    expect(r.status).toBe(200);
+    const body = parse(await r.text());
+    expect(body.get("quackui_metrics_database_up")).toBe(0);
+    expect(body.has("quackui_query_cache_entries")).toBe(false);
+    expect(body.get("process_resident_memory_bytes")).toBeGreaterThan(0);
+  } finally {
+    server.stop(true);
+    await sql.close().catch(() => {});
+  }
 });
