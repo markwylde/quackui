@@ -19,8 +19,8 @@
 
 ## 4. Integration
 
-- [ ] 4.1 E2E: a report table with running total, rank and percent of total calculations shows the expected values; capture screenshots. Verify: `scripts/e2e.sh`.
-- [ ] 4.2 `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` all pass.
+- [x] 4.1 E2E: a report table with running total, rank and percent of total calculations shows the expected values; capture screenshots. Verify: `scripts/e2e.sh`.
+- [x] 4.2 `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` all pass.
 
 ## Workflow follow-up
 
