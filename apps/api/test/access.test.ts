@@ -1095,6 +1095,7 @@ describe.skipIf(!hasDb)("access control", () => {
     const sched = { name: "S", cron: "0 7 * * *", timezone: "UTC", answers: {} };
     const ROUTES: Record<string, Entry> = {
       "GET /api/health": { kind: "open" },
+      "GET /metrics": { kind: "open" },
       "POST /api/auth/login": { kind: "open" },
       "POST /api/auth/forgot-password": { kind: "open" },
       "POST /api/auth/reset-password": { kind: "open" },

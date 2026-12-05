@@ -27,6 +27,7 @@ import { afterRun, readPlan } from "../delivery/outbox.ts";
 import { type CheckedDelivery, checkDelivery } from "../delivery/validate.ts";
 import { errors, HttpError } from "../http.ts";
 import { log } from "../log.ts";
+import { recordRunEnd } from "../metrics.ts";
 import { parseJson } from "../sources/repo.ts";
 import {
   answerProblem,
@@ -638,7 +639,7 @@ export class ScheduleService {
     scheduleId: string,
   ): Promise<"started" | "skipped" | "ignored" | "owner_unavailable"> {
     try {
-      return await this.sql.begin(async (tx) => {
+      const out = await this.sql.begin(async (tx) => {
         // Read the schedule under its lock, so a disable or edit that commits first wins.
         const [s]: {
           name: string;
@@ -727,6 +728,10 @@ export class ScheduleService {
         );
         return "started" as const;
       });
+      // Turns that end without starting a run (design D5 of add-prometheus-metrics).
+      if (out === "skipped") recordRunEnd("schedule", "skipped");
+      if (out === "owner_unavailable") recordRunEnd("schedule", "failed");
+      return out;
     } catch (err) {
       if (pgCode(err) === "23505") return "ignored"; // a duplicate delivery raced us
       throw err;

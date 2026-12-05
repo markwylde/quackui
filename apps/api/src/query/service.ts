@@ -34,6 +34,16 @@ import { type RowAccess, rowAccessFor } from "../access/rows.ts";
 import type { QueryConfig } from "../config.ts";
 import { HttpError } from "../http.ts";
 import { log } from "../log.ts";
+import {
+  cacheEvictions,
+  cacheRequests,
+  cacheWrites,
+  type QueryOutcome,
+  queryDuration,
+  queryExecutions,
+  queryQueueWait,
+  registerCollector,
+} from "../metrics.ts";
 import { catalogOf, csvDialectOf, parseJson, type SourceWithCatalogRow } from "../sources/repo.ts";
 import type { SourcesService } from "../sources/service.ts";
 import type { QueryJob, QueryReply } from "./worker.ts";
@@ -274,6 +284,27 @@ async function untilAborted<T>(operation: Promise<T>, signal: AbortSignal): Prom
   }
 }
 
+/** The metrics outcome of a failed query execution, from its HttpError code. */
+export function queryOutcome(err: unknown): QueryOutcome {
+  const code = err instanceof HttpError ? err.code : null;
+  switch (code) {
+    case "busy":
+      return "busy";
+    case "query_timeout":
+      return "timeout";
+    case "cancelled":
+      return "cancelled";
+    case "query_too_large":
+      return "too_large";
+    case "query_out_of_memory":
+      return "out_of_memory";
+    case "source_not_ready":
+      return "source_not_ready";
+    default:
+      return "error";
+  }
+}
+
 export class QueryService {
   readonly limiter: Limiter;
 
@@ -283,6 +314,21 @@ export class QueryService {
     private readonly sources: SourcesService,
   ) {
     this.limiter = new Limiter(config.concurrency, config.queue);
+    const limiter = this.limiter;
+    registerCollector("query-slots", () => [
+      {
+        name: "quackui_query_running",
+        help: "DuckDB queries holding a query slot.",
+        type: "gauge",
+        samples: [{ labels: {}, value: limiter.running }],
+      },
+      {
+        name: "quackui_query_waiting",
+        help: "DuckDB queries waiting for a query slot.",
+        type: "gauge",
+        samples: [{ labels: {}, value: limiter.queued }],
+      },
+    ]);
   }
 
   /**
@@ -469,6 +515,7 @@ export class QueryService {
       const [hit]: { result: unknown }[] = await this.sql`
         UPDATE query_cache SET hits = hits + 1
         WHERE key = ${key} AND expires_at > now() RETURNING result`;
+      cacheRequests.inc({ result: hit ? "hit" : "miss" });
       if (hit)
         return withPeriods({
           ...(parseJson<QueryResult>(hit.result) as QueryResult),
@@ -490,7 +537,7 @@ export class QueryService {
           VALUES (${key}, ${modelId}, ${loaded.version}, ${text}::jsonb, ${bytes},
                   now() + ${`${this.config.cacheTtlMs} milliseconds`}::interval)
           ON CONFLICT (key) DO UPDATE SET result = EXCLUDED.result, bytes = EXCLUDED.bytes,
-            created_at = now(), expires_at = EXCLUDED.expires_at`;
+            created_at = now(), expires_at = EXCLUDED.expires_at`.then(() => cacheWrites.inc({}));
     }
     return withPeriods(result);
   }
@@ -639,7 +686,37 @@ export class QueryService {
   /** Executes a compiled query in a worker (no cache), under the limiter and the query timeout. */
   async execute(loaded: Loaded, compiled: Compiled, signal?: AbortSignal): Promise<QueryResult> {
     const started = performance.now();
-    const release = await this.limiter.acquire(signal, this.config.timeoutMs);
+    let release: () => void;
+    try {
+      release = await this.limiter.acquire(signal, this.config.timeoutMs);
+    } catch (err) {
+      queryExecutions.inc({ outcome: queryOutcome(err) });
+      throw err;
+    }
+    const acquired = performance.now();
+    queryQueueWait.observe({}, (acquired - started) / 1000);
+    const done = (outcome: QueryOutcome) => {
+      queryExecutions.inc({ outcome });
+      queryDuration.observe({ outcome }, (performance.now() - acquired) / 1000);
+    };
+    try {
+      return await this.executeIn(loaded, compiled, started, signal, release).then((r) => {
+        done("ok");
+        return r;
+      });
+    } catch (err) {
+      done(queryOutcome(err));
+      throw err;
+    }
+  }
+
+  private async executeIn(
+    loaded: Loaded,
+    compiled: Compiled,
+    started: number,
+    signal: AbortSignal | undefined,
+    release: () => void,
+  ): Promise<QueryResult> {
     let reply: Awaited<ReturnType<typeof runQueryWorker>>;
     try {
       const remaining = this.config.timeoutMs - (performance.now() - started);
@@ -790,6 +867,8 @@ export class QueryService {
           SELECT key, sum(bytes) OVER (ORDER BY created_at DESC, key) AS running FROM query_cache
         ) t WHERE running > ${this.config.cacheTotalBytes}
       ) RETURNING key`;
+    cacheEvictions.inc({ reason: "expired" }, expired.length);
+    cacheEvictions.inc({ reason: "trimmed" }, trimmed.length);
     return { expired: expired.length, trimmed: trimmed.length };
   }
 }

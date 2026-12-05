@@ -16,6 +16,7 @@ import {
 } from "../../web/test/fixtures/chartCatalogue.ts";
 import { loadConfig } from "../src/config.ts";
 import { HttpError } from "../src/http.ts";
+import { runDuration, runsFinished } from "../src/metrics.ts";
 import type { Loaded } from "../src/query/service.ts";
 import { ScheduleService } from "../src/runs/schedules.ts";
 import { type QueryRunner, RunService, SCHEDULED_QUEUE } from "../src/runs/service.ts";
@@ -126,6 +127,8 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
   afterAll(() => app.close());
 
   test("a viewer runs a report: queued, then succeeded, with SQL, results and logs", async () => {
+    const counted = { trigger: "manual", status: "succeeded" };
+    const before = [runsFinished.get(counted), runDuration.count(counted)];
     const r = await app.req(`/api/reports/${reportId}/runs`, {
       json: { answers: { p1: [2024] } },
       cookie: viewer,
@@ -137,6 +140,10 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
     expect(started.requestedBy.displayName).toBe("A viewer");
     const run = await finished(started.id);
     expect(run.status).toBe("succeeded");
+    expect([runsFinished.get(counted), runDuration.count(counted)]).toEqual([
+      (before[0] ?? 0) + 1,
+      (before[1] ?? 0) + 1,
+    ]);
     expect(run.answers).toEqual({ p1: [2024] });
     expect(run.modelVersion).toBe(1);
     expect(run.labels.prompts.p1).toBe("Year");
@@ -611,8 +618,15 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
     expect(
       (await app.req(`/api/runs/${q.id}/cancel`, { method: "POST", cookie: other })).status,
     ).toBe(403);
+    const cancelled = { trigger: "manual", status: "cancelled" };
+    const before = [runsFinished.get(cancelled), runDuration.count(cancelled)];
     const c = await app.req(`/api/runs/${q.id}/cancel`, { method: "POST", cookie: editor });
     expect(c.status).toBe(200);
+    // Counted once, with no duration: it never started.
+    expect([runsFinished.get(cancelled), runDuration.count(cancelled)]).toEqual([
+      (before[0] ?? 0) + 1,
+      before[1] ?? 0,
+    ]);
     expect((await readJson(c)).run).toMatchObject({ status: "cancelled", cancelRequested: true });
     expect(
       (await app.req(`/api/runs/${q.id}/cancel`, { method: "POST", cookie: editor })).status,
@@ -899,7 +913,17 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       await app.sql`INSERT INTO run_queries (run_id, seq, block_id, part, status) VALUES (${a}, 1, 't', 'main', 'running')`;
       const s = service(stub({}));
       s.boss = app.runs.boss;
-      expect(await s.reconcile(true)).toBeGreaterThanOrEqual(2);
+      // Every run reconcile ends is counted once, whatever runs earlier tests left behind.
+      const endedTotal = () =>
+        ["manual", "schedule"]
+          .flatMap((trigger) =>
+            ["failed", "cancelled"].map((status) => runsFinished.get({ trigger, status })),
+          )
+          .reduce((a, b) => a + b, 0);
+      const before = endedTotal();
+      const ended = await s.reconcile(true);
+      expect(ended).toBeGreaterThanOrEqual(2);
+      expect(endedTotal()).toBe(before + ended);
       const [q] = await app.sql`SELECT status, error_code FROM run_queries WHERE run_id = ${a}`;
       expect(q).toEqual({ status: "error", error_code: "interrupted" });
       expect(await status(a)).toEqual({ status: "failed", error_code: "interrupted" });
@@ -1384,7 +1408,10 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       const sched = new ScheduleService(app.sql, runs);
       expect(await sched.fire("job-1", s.id)).toBe("started");
       expect(await sched.fire("job-1", s.id)).toBe("ignored");
+      const skipped = { trigger: "schedule", status: "skipped" };
+      const before = runsFinished.get(skipped);
       expect(await sched.fire("job-2", s.id)).toBe("skipped");
+      expect(runsFinished.get(skipped)).toBe(before + 1);
       const rows = await app.sql`
         SELECT trigger, schedule_name, status, error_code, answers, run_as FROM report_runs
         WHERE schedule_id = ${s.id} ORDER BY queued_at`;

@@ -3,6 +3,7 @@
  * runs, removes their address and personal data from history, and deletes the account; schedules
  * and runs in other processes are told after commit.
  */
+
 import {
   type DeleteUserRequest,
   FOLDER_MAX_DEPTH,
@@ -16,6 +17,7 @@ import type { UserRow } from "../auth/users-repo.ts";
 import { LOCKS } from "../db.ts";
 import { cancelPending } from "../delivery/destinations.ts";
 import { type Ctx, errors } from "../http.ts";
+import { recordRunEnd } from "../metrics.ts";
 import { requireOtherAdmin } from "./admin-guard.ts";
 
 export const DELETED_USER = "Deleted user";
@@ -177,7 +179,7 @@ export async function deleteUser(ctx: Ctx, rawId: string, body: DeleteUserReques
     const theirRuns: { id: string }[] = await tx`
       SELECT id FROM report_runs
       WHERE (run_as = ${id} OR requested_by = ${id}) AND status IN ('queued', 'running')`;
-    await runs.cancelIn(
+    const cancelled = await runs.cancelIn(
       tx,
       theirRuns.map((r) => r.id),
       "Cancelled: the user it ran for was deleted",
@@ -198,10 +200,11 @@ export async function deleteUser(ctx: Ctx, rawId: string, body: DeleteUserReques
       },
     });
     await tx`DELETE FROM users WHERE id = ${id}`;
-    return { unregister, abort };
+    return { unregister, abort, cancelled };
   });
 
   // After commit: stop runs here and drop the cron entries (reconcile repairs failures).
+  for (const trigger of after.cancelled) recordRunEnd(trigger, "cancelled");
   runs.abortRuns(after.abort);
   if (after.unregister.length) await schedules.unregister(after.unregister);
 }

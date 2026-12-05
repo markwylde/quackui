@@ -30,6 +30,7 @@ import type { RunConfig } from "../config.ts";
 import { afterRun, type DeliveryPlan, lockScheduleOf } from "../delivery/outbox.ts";
 import { errors, HttpError } from "../http.ts";
 import { log } from "../log.ts";
+import { recordRunEnd } from "../metrics.ts";
 import type { Loaded } from "../query/service.ts";
 import { measureKinds, measureKindsOf } from "../reports/routes.ts";
 import { parseJson } from "../sources/repo.ts";
@@ -612,7 +613,7 @@ export class RunService {
     const evaluated = "alert" in outcome ? (outcome.alert ?? null) : null;
     const done = await this.sql.begin(async (tx) => {
       await lockScheduleOf(tx, runId);
-      const [row]: { status: string; duration_ms: number }[] = await tx`
+      const [row]: { status: string; duration_ms: number; trigger: string }[] = await tx`
       UPDATE report_runs SET
         status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE ${status} END,
         error_code = CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE ${code} END,
@@ -620,10 +621,11 @@ export class RunService {
         finished_at = now(),
         duration_ms = round(extract(epoch FROM now() - coalesce(started_at, queued_at)) * 1000)
       WHERE id = ${runId} AND status = 'running'
-      RETURNING status, duration_ms`;
+      RETURNING status, duration_ms, trigger`;
       if (row) await afterRun(tx, this.boss, runId, evaluated);
       return row;
     });
+    if (done) recordRunEnd(done.trigger, done.status, Number(done.duration_ms));
     if (done)
       await this.log(
         runId,
@@ -637,14 +639,14 @@ export class RunService {
     // One conditional statement, so a run that finishes meanwhile is never marked.
     const r = await this.sql.begin(async (tx) => {
       await lockScheduleOf(tx, runId);
-      const [row]: { status: string }[] = await tx`
+      const [row]: { status: string; trigger: string }[] = await tx`
       UPDATE report_runs SET
         cancel_requested_at = coalesce(cancel_requested_at, now()),
         status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
         finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END,
         duration_ms = CASE WHEN status = 'queued' THEN 0 ELSE duration_ms END
       WHERE id = ${runId} AND status IN ('queued', 'running')
-      RETURNING status`;
+      RETURNING status, trigger`;
       if (row?.status === "cancelled") await afterRun(tx, this.boss, runId);
       return row;
     });
@@ -655,6 +657,8 @@ export class RunService {
       if (now.status === "cancelled") return;
       throw new HttpError(409, "run_finished", "This run has already finished");
     }
+    // A queued run ends here; a running one ends in finish().
+    if (r.status === "cancelled") recordRunEnd(r.trigger, "cancelled");
     this.active.get(runId)?.abort("cancel");
     await this.log(
       runId,
@@ -665,23 +669,29 @@ export class RunService {
 
   /**
    * Requests a cancel of each run in the caller's transaction (user deletion): queued ones are
-   * cancelled now, running ones stop at their next check. Call `abortRuns` after commit.
+   * cancelled now, running ones stop at their next check. Call `abortRuns` after commit, and
+   * `recordRunEnd` for each returned trigger (the queued runs it cancelled).
    */
-  async cancelIn(tx: SQL, runIds: string[], message: string): Promise<void> {
+  async cancelIn(tx: SQL, runIds: string[], message: string): Promise<string[]> {
+    const ended: string[] = [];
     for (const runId of [...runIds].sort()) {
       await lockScheduleOf(tx, runId);
-      const [row]: { status: string }[] = await tx`
+      const [row]: { status: string; trigger: string }[] = await tx`
         UPDATE report_runs SET
           cancel_requested_at = coalesce(cancel_requested_at, now()),
           status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
           finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END,
           duration_ms = CASE WHEN status = 'queued' THEN 0 ELSE duration_ms END
         WHERE id = ${runId} AND status IN ('queued', 'running')
-        RETURNING status`;
+        RETURNING status, trigger`;
       if (!row) continue;
-      if (row.status === "cancelled") await afterRun(tx, this.boss, runId);
+      if (row.status === "cancelled") {
+        await afterRun(tx, this.boss, runId);
+        ended.push(row.trigger);
+      }
       await tx`INSERT INTO run_logs (run_id, level, message) VALUES (${runId}, 'warn', ${message})`;
     }
+    return ended;
   }
 
   /** Aborts runs in this process (report deletion). */
@@ -690,11 +700,11 @@ export class RunService {
   }
 
   /** Ends a running run that nothing is executing; a requested cancel wins. */
-  private endLeftBehind(runId: string, error: string): Promise<boolean> {
-    return this.sql.begin(async (tx) => {
+  private async endLeftBehind(runId: string, error: string): Promise<boolean> {
+    const ended = await this.sql.begin(async (tx) => {
       await lockScheduleOf(tx, runId);
       // duration_ms is an integer: a run left behind for weeks must still end.
-      const [row]: { status: string }[] = await tx`
+      const [row]: { status: string; trigger: string; duration_ms: number }[] = await tx`
         UPDATE report_runs SET
           status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE 'failed' END,
           error_code = CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE 'interrupted' END,
@@ -703,8 +713,8 @@ export class RunService {
           duration_ms = least(2147483647,
             round(extract(epoch FROM now() - coalesce(started_at, queued_at)) * 1000))
         WHERE id = ${runId} AND status = 'running'
-        RETURNING status`;
-      if (!row) return false;
+        RETURNING status, trigger, duration_ms`;
+      if (!row) return null;
       const cancelled = row.status === "cancelled";
       await tx`
         UPDATE run_queries SET status = ${cancelled ? "cancelled" : "error"},
@@ -713,8 +723,11 @@ export class RunService {
       await tx`INSERT INTO run_logs (run_id, level, message)
         VALUES (${runId}, ${cancelled ? "warn" : "error"}, ${error})`;
       await afterRun(tx, this.boss, runId);
-      return true;
+      return row;
     });
+    if (!ended) return false;
+    recordRunEnd(ended.trigger, ended.status, Number(ended.duration_ms));
+    return true;
   }
 
   /**
@@ -759,15 +772,20 @@ export class RunService {
       const job = r.job_id ? await boss.getJobById(RUN_QUEUE, r.job_id) : null;
       if (job && (job.state === "created" || job.state === "retry" || job.state === "active"))
         continue;
-      n += await this.sql.begin(async (tx) => {
-        await lockScheduleOf(tx, r.id);
-        const rows = await tx`
+      n += await this.sql
+        .begin(async (tx) => {
+          await lockScheduleOf(tx, r.id);
+          const rows: { trigger: string }[] = await tx`
         UPDATE report_runs SET status = 'failed', error_code = 'interrupted',
           error = 'The run''s job was lost', finished_at = now(), duration_ms = 0
-        WHERE id = ${r.id} AND status = 'queued' RETURNING id`;
-        if (rows.length) await afterRun(tx, boss, r.id);
-        return rows.length;
-      });
+        WHERE id = ${r.id} AND status = 'queued' RETURNING trigger`;
+          if (rows.length) await afterRun(tx, boss, r.id);
+          return rows;
+        })
+        .then((rows) => {
+          for (const row of rows) recordRunEnd(row.trigger, "failed");
+          return rows.length;
+        });
     }
     return n;
   }

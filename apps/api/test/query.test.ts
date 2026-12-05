@@ -24,6 +24,13 @@ import {
 } from "@quackui/shared";
 import { createWebServer } from "../../web/server.ts";
 import { HttpError } from "../src/http.ts";
+import {
+  cacheRequests,
+  cacheWrites,
+  queryDuration,
+  queryExecutions,
+  queryQueueWait,
+} from "../src/metrics.ts";
 import { QueryService, runQueryWorker, workerStats } from "../src/query/service.ts";
 import {
   createUser,
@@ -472,6 +479,52 @@ describe.skipIf(!hasDb)("query engine API", () => {
       await run(retailModel, { ...body, cache: "refresh" }),
     )) as QueryResult;
     expect(refreshed.cached).toBe(false);
+  });
+
+  test("metrics: executions, a miss and a write, then a hit; refresh looks nothing up", async () => {
+    await app.sql`DELETE FROM query_cache`;
+    const body = { spec: { dimensions: [year], measures: [salesQty] } };
+    const before = {
+      ok: queryExecutions.get({ outcome: "ok" }),
+      okTimed: queryDuration.count({ outcome: "ok" }),
+      waits: queryQueueWait.count({}),
+      hit: cacheRequests.get({ result: "hit" }),
+      miss: cacheRequests.get({ result: "miss" }),
+      writes: cacheWrites.get({}),
+    };
+    expect((await run(retailModel, body)).status).toBe(200);
+    expect(queryExecutions.get({ outcome: "ok" })).toBe(before.ok + 1);
+    expect(queryDuration.count({ outcome: "ok" })).toBe(before.okTimed + 1);
+    expect(queryQueueWait.count({})).toBe(before.waits + 1);
+    expect(cacheRequests.get({ result: "miss" })).toBe(before.miss + 1);
+    expect(cacheWrites.get({})).toBe(before.writes + 1);
+    expect((await readJson(await run(retailModel, body))).cached).toBe(true);
+    expect(cacheRequests.get({ result: "hit" })).toBe(before.hit + 1);
+    expect(queryExecutions.get({ outcome: "ok" })).toBe(before.ok + 1);
+    expect((await run(retailModel, { ...body, cache: "refresh" })).status).toBe(200);
+    expect(cacheRequests.get({ result: "hit" }) + cacheRequests.get({ result: "miss" })).toBe(
+      before.hit + before.miss + 2,
+    );
+    expect(queryExecutions.get({ outcome: "ok" })).toBe(before.ok + 2);
+  });
+
+  test("metrics: a query stopped by the timeout counts as timeout", async () => {
+    const loaded = await app.queries.load(SYSTEM, retailModel);
+    const { compiled } = app.queries.compile(loaded, S({ measures: [salesQty] }));
+    const previous = app.config.query.timeoutMs;
+    const before = queryExecutions.get({ outcome: "timeout" });
+    app.config.query.timeoutMs = 300;
+    try {
+      const err = await app.queries
+        .execute(loaded, { ...compiled, sql: "SELECT sum(sin(i)) FROM range(10000000000) t(i)" })
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(HttpError);
+      expect((err as HttpError).code).toBe("query_timeout");
+    } finally {
+      app.config.query.timeoutMs = previous;
+    }
+    expect(queryExecutions.get({ outcome: "timeout" })).toBe(before + 1);
+    expect(queryDuration.count({ outcome: "timeout" })).toBeGreaterThan(0);
   });
 
   const orderDate = D("dim_date", "full_date");

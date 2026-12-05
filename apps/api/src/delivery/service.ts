@@ -30,6 +30,7 @@ import type { Config } from "../config.ts";
 import type { ExportFile, ExportService } from "../export/service.ts";
 import { errors, HttpError } from "../http.ts";
 import { log } from "../log.ts";
+import { recordDeliveryAttempt } from "../metrics.ts";
 import { parseJson } from "../sources/repo.ts";
 import { actorOf, authorizeAttempt, type Decision, type DeliveryRow } from "./authorize.ts";
 import type { DestinationRow, DestinationService } from "./destinations.ts";
@@ -176,12 +177,12 @@ export class DeliveryService {
     const { d, attemptId } = started;
     // Its report, and so its run and this row, may be deleted while the message is on its way.
     const named = await auditedDelivery(this.sql, deliveryId);
-    const finish = (
+    const finish = async (
       outcome: "delivered" | "failed" | "cancelled",
       reason: string | null,
       extra: { decision?: Decision; omitted?: string[] } = {},
-    ) =>
-      this.sql.begin(async (tx) => {
+    ) => {
+      await this.sql.begin(async (tx) => {
         await tx`UPDATE delivery_attempts SET outcome = ${outcome}, error = ${reason}
           WHERE id = ${attemptId}`;
         const dec = extra.decision;
@@ -203,6 +204,9 @@ export class DeliveryService {
           if (!row) await recordResult(tx, deliveryId, outcome, reason, mode, named);
         }
       });
+      // Counted once the outcome is on record, so a failed commit is not counted twice.
+      recordDeliveryAttempt(d.destination_type, outcome);
+    };
     try {
       const out = await this.attempt(d);
       if (out.kind === "cancel") await finish("cancelled", out.reason);
@@ -232,6 +236,7 @@ export class DeliveryService {
             AND job_id IS NOT DISTINCT FROM ${d.job_id}::text RETURNING id`;
         if (row) await queueDelivery(tx, this.boss, deliveryId, wait);
       });
+      recordDeliveryAttempt(d.destination_type, "retry");
     }
   }
 
@@ -628,8 +633,9 @@ export class DeliveryService {
       job_id: string | null;
       tries: number;
       wait_ms: number | null;
+      destination_type: string;
     }[] = await this.sql`
-      SELECT id, job_id, tries,
+      SELECT id, job_id, tries, destination_type,
         (extract(epoch FROM next_attempt_at - now()) * 1000)::float8 AS wait_ms
       FROM deliveries WHERE status = 'pending' AND (${startup} OR created_at < now() - interval '30 seconds')`;
     let n = 0;
@@ -637,21 +643,25 @@ export class DeliveryService {
       const job = d.job_id ? await boss.getJobById(DELIVER_QUEUE, d.job_id) : null;
       if (job && (job.state === "created" || job.state === "retry")) continue;
       if (job?.state === "active" && !startup) continue;
-      await this.sql.begin(async (tx) => {
+      const interrupted = await this.sql.begin(async (tx) => {
         // Still the row that was read: a job that finished meanwhile has moved it on.
         const [row] = await tx`
           SELECT 1 FROM deliveries WHERE id = ${d.id} AND status = 'pending'
             AND job_id IS NOT DISTINCT FROM ${d.job_id} FOR UPDATE`;
-        if (!row) return;
-        await tx`UPDATE delivery_attempts SET outcome = 'retry', error = 'interrupted'
-          WHERE delivery_id = ${d.id} AND outcome = 'sending'`;
+        if (!row) return 0;
+        const cut = await tx`UPDATE delivery_attempts SET outcome = 'retry', error = 'interrupted'
+          WHERE delivery_id = ${d.id} AND outcome = 'sending' RETURNING id`;
         if (d.tries >= MAX_ATTEMPTS) {
           await tx`UPDATE deliveries SET status = 'failed', reason = 'interrupted',
             next_attempt_at = NULL, finished_at = now() WHERE id = ${d.id}`;
           await recordResult(tx, d.id, "failed", "interrupted", null);
         } else await queueDelivery(tx, boss, d.id, Math.max(0, d.wait_ms ?? 0));
         n++;
+        return cut.length;
       });
+      // Attempts cut short by a restart end here (the spec's "reconciled later").
+      for (let i = 0; i < interrupted; i++)
+        recordDeliveryAttempt(d.destination_type, d.tries >= MAX_ATTEMPTS ? "failed" : "retry");
     }
     return n;
   }

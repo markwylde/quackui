@@ -14,7 +14,9 @@ import { deliveryRoutes } from "./delivery/routes.ts";
 import { embedRoutes } from "./embed/routes.ts";
 import { exportRoutes } from "./export/routes.ts";
 import { healthRoutes } from "./health.ts";
-import { type AppDeps, errorResponse, errors, makeHandler } from "./http.ts";
+import { type AppDeps, errorResponse, errors, makeHandler, type RouteHandler } from "./http.ts";
+import { HTTP_METHODS, httpDuration, httpInFlight, httpRequests } from "./metrics.ts";
+import { metricsRoutes } from "./metrics-routes.ts";
 import { modelRoutes } from "./models/routes.ts";
 import { queryRoutes } from "./query/routes.ts";
 import { imageRoutes } from "./reports/images.ts";
@@ -56,9 +58,53 @@ export function createRoutes(input: AppDeps) {
     ...auditRoutes(handler),
   };
   applyTokenScopes(routes);
-  return routes;
+  instrumentRoutes(routes);
+  return {
+    ...routes,
+    // Outside /api, so the web service never forwards it; scrapes are not counted as requests.
+    ...metricsRoutes(handler),
+  };
 }
 
-export function notFound(): Response {
-  return errorResponse(errors.notFound());
+const methodLabel = (method: string) => (HTTP_METHODS.has(method) ? method : "other");
+
+/**
+ * Counts every request under its route pattern (design D2), never the raw path. Runs after
+ * applyTokenScopes and copies `access`/`tokenScope` so token checks see the same route.
+ */
+function instrumentRoutes(routes: Record<string, Record<string, RouteHandler>>) {
+  for (const [route, methods] of Object.entries(routes)) {
+    for (const [method, inner] of Object.entries(methods)) {
+      const wrapped: RouteHandler = async (req, server) => {
+        const started = performance.now();
+        httpInFlight.inc({});
+        let status = 500;
+        try {
+          const res = await inner(req, server);
+          status = res.status;
+          return res;
+        } finally {
+          httpInFlight.dec({});
+          const labels = { method: methodLabel(method), route };
+          httpRequests.inc({ ...labels, status: String(status) });
+          httpDuration.observe(labels, (performance.now() - started) / 1000);
+        }
+      };
+      methods[method] = Object.assign(wrapped, {
+        access: inner.access,
+        tokenScope: inner.tokenScope,
+      });
+    }
+  }
+}
+
+/** The answer for paths no route serves, counted under one `unmatched` label. */
+export function notFound(req?: Request): Response {
+  const res = errorResponse(errors.notFound());
+  httpRequests.inc({
+    method: methodLabel(req?.method ?? "GET"),
+    route: "unmatched",
+    status: String(res.status),
+  });
+  return res;
 }

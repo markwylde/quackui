@@ -82,7 +82,7 @@ async function main() {
       deliveries,
       passwordResets,
     }),
-    fetch: () => notFound(),
+    fetch: (req) => notFound(req),
     error: (err) => {
       log.error("server error", { err: String(err) });
       return new Response("Internal Server Error", { status: 500 });
