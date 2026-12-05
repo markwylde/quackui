@@ -1,6 +1,6 @@
 /** Builder notes for analytic calculations (analytic-calculations D7). Pure and browser-safe. */
 import { type AnalyticFn, analyticUses } from "@quackui/formula";
-import type { DataBlock, ModelDefinition, QuerySpec } from "@quackui/shared";
+import type { Calculation, DataBlock, ModelDefinition, QuerySpec } from "@quackui/shared";
 import { FieldIndex } from "./fields.ts";
 
 const FN_LABEL: Record<AnalyticFn, string> = {
@@ -10,6 +10,24 @@ const FN_LABEL: Record<AnalyticFn, string> = {
   previous: "previous value",
   year_ago: "year ago value",
 };
+
+/** Field indexes by model and report calculations, so blocks don't each re-check every one. */
+const indexes = new WeakMap<ModelDefinition, Map<string, FieldIndex>>();
+function indexFor(model: ModelDefinition, calculations: Calculation[]): FieldIndex {
+  let byCalcs = indexes.get(model);
+  if (!byCalcs) {
+    byCalcs = new Map();
+    indexes.set(model, byCalcs);
+  }
+  const key = JSON.stringify(calculations);
+  let index = byCalcs.get(key);
+  if (!index) {
+    if (byCalcs.size >= 50) byCalcs.clear();
+    index = new FieldIndex(model, {}, calculations);
+    byCalcs.set(key, index);
+  }
+  return index;
+}
 
 /**
  * Why a block's analytic calculations show empty values: each `[Along]` or `[Within]` dimension
@@ -21,7 +39,7 @@ export function analyticNotes(
   model: ModelDefinition,
   label: (id: string) => string,
 ): string[] {
-  const index = new FieldIndex(model, {}, spec.calculations ?? []);
+  const index = indexFor(model, spec.calculations ?? []);
   const present = new Set(spec.dimensions);
   if (spec.partition !== undefined) present.add(spec.partition);
   const notes = new Set<string>();

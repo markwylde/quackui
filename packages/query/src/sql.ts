@@ -620,7 +620,10 @@ export function render(plan: Plan): Compiled {
     }
     const along = dimCol(x.dim);
     if (along === null) return NONE;
-    const others = plan.spec.dimensions.map((_, i) => `c${i}`).filter((c) => c !== along);
+    // The section stays a partition even as the along dimension: each section is its own result.
+    const others = plan.spec.dimensions
+      .map((_, i) => `c${i}`)
+      .filter((c) => c !== along || c === partCol);
     // Numbers as DOUBLE: a RANGE offset overflows on unsigned integer types.
     const key = x.dimKind === "number" ? `CAST(${along} AS DOUBLE)` : along;
     const over = `${others.length ? `PARTITION BY ${others.join(", ")} ` : ""}ORDER BY ${key} ASC NULLS LAST`;

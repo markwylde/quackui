@@ -310,6 +310,23 @@ describe("analytic functions over a result", () => {
     ]);
   });
 
+  test("along the section's own dimension, each section stands alone", async () => {
+    const run1 = rc("running_total([m:qty], [d:region])", "byRegion");
+    const prev = rc("previous([m:qty], [d:region])", "prevRegion");
+    const r = await run({
+      dimensions: ["d:cat"],
+      measures: [run1.id, prev.id],
+      calculations: [run1, prev],
+      partition: "d:region",
+    });
+    expect(r.rows).toEqual([
+      ["N", "A", 30, null],
+      ["N", "B", 5, null],
+      ["S", "A", 7, null],
+      ["S", "B", 6, null],
+    ]);
+  });
+
   test("totals compute at their own grain", async () => {
     const pct = rc("percent_of_total([m:qty])", "totShare");
     const run1 = rc("running_total([m:qty], [d:yr])", "totRun");

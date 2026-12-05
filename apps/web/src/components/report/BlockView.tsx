@@ -222,10 +222,14 @@ export function BlockLoadView({
   // Analytic calculations whose dimension the block's query lacks (analytic-calculations D7).
   const notes = useMemo(
     () =>
-      mode === "builder" && q.kind === "ready"
+      // A section placeholder is "ready" without specs (Canvas). Once per block: first section.
+      mode === "builder" &&
+      q.kind === "ready" &&
+      q.specs.main &&
+      (!section || section.value === section.sections.values[0])
         ? analyticNotes(q.block, q.specs.main, model, label)
         : [],
-    [mode, q, model, label],
+    [mode, q, model, label, section],
   );
 
   if (q.kind === "incomplete")
@@ -302,9 +306,11 @@ export function BlockLoadView({
     />
   );
   if (!notes.length) return view;
+  // Below the view, clear of a selected chart's role buttons along the top.
   return (
     <>
-      <ul role="note" aria-label="Calculation notes" className="px-3 pt-2 text-xs text-amber-800">
+      {view}
+      <ul role="note" aria-label="Calculation notes" className="px-3 pb-2 text-xs text-amber-800">
         {notes.map((n) => (
           <li key={n} className="flex items-start gap-1">
             <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
@@ -312,7 +318,6 @@ export function BlockLoadView({
           </li>
         ))}
       </ul>
-      {view}
     </>
   );
 }

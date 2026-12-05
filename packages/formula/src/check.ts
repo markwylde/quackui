@@ -815,7 +815,7 @@ export class Analyzer {
           "bad_argument",
         );
     }
-    this.count(w, 1, node);
+    // The call itself was counted by `call()`.
     w.analytic = true;
     return {
       expr: { t: "analytic", fn, arg: value.expr, dim, dimKind },
