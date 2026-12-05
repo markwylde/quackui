@@ -329,7 +329,16 @@ export class QueryService {
       // A CSV source is queried only with the dialect its catalog was read with (fail closed).
       const dialect =
         row && format === "csv" ? CsvDialectSchema.safeParse(csvDialectOf(row)) : undefined;
-      if (!row || row.status !== "ready" || !catalog || dialect?.success === false) {
+      if (row?.status === "ready" && dialect?.success === false) {
+        // Unusable recorded dialect: read the file again rather than stay blocked until it changes.
+        log.warn("CSV source has no usable recorded format; reading it again", { source: row.id });
+        await this.sql`UPDATE sources SET status = 'pending', updated_at = now()
+                       WHERE id = ${row.id} AND status = 'ready'`;
+        void this.sources.requestScan().catch(() => {});
+        notReady.push({ alias: b.alias, sourceId: b.source_id, status: "pending" });
+        continue;
+      }
+      if (!row || row.status !== "ready" || !catalog) {
         notReady.push({ alias: b.alias, sourceId: b.source_id, status: row?.status ?? "missing" });
         continue;
       }

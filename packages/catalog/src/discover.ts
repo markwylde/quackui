@@ -37,7 +37,13 @@ export function detectFormat(path: string): Exclude<SourceFormat, "csv"> | null 
     fd = openSync(path, "r");
     const head = Buffer.alloc(12);
     if (readSync(fd, head, 0, 12, 0) < 12) return null;
-    if (head.toString("latin1", 8, 12) === "DUCK") return "duckdb";
+    // The magic is followed by the storage version, a small little-endian integer; text isn't.
+    if (head.toString("latin1", 8, 12) === "DUCK") {
+      const version = Buffer.alloc(8);
+      if (readSync(fd, version, 0, 8, 12) === 8 && version.readBigUInt64LE() < 65_536n)
+        return "duckdb";
+      return null;
+    }
     if (head.toString("latin1", 0, 4) !== "PAR1") return null;
     const tail = Buffer.alloc(4);
     if (readSync(fd, tail, 0, 4, fstatSync(fd).size - 4) < 4) return null;

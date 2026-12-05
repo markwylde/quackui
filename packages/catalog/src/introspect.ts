@@ -19,6 +19,7 @@ import {
   fileTable,
   IntrospectError,
   ident,
+  isCsvReadError,
   openSources,
   type SourceFile,
 } from "./open.ts";
@@ -88,7 +89,7 @@ export async function introspect(path: string, opts: IntrospectOptions): Promise
       await collect(all, tables, stats);
     } catch (e) {
       // A CSV row that doesn't fit the detected dialect shows up only when the whole file is read.
-      if (format === "csv")
+      if (format === "csv" && isCsvReadError(e))
         throw new IntrospectError(`Could not read the CSV file: ${csvErrorMessage(e)}`);
       throw e;
     }

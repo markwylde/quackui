@@ -99,11 +99,11 @@ test("the query sandbox reads CSV with its recorded dialect, joins formats and w
     expect([sql, (await run(sql)).ok]).toEqual([sql, false]);
   expect([state(file), state(sibling)]).toEqual(before);
 
-  // Without a recorded dialect, or with one that doesn't fit, nothing is read.
-  writeFileSync(file, `${ORDERS}x,1,1,secret-z\n`);
+  // A dialect that no longer fits is reported as such, even when the row says "interrupted".
+  writeFileSync(file, `${ORDERS}x,1,1,service interrupted\n`);
   const stale = await run("SELECT sum(order_id) FROM o.main.orders");
   expect(stale).toMatchObject({ ok: false, code: "source_changed" });
-  expect(JSON.stringify(stale)).not.toContain("secret-z");
+  expect(JSON.stringify(stale)).not.toContain("service interrupted");
 });
 
 describe.skipIf(!hasDb)("CSV sources", () => {
@@ -221,7 +221,8 @@ describe.skipIf(!hasDb)("CSV sources", () => {
     try {
       const r = await query({ measures: [amount] });
       expect(r.error.code).toBe("source_not_ready");
-      expect(r.error.message).toContain('Line 5: a value in column "amount" is not a DOUBLE');
+      expect(r.error.message).toContain("Line 5 has a value that doesn't fit");
+      expect(r.error.message).not.toContain("amount");
       expect(JSON.stringify(r)).not.toContain("secret-z");
       expect(scan).toHaveBeenCalled();
     } finally {
@@ -236,6 +237,16 @@ describe.skipIf(!hasDb)("CSV sources", () => {
     writeFileSync(file(), ORDERS);
     await app.sources.run();
     expect((await sourceByPath(app, "finance/orders.csv")).status).toBe("ready");
+  });
+
+  test("an unusable recorded dialect sends the source to be read again", async () => {
+    await app.sql`UPDATE source_catalogs SET csv_dialect = ${{ delimiter: "ab" }}::jsonb
+                  WHERE source_id = ${source}`;
+    const r = await query({ measures: [amount] });
+    expect(r.error.code).toBe("source_not_ready");
+    expect((await sourceByPath(app, "finance/orders.csv")).status).toBe("pending");
+    await app.sources.run();
+    expect((await query({ measures: [amount] })).rows).toEqual([[35.5]]);
   });
 
   test("only admins change valid settings of CSV sources", async () => {

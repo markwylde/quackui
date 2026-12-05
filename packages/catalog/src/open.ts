@@ -186,23 +186,17 @@ async function createParquetView(con: DuckDBConnection, s: Resolved) {
 }
 
 /**
- * A CSV read error without the row values DuckDB quotes: the line number and, for a value that does
- * not fit a column's type, the column and type.
+ * A CSV read error that names no value and no column (either could be one that column security
+ * hides from whoever sees the error): the line number at most.
  */
 export function csvErrorMessage(e: unknown): string {
-  const lines = ((e as Error).message ?? String(e)).split("\n");
-  const first = (lines[0] ?? "").replace(/^(Conversion|Invalid Input) Error: /, "").trim();
-  const line = /CSV Error on Line: (\d+)/.exec(first)?.[1];
-  const conv = lines
-    .map((l) =>
-      /^Error when converting column "(.{1,255}?)"\..* to '([A-Z ()0-9,]{1,64})'$/.exec(l),
-    )
-    .find(Boolean);
-  if (line && conv)
-    return `Line ${line}: a value in column "${conv[1]}" is not a ${conv[2]}. Change the read settings or read every column as text.`;
-  if (line)
-    return `Line ${line} could not be read. Change the read settings or read every column as text.`;
-  return first.replace(/Original Line:.*$/s, "").slice(0, 300);
+  const message = (e as Error)?.message ?? String(e);
+  const line = /CSV Error on Line: (\d+)/.exec(message)?.[1];
+  const fix = "Change the read settings or read every column as text.";
+  if (!line) return `The file doesn't match its detected format. ${fix}`;
+  return /Error when converting column/.test(message)
+    ? `Line ${line} has a value that doesn't fit its column's detected type. ${fix}`
+    : `Line ${line} could not be read. ${fix}`;
 }
 
 /** True when DuckDB failed reading a CSV row with the dialect it was given. */
@@ -291,14 +285,16 @@ export async function sniffCsv(
   };
   const parsed = CsvDialectSchema.safeParse(dialect);
   if (!parsed.success) {
-    const bad = columns.find(
-      (c) => !CsvDialectSchema.shape.columns.element.shape.type.safeParse(c.type).success,
-    );
-    throw new IntrospectError(
-      bad
-        ? `Could not read the CSV file: column "${bad.name.slice(0, 64)}" has unsupported type ${bad.type.slice(0, 64)}`
-        : "Could not read the CSV file: its format could not be detected",
-    );
+    const column = CsvDialectSchema.shape.columns.element.shape;
+    const why =
+      columns.length > 2048
+        ? `it has ${columns.length} columns; at most 2048 can be read`
+        : columns.some((c) => !column.name.safeParse(c.name).success)
+          ? "a column name is longer than 255 characters"
+          : columns.some((c) => !column.type.safeParse(c.type).success)
+            ? "a column has a type QuackUI can't read from CSV"
+            : "its format could not be detected";
+    throw new IntrospectError(`Could not read the CSV file: ${why}`);
   }
   return parsed.data;
 }

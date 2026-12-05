@@ -77,6 +77,8 @@ test("discovery takes .csv and .tsv files that are not DuckDB or Parquet", async
   mkdirSync(join(root, "finance"));
   csv(join(root, "finance/budget.csv"), CUSTOMERS);
   csv(join(root, "Visits.TSV"), "a\tb\n1\t2");
+  // Text with DUCK where a DuckDB file keeps its magic is still text.
+  csv(join(root, "birds.csv"), "species,DUCK,count\nmallard,1,2");
   csv(join(root, "readme.txt"), CUSTOMERS);
   csv(join(root, "rows.json"), "[]");
   csv(join(outside, "elsewhere.csv"), CUSTOMERS);
@@ -84,7 +86,11 @@ test("discovery takes .csv and .tsv files that are not DuckDB or Parquet", async
   copyFileSync(join(samples, "retail.duckdb"), join(root, "db.csv"));
   symlinkSync(join(outside, "elsewhere.csv"), join(root, "escape.csv"));
 
-  expect(discover(root).map((c) => c.relativePath)).toEqual(["Visits.TSV", "finance/budget.csv"]);
+  expect(discover(root).map((c) => c.relativePath)).toEqual([
+    "Visits.TSV",
+    "birds.csv",
+    "finance/budget.csv",
+  ]);
   expect(fileFormat(join(root, "export.csv"), "export.csv")).toBe("parquet");
   expect(fileFormat(join(root, "readme.txt"), "readme.txt")).toBeNull();
   expect(fileFormat(join(root, "readme.txt"), "x.csv")).toBe("csv");
@@ -174,11 +180,16 @@ test("a row that doesn't fit the detected type is an error naming the line, not 
   csv(file, lines.join("\n"));
   const err = await introspect(file, opts(dir)).catch((e: Error) => e);
   expect(err).toBeInstanceOf(Error);
-  expect((err as Error).message).toMatch(/Line 30002: a value in column "id" is not a BIGINT/);
+  expect((err as Error).message).toMatch(
+    /Line 30002 has a value that doesn't fit its column's detected type/,
+  );
   expect((err as Error).message).not.toContain("secret");
+  expect((err as Error).message).not.toContain('"id"');
   const text = await introspect(file, opts(dir, { allText: true }));
   expect(text.catalog.tables[0]?.rowCount).toBe(30_001);
-  expect(csvErrorMessage(new Error("Invalid Input Error: x\nOriginal Line: secret"))).toBe("x");
+  expect(csvErrorMessage(new Error("Conversion Error: Could not convert string 'Alice'"))).toBe(
+    "The file doesn't match its detected format. Change the read settings or read every column as text.",
+  );
 });
 
 test("folders add no columns", async () => {
@@ -323,4 +334,12 @@ test("swaps for links out of the allowed folders are refused", async () => {
     symlinkSync(join(outside, "o.csv"), f2);
     await expect(con.run("SELECT * FROM o.main.o")).rejects.toThrow(/Permission/);
   });
+});
+
+test("limits on columns are named when detection hits them", async () => {
+  const dir = work();
+  csv(join(dir, "long.csv"), `${"x".repeat(300)},b\n1,2`);
+  await expect(introspect(join(dir, "long.csv"), opts(dir))).rejects.toThrow(
+    /column name is longer than 255 characters/,
+  );
 });

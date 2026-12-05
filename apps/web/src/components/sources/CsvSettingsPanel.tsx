@@ -35,7 +35,14 @@ function CharField({
   onChange: (v: string) => void;
 }) {
   const id = useId();
-  const [other, setOther] = useState(value !== "" && !choices.includes(value));
+  // "Other…" with nothing typed yet; a typed character outside the choices shows Other by itself.
+  const [picking, setPicking] = useState(false);
+  const custom = value !== "" && !choices.includes(value);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new value ends picking
+  useEffect(() => {
+    if (!custom) setPicking(false);
+  }, [value]);
+  const other = picking || custom;
   const selected = other ? OTHER : value;
   return (
     <Field label={label} id={id}>
@@ -45,8 +52,8 @@ function CharField({
           value={selected}
           onChange={(e) => {
             const v = e.target.value;
-            setOther(v === OTHER);
-            onChange(v === OTHER ? "" : v);
+            setPicking(v === OTHER);
+            if (v !== OTHER) onChange(v);
           }}
         >
           <option value="">
