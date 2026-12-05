@@ -36,4 +36,4 @@
 ## 5. Docs and e2e
 
 - [x] 5.1 README mentions CSV sources and recommends Parquet for large files
-- [ ] 5.2 e2e: upload a CSV, see detected dialect, change a setting, re-read, build a model; screenshots light and dark
+- [x] 5.2 e2e: upload a CSV, see detected dialect, change a setting, re-read, build a model; screenshots light and dark

@@ -42,7 +42,7 @@ test("an uploaded CSV is read with its detected format, and its settings re-read
   // Like any upload, it drafts a model over the file.
   await expect(page).toHaveURL(/\/models\/new\/[0-9a-f-]+$/, { timeout: 60_000 });
   await expect(docTab(page, "store revenue")).toHaveCount(1);
-  await expect(page.getByText("revenue", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("row", { name: /Store revenue/ })).toBeVisible();
   await shots(page, "csv-model-draft");
 
   // The preview names the format and the detected delimiter.
