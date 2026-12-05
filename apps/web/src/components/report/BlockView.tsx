@@ -1,4 +1,5 @@
 import {
+  analyticNotes,
   type BlockContext,
   chartData,
   crosstabFormatters,
@@ -218,6 +219,14 @@ export function BlockLoadView({
         }
       : undefined;
   }, [sends, selection, onDrill, effective, model, drill, sectionField]);
+  // Analytic calculations whose dimension the block's query lacks (analytic-calculations D7).
+  const notes = useMemo(
+    () =>
+      mode === "builder" && q.kind === "ready"
+        ? analyticNotes(q.block, q.specs.main, model, label)
+        : [],
+    [mode, q, model, label],
+  );
 
   if (q.kind === "incomplete")
     return (
@@ -277,7 +286,7 @@ export function BlockLoadView({
       </p>
     );
 
-  return (
+  const view = (
     <BlockResultView
       block={effective}
       title={blockTitle(block, label)}
@@ -291,6 +300,20 @@ export function BlockLoadView({
       note={kpiNote(q, label)}
       live
     />
+  );
+  if (!notes.length) return view;
+  return (
+    <>
+      <ul role="note" aria-label="Calculation notes" className="px-3 pt-2 text-xs text-amber-800">
+        {notes.map((n) => (
+          <li key={n} className="flex items-start gap-1">
+            <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
+            {n}
+          </li>
+        ))}
+      </ul>
+      {view}
+    </>
   );
 }
 

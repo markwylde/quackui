@@ -3,8 +3,11 @@ import { Analyzer, type FormulaEnv } from "./check.ts";
 import { referencedIds } from "./text.ts";
 
 export {
+  ANALYTIC_FUNCTIONS,
   type Analysis,
+  type AnalyticFn,
   Analyzer,
+  analyticUses,
   type Checked,
   type EnvDimension,
   type EnvMeasure,

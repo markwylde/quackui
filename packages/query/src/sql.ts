@@ -17,6 +17,7 @@ import {
   type Kind,
   measureKind,
   type NormalisedSpec,
+  type Output,
   type QDim,
   type QMeasure,
 } from "./spec.ts";
@@ -160,6 +161,8 @@ export function exprSql(
   e: Expr,
   p: Params,
   leaf: (e: Extract<Expr, { t: "dim" | "rowcol" | "leaf" }>) => string,
+  /** An analytic function's SQL, in the layer over the result's rows (analytic-calculations). */
+  analytic?: (e: Extract<Expr, { t: "analytic" }>) => string,
 ): string {
   const go = (x: Expr): string => {
     const sql = node(x);
@@ -181,6 +184,9 @@ export function exprSql(
       case "rowcol":
       case "leaf":
         return leaf(x);
+      case "analytic":
+        if (!analytic) throw new Error("An analytic function can't appear here");
+        return analytic(x);
       case "neg":
         return `(- ${go(x.arg)})`;
       case "not":
@@ -327,6 +333,7 @@ function exprKind(e: Expr): Kind | "null" {
     case "leaf":
       return e.kind;
     case "neg":
+    case "analytic":
       return "number";
     case "not":
       return "boolean";
@@ -581,30 +588,85 @@ export function render(plan: Plan): Compiled {
       ? `coalesce(${sql}, 0)`
       : sql;
   };
+  const { partition, partitionLimit } = plan.spec;
+  const fieldIndex = new Map<string, number>([
+    ...plan.spec.dimensions.map((id, i) => [id, i] as const),
+    ...plan.spec.measures.map((id, k) => [id, dims.length + k] as const),
+  ]);
+  const partCol = partition === undefined ? null : `c${fieldIndex.get(partition)}`;
+  // Analytic outputs are computed over the filtered rows (analytic-calculations D4): the rows
+  // carry helper columns `h<n>` for the values they need, and an outer layer adds windows.
+  const helpers: string[] = [];
+  const helper = (sql: string) => {
+    helpers.push(`${sql} AS h${helpers.length}`);
+    return `h${helpers.length - 1}`;
+  };
+  const analyticSql = (x: Extract<Expr, { t: "analytic" }>, h: string): string => {
+    const NONE = "CAST(NULL AS DOUBLE)";
+    const dimCol = (id: string | null) => {
+      const i = id === null ? -1 : plan.spec.dimensions.indexOf(id);
+      return i < 0 ? null : `c${i}`;
+    };
+    if (x.fn === "rank" || x.fn === "percent_of_total") {
+      const parts = partCol === null ? [] : [partCol];
+      if (x.dim !== null) {
+        const c = dimCol(x.dim);
+        if (c === null) return NONE;
+        if (!parts.includes(c)) parts.push(c);
+      }
+      if (x.fn === "rank")
+        return `(CASE WHEN ${h} IS NOT NULL THEN CAST(rank() OVER (PARTITION BY ${[...parts, `${h} IS NULL`].join(", ")} ORDER BY ${h} DESC) AS DOUBLE) END)`;
+      return `(${h} / nullif(sum(${h}) OVER (${parts.length ? `PARTITION BY ${parts.join(", ")}` : ""}), 0))`;
+    }
+    const along = dimCol(x.dim);
+    if (along === null) return NONE;
+    const others = plan.spec.dimensions.map((_, i) => `c${i}`).filter((c) => c !== along);
+    // Numbers as DOUBLE: a RANGE offset overflows on unsigned integer types.
+    const key = x.dimKind === "number" ? `CAST(${along} AS DOUBLE)` : along;
+    const over = `${others.length ? `PARTITION BY ${others.join(", ")} ` : ""}ORDER BY ${key} ASC NULLS LAST`;
+    const step = x.dimKind === "number" ? "1" : "INTERVAL 1 YEAR";
+    const win =
+      x.fn === "running_total"
+        ? `sum(${h}) OVER (${over} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`
+        : x.fn === "previous"
+          ? `lag(${h}) OVER (${over})`
+          : `max(${h}) OVER (${over} RANGE BETWEEN ${step} PRECEDING AND ${step} PRECEDING)`;
+    // Empty along values are peers in a frame: they neither get nor give a value.
+    return `(CASE WHEN ${along} IS NOT NULL THEN ${win} END)`;
+  };
+  const leafOf = (o: Extract<Output, { kind: "calc" }>) => (x: Expr) => {
+    if (x.t !== "leaf") throw new Error("A row reference can't appear in a measure expression");
+    return asKind(passCol(o.leaves.get(x.key) as number), x.kind);
+  };
+  /** Per output: its SQL in the rows, or null when the analytic layer computes it. */
   const outputSql = plan.resolved.outputs.map((o) => {
     if (o.kind === "plain") return passCol(o.leaf);
     if (o.masked) return maskedSql(o.calcKind);
-    const sql = exprSql(o.expr, p, (x) => {
-      if (x.t !== "leaf") throw new Error("A row reference can't appear in a measure expression");
-      return asKind(passCol(o.leaves.get(x.key) as number), x.kind);
-    });
+    if (o.analytic) return null;
+    return finite(exprSql(o.expr, p, leafOf(o)), o.calcKind);
+  });
+  const analyticOut = plan.resolved.outputs.map((o) => {
+    if (o.kind !== "calc" || o.masked || !o.analytic) return null;
+    const sql = exprSql(
+      o.expr,
+      p,
+      (x) => helper(leafOf(o)(x)),
+      (x) => analyticSql(x, helper(finite(exprSql(x.arg, p, leafOf(o)), "number"))),
+    );
     return finite(sql, o.calcKind);
   });
   const select = [
     ...dimCols.map((c, i) => `${c} AS c${i}`),
-    ...outputSql.map((sql, k) => `${sql} AS c${dims.length + k}`),
+    ...outputSql.flatMap((sql, k) => (sql === null ? [] : [`${sql} AS c${dims.length + k}`])),
+    ...helpers,
   ];
+  const outputCount = dims.length + outputSql.length;
 
   const where = plan.resolved.measureFilters.map(({ index, kind, timestamp, type, filter }) =>
     filterSql(`c${dims.length + index}`, kind, timestamp, type, filter, p),
   );
   // No applicable rule: an ungrouped aggregate would still return one row (D3).
   if (plan.row.kind === "none") where.unshift("FALSE");
-  const fieldIndex = new Map<string, number>([
-    ...plan.spec.dimensions.map((id, i) => [id, i] as const),
-    ...plan.spec.measures.map((id, k) => [id, dims.length + k] as const),
-  ]);
-  const { partition, partitionLimit } = plan.spec;
   const sort = plan.spec.sort.filter((s) => s.field !== partition);
   const order = sort.map((s) => `c${fieldIndex.get(s.field)} ${s.dir.toUpperCase()} NULLS LAST`);
   const sorted = new Set(sort.map((s) => s.field));
@@ -618,18 +680,29 @@ export function render(plan: Plan): Compiled {
       if (!sorted.has(id)) order.push(`c${dims.length + k} ASC NULLS LAST`);
     });
 
-  const partCol = partition === undefined ? null : `c${fieldIndex.get(partition)}`;
-  const rows = [
+  let rows = [
     `SELECT * FROM (\n  SELECT ${select.join(", ")}\n  ${body}\n) r`,
     where.length ? `WHERE ${where.join("\n  AND ")}` : "",
   ].filter(Boolean);
+  if (helpers.length) {
+    // After measure filters, before the limit; outputs listed so helpers never reach the result.
+    const outer = Array.from({ length: outputCount }, (_, i) => {
+      const sql = i < dims.length ? null : analyticOut[i - dims.length];
+      return sql ? `${sql} AS c${i}` : `c${i}`;
+    });
+    rows = [
+      `SELECT ${outer.join(", ")} FROM (`,
+      ...rows.map((r) => `  ${r.replaceAll("\n", "\n  ")}`),
+      ") a",
+    ];
+  }
   let from = rows;
   if (partCol !== null && partitionLimit !== undefined) {
     // The limit applies within each partition, after measure filters. `cut` marks the partitions
     // it shortened, without keeping their extra rows.
     const inPartition = `PARTITION BY ${partCol}${order.length ? ` ORDER BY ${order.join(", ")}` : ""}`;
     from = [
-      `SELECT ${select.map((_, i) => `c${i}`).join(", ")}, n > ${partitionLimit} AS cut FROM (`,
+      `SELECT ${Array.from({ length: outputCount }, (_, i) => `c${i}`).join(", ")}, n > ${partitionLimit} AS cut FROM (`,
       `  SELECT *, row_number() OVER (${inPartition}) AS rn, count(*) OVER (PARTITION BY ${partCol}) AS n FROM (`,
       ...rows.map((r) => `    ${r.replaceAll("\n", "\n    ")}`),
       "  ) f",

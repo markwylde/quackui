@@ -1,4 +1,5 @@
 export * from "./alerts.ts";
+export * from "./analytic.ts";
 export * from "./chart.ts";
 export * from "./chart-edit";
 export * from "./chart-geo.ts";

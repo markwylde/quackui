@@ -399,6 +399,14 @@ export function validateBlock(block: DataBlock, fields: Map<string, FieldInfo>):
       continue;
     }
     if (field.role === "measure") {
+      if (field.analytic) {
+        add({
+          code: "filter_field",
+          message: `${field.label} compares rows of the result, so it can't be filtered on`,
+          itemId: f.field,
+        });
+        continue;
+      }
       if (block.type === "crosstab") {
         add({
           code: "filter_field",
