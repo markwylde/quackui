@@ -144,6 +144,7 @@ const RECORDED = [
   "DELETE /api/models/:id",
   "POST /api/sources/upload",
   "DELETE /api/sources/:id",
+  "PUT /api/sources/:id/csv-settings",
   "POST /api/reports",
   "PUT /api/reports/:id",
   "DELETE /api/reports/:id",

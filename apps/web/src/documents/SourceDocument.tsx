@@ -4,10 +4,12 @@ import { Boxes, KeyRound, Link2, PanelLeft, RefreshCw, Table2 } from "lucide-rea
 import { useState } from "react";
 import { hasRole } from "@/auth";
 import { useSourceCommands } from "@/browser/source";
+import { CsvSettingsPanel } from "@/components/sources/CsvSettingsPanel";
 import { plural, SOURCE_STATUS, SourceStatusBadge, sourceWhere } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { ApiError, api } from "@/lib/api";
+import { FORMAT_LABEL } from "@/lib/csv-settings";
 import { formatBytes, formatCount, timeAgo } from "@/lib/format";
 import { SOURCES_KEY } from "@/lib/keys";
 import { useShell } from "@/shell/context";
@@ -121,7 +123,7 @@ export function SourceDocument() {
         <DocHeader
           title={source.name}
           badge={<SourceStatusBadge source={source} />}
-          meta={`${sourceWhere(source)} · ${formatBytes(source.sizeBytes)} · read ${timeAgo(source.introspectedAt)}`}
+          meta={`${FORMAT_LABEL[source.format]} · ${sourceWhere(source)} · ${formatBytes(source.sizeBytes)} · read ${timeAgo(source.introspectedAt)}`}
         />
         {source.error && <Alert>{source.error}</Alert>}
         {scan.error && (
@@ -134,6 +136,14 @@ export function SourceDocument() {
         )}
         {!q.data?.catalog && !source.error && (
           <p className="text-fg-3">This file hasn’t been read yet.</p>
+        )}
+        {q.data?.csv && (
+          <CsvSettingsPanel
+            sourceId={source.id}
+            settings={q.data.csv.settings}
+            dialect={q.data.csv.dialect}
+            canEdit={isAdmin}
+          />
         )}
         {current && (
           <DocPanel

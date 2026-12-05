@@ -176,8 +176,14 @@ define(
 );
 define(
   "sources.upload",
-  z.strictObject({ file: z.file().describe("Browser File containing DuckDB or Parquet data") }),
-  "Upload a DuckDB or Parquet file",
+  z.strictObject({
+    file: z
+      .file()
+      .describe(
+        "Browser File containing DuckDB, Parquet or CSV data (CSV files must end in .csv or .tsv)",
+      ),
+  }),
+  "Upload a DuckDB, Parquet or CSV file",
   "New source and intake status",
   "Uploads the file and starts introspection",
   'new File([duckdbBytes], "orders.duckdb") as the file input',

@@ -228,7 +228,9 @@ function NewModel({
           <legend className="pb-1 text-xs font-medium text-fg-2">Sources and their aliases</legend>
           {sources.isPending && <p className="text-fg-4">Loading sources…</p>}
           {sources.isSuccess && all.length === 0 && (
-            <p className="text-fg-3">No sources yet. Add a DuckDB or Parquet file from Sources.</p>
+            <p className="text-fg-3">
+              No sources yet. Add a DuckDB, Parquet or CSV file from Sources.
+            </p>
           )}
           {rows.map((row) => {
             if (row.kind === "folder")

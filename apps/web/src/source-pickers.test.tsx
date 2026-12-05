@@ -11,6 +11,7 @@ const at = (id: number, relativePath: string, over: Partial<Source> = {}): Sourc
   id: `55555555-5555-4555-8555-${String(id).padStart(12, "0")}`,
   name: relativePath.split("/").at(-1) as string,
   location: "data",
+  format: "duckdb",
   relativePath,
   sizeBytes: 1024,
   status: "ready",

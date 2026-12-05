@@ -55,6 +55,7 @@ export const AUDIT_ACTIONS = {
     "model.delete",
     "source.upload",
     "source.delete",
+    "source.csv_settings",
     "schedule.create",
     "schedule.update",
     "schedule.delete",

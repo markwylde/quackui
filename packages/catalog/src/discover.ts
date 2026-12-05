@@ -9,13 +9,15 @@ import {
   statSync,
 } from "node:fs";
 import { join, relative, sep } from "node:path";
+import type { SourceFormat } from "@quackui/shared";
 
-export type SourceFormat = "duckdb" | "parquet";
+export type { SourceFormat };
 
 /** File extensions of each format; the first is the one appended to names that have none. */
 export const SOURCE_EXTENSIONS = {
   duckdb: [".duckdb", ".ddb", ".db"],
   parquet: [".parquet"],
+  csv: [".csv", ".tsv"],
 } as const;
 
 export type Candidate = {
@@ -29,7 +31,7 @@ export type Candidate = {
  * What a file's contents say it is. DuckDB files carry "DUCK" at bytes 8..11 (after an 8-byte
  * checksum); Parquet files start and end with "PAR1", so one still being written doesn't count.
  */
-export function detectFormat(path: string): SourceFormat | null {
+export function detectFormat(path: string): Exclude<SourceFormat, "csv"> | null {
   let fd: number | undefined;
   try {
     fd = openSync(path, "r");
@@ -50,9 +52,17 @@ export function detectFormat(path: string): SourceFormat | null {
 /** The format a file name claims, by extension. */
 export function formatOfName(name: string): SourceFormat | null {
   const lower = name.toLowerCase();
-  for (const format of ["duckdb", "parquet"] as const)
+  for (const format of ["duckdb", "parquet", "csv"] as const)
     if (SOURCE_EXTENSIONS[format].some((e) => lower.endsWith(e))) return format;
   return null;
+}
+
+/**
+ * What a file is: DuckDB or Parquet by its contents, otherwise CSV when `name` says so. CSV has no
+ * marker, so a file named `.csv` that holds Parquet is Parquet, not CSV.
+ */
+export function fileFormat(path: string, name: string): SourceFormat | null {
+  return detectFormat(path) ?? (formatOfName(name) === "csv" ? "csv" : null);
 }
 
 /** True when `path` (after resolving every symlink) lies inside one of `roots`. */
@@ -77,7 +87,7 @@ export function isContained(path: string, roots: string[]): boolean {
 const SKIP_FILE = /(\.tmp-[\w-]+(\.wal)?|\.wal)$/;
 
 /**
- * Recursively find DuckDB and Parquet files under `root`. Directory symlinks are not followed; file symlinks
+ * Recursively find DuckDB, Parquet and CSV files under `root`. Directory symlinks are not followed; file symlinks
  * are accepted only when they resolve inside `root`. Hidden entries and temp/WAL files are skipped.
  */
 export function discover(root: string, opts: { maxFiles?: number } = {}): Candidate[] {
@@ -109,7 +119,7 @@ export function discover(root: string, opts: { maxFiles?: number } = {}): Candid
           continue;
         }
       } else if (!e.isFile()) continue;
-      if (detectFormat(abs) !== format) continue;
+      if (fileFormat(abs, e.name) !== format) continue;
       const st = statSync(abs);
       out.push({
         relativePath: relative(root, abs).split(sep).join("/"),

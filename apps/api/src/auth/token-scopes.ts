@@ -64,6 +64,7 @@ export const TOKEN_ROUTES: Record<string, RouteScope> = {
   "POST /api/sources/upload": "models:write",
   "GET /api/sources/:id": "models:read",
   "DELETE /api/sources/:id": "models:write",
+  "PUT /api/sources/:id/csv-settings": "models:write",
 
   "GET /api/users": "admin:read",
   "GET /api/users/:id/attributes": "admin:read",

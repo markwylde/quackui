@@ -16,6 +16,7 @@ const base: Source = {
   id: "11111111-1111-4111-8111-111111111111",
   name: "retail.duckdb",
   location: "data",
+  format: "duckdb",
   relativePath: "samples/retail.duckdb",
   sizeBytes: 5 * 1024 * 1024,
   status: "ready",
@@ -31,6 +32,7 @@ const upload: Source = {
   id: "22222222-2222-4222-8222-222222222222",
   name: "mine.duckdb",
   location: "uploads",
+  format: "duckdb",
   relativePath: "22222222-2222-4222-8222-222222222222/mine.duckdb",
 };
 const broken: Source = {
@@ -129,7 +131,7 @@ describe("Sources", () => {
     renderApp("/sources");
     await screen.findByRole("row", { name: /^orders.parquet/ });
     const input = screen.getByLabelText("Data file to upload") as HTMLInputElement;
-    expect(input.accept.split(",")).toEqual([".duckdb", ".ddb", ".db", ".parquet"]);
+    expect(input.accept.split(",")).toEqual([".duckdb", ".ddb", ".db", ".parquet", ".csv", ".tsv"]);
     expect(preview().textContent).toMatch(/\b1 table\b/);
   });
 
@@ -611,5 +613,142 @@ describe("Sources folders", () => {
     await act(async () => transfers[0]?.respond({ source: { ...upload, status: "pending" } }));
     await waitFor(() => expect(row("mine.duckdb").getAttribute("aria-selected")).toBe("true"));
     expect(row("uploads/").getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("CSV sources", () => {
+  const csvSource: Source = {
+    ...base,
+    id: "44444444-4444-4444-8444-444444444444",
+    name: "budget.csv",
+    format: "csv",
+    relativePath: "budget.csv",
+    tableCount: 1,
+  };
+  const dialect = {
+    delimiter: ";",
+    quote: '"',
+    escape: "",
+    newLine: "\n",
+    skipRows: 0,
+    header: true,
+    dateFormat: "%Y-%m-%d",
+    timestampFormat: null,
+    decimalSeparator: ".",
+    nullString: "",
+    encoding: "utf-8",
+  };
+  const detail = (settings = {}) => ({
+    body: {
+      source: csvSource,
+      catalog: {
+        tables: [
+          {
+            schema: "main",
+            name: "budget",
+            comment: null,
+            rowCount: 3,
+            columns: [
+              { name: "amount", type: "DOUBLE", nullable: true, comment: null, supported: true },
+            ],
+            primaryKey: null,
+            uniqueKeys: [],
+            foreignKeys: [],
+          },
+        ],
+      },
+      stats: { columns: {}, dependencies: [], sampled: false },
+      csv: { settings, dialect },
+    },
+  });
+
+  test("the preview shows the format and detected dialect", async () => {
+    mockApi({
+      "GET /api/auth/me": { body: { user: admin } },
+      "GET /api/health": healthReady,
+      "GET /api/sources": { body: { sources: [csvSource, base], scanning: false } },
+      [`GET /api/sources/${csvSource.id}`]: detail(),
+      [`GET /api/sources/${base.id}`]: {
+        body: { source: base, catalog: null, stats: null, csv: null },
+      },
+    });
+    renderApp("/sources");
+    const preview = () => screen.getByRole("complementary", { name: "Preview" });
+    await userEvent.click(await screen.findByRole("row", { name: /^budget.csv/ }));
+    expect(await within(preview()).findByText("CSV · delimiter ; · header")).toBeTruthy();
+    await userEvent.click(screen.getByRole("row", { name: /^retail.duckdb/ }));
+    expect(await within(preview()).findByText("DuckDB")).toBeTruthy();
+  });
+
+  test("admins change read settings and save them; the source is read again", async () => {
+    const calls = mockApi({
+      "GET /api/auth/me": { body: { user: admin } },
+      "GET /api/health": healthReady,
+      [`GET /api/sources/${csvSource.id}`]: detail(),
+      [`PUT /api/sources/${csvSource.id}/csv-settings`]: {
+        body: { source: { ...csvSource, status: "pending" } },
+      },
+    });
+    renderApp(`/sources/${csvSource.id}`);
+    const user = userEvent.setup();
+    const delimiter = (await screen.findByLabelText("Delimiter")) as HTMLSelectElement;
+    expect(delimiter.selectedOptions[0]?.textContent).toBe("Detect (found ;)");
+    const save = screen.getByRole("button", { name: "Save and re-read" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    await user.selectOptions(delimiter, "tab");
+    await user.selectOptions(screen.getByLabelText("Header row"), "no");
+    await user.type(screen.getByLabelText("Null text"), "NA");
+    await user.selectOptions(screen.getByLabelText("Decimal separator"), ",");
+    await user.click(screen.getByLabelText("Read every column as text"));
+    await user.click(save);
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
+        settings: {
+          delimiter: "\t",
+          header: false,
+          nullString: "NA",
+          decimalSeparator: ",",
+          allText: true,
+        },
+      }),
+    );
+  });
+
+  test("a rejected save shows the server's reason; Other takes one typed character", async () => {
+    mockApi({
+      "GET /api/auth/me": { body: { user: admin } },
+      "GET /api/health": healthReady,
+      [`GET /api/sources/${csvSource.id}`]: detail({ delimiter: "#" }),
+      [`PUT /api/sources/${csvSource.id}/csv-settings`]: {
+        status: 400,
+        body: {
+          error: { code: "invalid_request", message: "The quote must differ from the delimiter" },
+        },
+      },
+    });
+    renderApp(`/sources/${csvSource.id}`);
+    const user = userEvent.setup();
+    const other = (await screen.findByLabelText("Delimiter character")) as HTMLInputElement;
+    expect(other.value).toBe("#");
+    await user.selectOptions(screen.getByLabelText("Quote"), "'");
+    await user.clear(other);
+    await user.type(other, "'");
+    await user.click(screen.getByRole("button", { name: "Save and re-read" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The quote must differ from the delimiter",
+    );
+  });
+
+  test("viewers see the settings and what was detected, without a form", async () => {
+    mockApi({
+      "GET /api/auth/me": { body: { user: viewer } },
+      "GET /api/health": healthReady,
+      [`GET /api/sources/${csvSource.id}`]: detail({ skipRows: 2 }),
+    });
+    renderApp(`/sources/${csvSource.id}`);
+    expect(await screen.findByText("Only admins change these")).toBeTruthy();
+    expect(screen.getByText("Detect (found ;)")).toBeTruthy();
+    expect(screen.getByText("2")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save and re-read" })).toBeNull();
   });
 });

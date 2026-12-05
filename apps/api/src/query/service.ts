@@ -1,5 +1,11 @@
 import { realpath, stat } from "node:fs/promises";
-import { isContained, type SourceCatalogs, validate } from "@quackui/catalog";
+import {
+  formatOfName,
+  isContained,
+  type SourceCatalogs,
+  type SourceFormat,
+  validate,
+} from "@quackui/catalog";
 import {
   type Compiled,
   compile,
@@ -7,18 +13,20 @@ import {
   type NormalisedSpec,
   visibleModel,
 } from "@quackui/query";
-import type {
-  FilterValue,
-  ModelDefinition,
-  Problem,
-  QueryBatchOutcome,
-  QueryBatchRequest,
-  QueryResult,
-  QuerySpec,
-  ResolvedPeriod,
-  ResultValue,
-  SourceChange,
-  SqlPreview,
+import {
+  type CsvDialect,
+  CsvDialectSchema,
+  type FilterValue,
+  type ModelDefinition,
+  type Problem,
+  type QueryBatchOutcome,
+  type QueryBatchRequest,
+  type QueryResult,
+  type QuerySpec,
+  type ResolvedPeriod,
+  type ResultValue,
+  type SourceChange,
+  type SqlPreview,
 } from "@quackui/shared";
 import type { SQL } from "bun";
 import { type Actor, requireModel } from "../access/index.ts";
@@ -26,7 +34,7 @@ import { type RowAccess, rowAccessFor } from "../access/rows.ts";
 import type { QueryConfig } from "../config.ts";
 import { HttpError } from "../http.ts";
 import { log } from "../log.ts";
-import { catalogOf, parseJson, type SourceWithCatalogRow } from "../sources/repo.ts";
+import { catalogOf, csvDialectOf, parseJson, type SourceWithCatalogRow } from "../sources/repo.ts";
 import type { SourcesService } from "../sources/service.ts";
 import type { QueryJob, QueryReply } from "./worker.ts";
 
@@ -46,7 +54,15 @@ export type Loaded = {
   /** Fields of `definition` whose values are masked for the acting user. */
   masked: ReadonlySet<string>;
   catalogs: SourceCatalogs;
-  sources: { alias: string; row: SourceWithCatalogRow; path: string; roots: string[] }[];
+  sources: {
+    alias: string;
+    row: SourceWithCatalogRow;
+    path: string;
+    roots: string[];
+    format?: SourceFormat;
+    /** CSV only: the validated dialect its catalog was read with. */
+    dialect?: CsvDialect;
+  }[];
   /** The acting user's row and column access, resolved once with the version so all parts agree (D8). */
   rows: RowAccess;
 };
@@ -297,7 +313,8 @@ export class QueryService {
       WHERE model_id = ${modelId} AND version = ${version} ORDER BY alias`;
     signal?.throwIfAborted();
     const rows: SourceWithCatalogRow[] = await this.sql`
-      SELECT s.*, c.catalog, c.stats FROM sources s LEFT JOIN source_catalogs c ON c.source_id = s.id
+      SELECT s.*, c.catalog, c.stats, c.csv_dialect FROM sources s
+      LEFT JOIN source_catalogs c ON c.source_id = s.id
       WHERE s.id IN ${this.sql(bindings.map((b) => b.source_id))}`;
     signal?.throwIfAborted();
 
@@ -308,7 +325,11 @@ export class QueryService {
     for (const b of bindings) {
       const row = rows.find((r) => r.id === b.source_id);
       const { catalog, stats } = row ? catalogOf(row) : { catalog: null, stats: null };
-      if (!row || row.status !== "ready" || !catalog) {
+      const format = row ? (formatOfName(row.relative_path) ?? undefined) : undefined;
+      // A CSV source is queried only with the dialect its catalog was read with (fail closed).
+      const dialect =
+        row && format === "csv" ? CsvDialectSchema.safeParse(csvDialectOf(row)) : undefined;
+      if (!row || row.status !== "ready" || !catalog || dialect?.success === false) {
         notReady.push({ alias: b.alias, sourceId: b.source_id, status: row?.status ?? "missing" });
         continue;
       }
@@ -320,6 +341,8 @@ export class QueryService {
         row,
         path: this.sources.pathOf(row),
         roots: this.sources.rootsFor(row),
+        ...(format ? { format } : {}),
+        ...(dialect?.success ? { dialect: dialect.data } : {}),
       });
     }
     if (notReady.length)
@@ -398,6 +421,8 @@ export class QueryService {
           st?.size ?? null,
           st?.mtimeMs ?? null,
           ...wal,
+          // A CSV source re-read (for instance with new settings) may read the same file differently.
+          s.format === "csv" ? new Date(s.row.introspected_at ?? 0).toISOString() : null,
         ];
       }),
     );
@@ -616,6 +641,8 @@ export class QueryService {
             alias: s.alias,
             path: s.path,
             roots: s.roots,
+            ...(s.format ? { format: s.format } : {}),
+            ...(s.dialect ? { dialect: s.dialect } : {}),
           })),
           sql: compiled.sql,
           params: compiled.params,
@@ -727,6 +754,17 @@ export class QueryService {
           409,
           "source_not_ready",
           "A source file can't be read; it will be rescanned",
+        );
+      case "source_changed":
+        log.warn("a CSV source no longer fits its recorded format", {
+          model: loaded.modelId,
+          err: reply.error,
+        });
+        void this.sources.requestScan().catch(() => {});
+        return new HttpError(
+          409,
+          "source_not_ready",
+          `A CSV source changed and will be read again: ${reply.error}`,
         );
       default:
         log.error("query failed", { model: loaded.modelId, err: reply.error });

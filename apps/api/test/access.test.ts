@@ -1150,6 +1150,11 @@ describe.skipIf(!hasDb)("access control", () => {
       "POST /api/sources/upload": { kind: "open" },
       "GET /api/sources/:id": { kind: "item", role: "viewer" },
       "DELETE /api/sources/:id": { kind: "item", role: "admin" },
+      "PUT /api/sources/:id/csv-settings": {
+        kind: "item",
+        role: "admin",
+        body: { settings: {} },
+      },
       "POST /api/models/draft": { kind: "open" },
       "POST /api/models/refresh": { kind: "open" },
       "GET /api/models": { kind: "open" },

@@ -1,4 +1,13 @@
-import type { Catalog, CatalogStats, Source } from "@quackui/shared";
+import { formatOfName } from "@quackui/catalog";
+import {
+  type Catalog,
+  type CatalogStats,
+  type CsvDialect,
+  type CsvDialectSummary,
+  type CsvSettings,
+  CsvSettingsSchema,
+  type Source,
+} from "@quackui/shared";
 
 export type SourceRow = {
   id: string;
@@ -11,13 +20,20 @@ export type SourceRow = {
   error: string | null;
   fingerprint: string | null;
   needs_refresh: boolean;
+  csv_settings: unknown;
+  csv_settings_version: number;
   table_count: number | null;
   last_scanned_at: Date | null;
   introspected_at: Date | null;
   created_at: Date;
 };
 
-export type SourceWithCatalogRow = SourceRow & { catalog: unknown; stats: unknown };
+export type SourceWithCatalogRow = SourceRow & {
+  catalog: unknown;
+  stats: unknown;
+  /** Present when the query selected `c.csv_dialect`. */
+  csv_dialect?: unknown;
+};
 
 const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
 
@@ -26,6 +42,7 @@ export function toSource(r: SourceRow): Source {
     id: r.id,
     name: r.name,
     location: r.location,
+    format: formatOfName(r.relative_path) ?? "duckdb",
     relativePath: r.relative_path,
     sizeBytes: r.size_bytes === null ? null : Number(r.size_bytes),
     status: r.status,
@@ -48,5 +65,20 @@ export const catalogOf = (r: SourceWithCatalogRow) => ({
   catalog: parseJson<Catalog>(r.catalog),
   stats: parseJson<CatalogStats>(r.stats),
 });
+
+/** The saved CSV read settings; anything stored that no longer validates counts as "detect". */
+export function csvSettingsOf(r: Pick<SourceRow, "csv_settings">): CsvSettings {
+  const parsed = CsvSettingsSchema.safeParse(parseJson(r.csv_settings) ?? {});
+  return parsed.success ? parsed.data : {};
+}
+
+export const csvDialectOf = (r: SourceWithCatalogRow) => parseJson<CsvDialect>(r.csv_dialect);
+
+/** The dialect as shown: without columns, which the (column-secured) catalog carries. */
+export function dialectSummary(d: CsvDialect | null): CsvDialectSummary | null {
+  if (!d) return null;
+  const { columns: _, ...summary } = d;
+  return summary;
+}
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

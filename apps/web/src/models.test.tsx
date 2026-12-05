@@ -127,6 +127,7 @@ const source = {
   id: SRC,
   name: "retail.duckdb",
   location: "data",
+  format: "duckdb",
   relativePath: "samples/retail.duckdb",
   sizeBytes: 1,
   status: "ready",

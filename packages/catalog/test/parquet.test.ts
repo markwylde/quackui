@@ -207,7 +207,7 @@ test("only the opened files can be read", async () => {
       { alias: 'we"ird', path: join(dir, "more.parquet"), roots: [dir] },
       { alias: "retail", path: join(samples, "retail.duckdb"), roots: [samples] },
     ]);
-    expect(formats).toEqual(["parquet", "parquet", "parquet", "duckdb"]);
+    expect(formats.map((f) => f.format)).toEqual(["parquet", "parquet", "parquet", "duckdb"]);
     expect(
       await rows(
         con,

@@ -17,6 +17,7 @@ const source = (relativePath: string, over: Partial<Source> = {}): Source => {
     id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
     name: relativePath.split("/").at(-1) as string,
     location: "data",
+    format: "duckdb",
     relativePath,
     sizeBytes: 100,
     status: "ready",

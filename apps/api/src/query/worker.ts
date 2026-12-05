@@ -5,7 +5,7 @@ import {
   type DuckDBPreparedStatement,
   StatementType,
 } from "@duckdb/node-api";
-import { openSources, type SourceFile } from "@quackui/catalog";
+import { csvErrorMessage, openSources, type SourceFile } from "@quackui/catalog";
 import { convert, type JsonValue, sizeOf } from "./convert.ts";
 
 declare const self: Worker;
@@ -25,7 +25,13 @@ export type QueryReply =
   | { ok: true; types: string[]; rows: JsonValue[][]; durationMs: number }
   | {
       ok: false;
-      code: "cancelled" | "too_large" | "out_of_memory" | "containment" | "failed";
+      code:
+        | "cancelled"
+        | "too_large"
+        | "out_of_memory"
+        | "containment"
+        | "source_changed"
+        | "failed";
       error: string;
     };
 
@@ -63,7 +69,7 @@ async function run(job: QueryJob): Promise<QueryReply> {
     }
     if (cancelled) return { ok: false, code: "cancelled", error: "cancelled" };
     const stmt = await c.prepare(job.sql);
-    // Reading a Parquet source also permits writing it (see openSources).
+    // Reading a Parquet or CSV source also permits writing it (see openSources).
     if (stmt.statementType !== StatementType.SELECT)
       return { ok: false, code: "failed", error: "Only SELECT statements can run" };
     bind(stmt, job.params);
@@ -98,6 +104,12 @@ async function run(job: QueryJob): Promise<QueryReply> {
     if (cancelled || /interrupt/i.test(msg)) return { ok: false, code: "cancelled", error: msg };
     // The prefix only: other errors can quote these words from the data.
     if (/^Out of Memory Error:/.test(msg)) return { ok: false, code: "out_of_memory", error: msg };
+    // A CSV file that no longer fits the dialect it was introspected with.
+    if (
+      job.attachments.some((a) => a.format === "csv") &&
+      /^(Conversion|Invalid Input) Error: CSV Error on Line/.test(msg)
+    )
+      return { ok: false, code: "source_changed", error: csvErrorMessage(e) };
     return { ok: false, code: "failed", error: msg };
   } finally {
     con = null;

@@ -2,7 +2,7 @@
 
 # QuackUI
 
-Self-hosted reporting on DuckDB. Point it at DuckDB or Parquet files, build a model,
+Self-hosted reporting on DuckDB. Point it at DuckDB, Parquet or CSV files, build a model,
 then drag fields onto a page to make tables, crosstabs and charts.
 
 ![The report builder](docs/report-builder.png)
@@ -31,8 +31,10 @@ before exposing a new install to others; a password you set there need not be ch
 reset passwords set in File › Users must also be changed at the next password sign-in, and until
 then the API answers 403 `password_change_required`.
 
-Put your own `.duckdb` or `.parquet` files in `./data`, or upload them in File › Sources. Each
-Parquet file is a source with one table. Subfolders of `./data` show as folders in File › Sources,
+Put your own `.duckdb`, `.parquet`, `.csv` or `.tsv` files in `./data`, or upload them in
+File › Sources. Each Parquet or CSV file is a source with one table. QuackUI detects a CSV file's
+delimiter, header and column types; an admin can override them in the source's CSV settings. CSV is
+parsed again for every query, so convert large files to Parquet for speed. Subfolders of `./data` show as folders in File › Sources,
 and uploads sit in an `uploads/` folder. Settings are in [`.env.example`](.env.example).
 
 The web service sends a Content Security Policy, `X-Content-Type-Options: nosniff` and
