@@ -42,7 +42,12 @@ export type Expr =
   | { t: "neg"; arg: Expr }
   | { t: "not"; arg: Expr }
   | { t: "bin"; op: BinOp; left: Expr; right: Expr }
-  | { t: "fn"; name: string; args: Expr[] };
+  | { t: "fn"; name: string; args: Expr[] }
+  /**
+   * A value computed from other rows of the query's result (analytic-calculations): `arg` is a
+   * measure expression, `dim` the `[Along]`/`[Within]` dimension id (null when not given).
+   */
+  | { t: "analytic"; fn: AnalyticFn; arg: Expr; dim: string | null; dimKind: Kind | null };
 type BinOp = Extract<Node, { type: "binary" }>["op"];
 
 /** An aggregate a measure calculation needs: a measure ref, or an aggregation of a row value. */
@@ -74,6 +79,8 @@ export type Analysis = {
   leaves: Map<string, Leaf>;
   /** Calculation ids this one depends on, directly or not. */
   dependsOn: Set<string>;
+  /** The expanded expression holds an analytic function (analytic-calculations). */
+  analytic: boolean;
 };
 
 export type Checked = { ok: true; analysis: Analysis } | { ok: false; error: FormulaError };
@@ -88,6 +95,18 @@ const fail = (span: Span, message: string, code = "type"): never => {
 };
 
 const AGG = new Set<string>(AGGREGATIONS);
+/** Functions computed from other rows of the query's result (analytic-calculations). */
+export const ANALYTIC_FUNCTIONS = [
+  "running_total",
+  "rank",
+  "percent_of_total",
+  "previous",
+  "year_ago",
+] as const;
+export type AnalyticFn = (typeof ANALYTIC_FUNCTIONS)[number];
+const ANALYTIC = new Set<string>(ANALYTIC_FUNCTIONS);
+/** Analytic functions whose dimension is optional (`[Within]`); the others need `[Along]`. */
+const WITHIN = new Set<string>(["rank", "percent_of_total"]);
 const FUNCTIONS = new Set([
   "if",
   "coalesce",
@@ -120,7 +139,33 @@ const FUNCTIONS = new Set([
   "date",
   "row",
   ...AGGREGATIONS,
+  ...ANALYTIC_FUNCTIONS,
 ]);
+/** The analytic functions an expression uses, each with its dimension (null when none). */
+export function analyticUses(e: Expr): { fn: AnalyticFn; dim: string | null }[] {
+  const out: { fn: AnalyticFn; dim: string | null }[] = [];
+  const go = (x: Expr) => {
+    switch (x.t) {
+      case "analytic":
+        out.push({ fn: x.fn, dim: x.dim });
+        return go(x.arg);
+      case "neg":
+      case "not":
+        return go(x.arg);
+      case "bin":
+        go(x.left);
+        return go(x.right);
+      case "fn":
+        for (const a of x.args) go(a);
+        return;
+      default:
+        return;
+    }
+  };
+  go(e);
+  return out;
+}
+
 /** Function names, for the editor's function list. */
 export const FUNCTION_NAMES = [...FUNCTIONS];
 
@@ -155,6 +200,10 @@ type Walk = {
   dependsOn: Set<string>;
   /** Label of what is being checked, for limit messages. */
   selfId: string | null;
+  /** Inside an analytic function's value, where another one would nest. */
+  inAnalytic: boolean;
+  /** An analytic function was met, here or in a referenced calculation. */
+  analytic: boolean;
 };
 
 /**
@@ -218,6 +267,8 @@ export class Analyzer {
       leaves: new Map(),
       dependsOn: new Set(),
       selfId,
+      inAnalytic: false,
+      analytic: false,
     };
     const own = selfId !== null && !this.stack.includes(selfId);
     if (own) this.stack.push(selfId as string);
@@ -252,6 +303,7 @@ export class Analyzer {
           base,
           leaves: w.leaves,
           dependsOn: w.dependsOn,
+          analytic: w.analytic,
         },
       };
     } catch (e) {
@@ -423,6 +475,15 @@ export class Analyzer {
         fail(node, `${name} is a dimension; use it inside an aggregate, like sum(${name})`, "role");
       if (ctx === "aggregate" && a.role === "measure")
         fail(node, `Aggregates can't be nested: ${name} is already a measure`, "nested_aggregate");
+      if (a.analytic) {
+        if (w.inAnalytic)
+          fail(
+            node,
+            `Analytic functions can't be nested: ${name} already uses one`,
+            "nested_analytic",
+          );
+        w.analytic = true;
+      }
       if (a.role === "dimension") for (const t of a.tables) w.tables.add(t);
       else for (const leaf of a.leaves.values()) this.addLeaf(w, leaf, node);
       return { expr: a.expr, type: a.kind, depth: a.depth };
@@ -484,6 +545,7 @@ export class Analyzer {
     };
 
     if (AGG.has(name)) return this.aggregate(node, name as Aggregation, ctx, w);
+    if (ANALYTIC.has(name)) return this.analytic(node, name as AnalyticFn, ctx, w);
     if (name === "row") {
       arity(1, 1);
       const arg = node.args[0] as Node;
@@ -684,6 +746,82 @@ export class Analyzer {
         return out("date");
     }
     return fail(node.nameSpan, `There is no function "${name}"`, "unknown_function");
+  }
+
+  private analytic(
+    node: Extract<Node, { type: "call" }>,
+    fn: AnalyticFn,
+    ctx: Ctx,
+    w: Walk,
+  ): { expr: Expr; type: Type; depth: number } {
+    if (ctx === "dimension")
+      return fail(
+        node,
+        `${fn}() works only in measure calculations; it compares rows of a result`,
+        "role",
+      );
+    if (ctx === "aggregate")
+      return fail(node, `${fn}() can't be used inside an aggregate`, "nested_aggregate");
+    if (w.inAnalytic) return fail(node, "Analytic functions can't be nested", "nested_analytic");
+    const within = WITHIN.has(fn);
+    const n = node.args.length;
+    if (within ? n < 1 || n > 2 : n !== 2)
+      return fail(
+        node,
+        within
+          ? `${fn}() takes a value and an optional dimension, like ${fn}([Net amount], [Year])`
+          : `${fn}() takes a value and a dimension, like ${fn}([Net amount], [Year])`,
+        "arity",
+      );
+    w.inAnalytic = true;
+    let value: { expr: Expr; type: Type; depth: number };
+    try {
+      value = this.walk(node.args[0] as Node, "measure", w);
+    } finally {
+      w.inAnalytic = false;
+    }
+    if (value.type !== "number" && value.type !== "null")
+      fail(node.args[0] as Node, `${fn}() takes a number, not ${KIND_NAME[value.type]}`);
+    let dim: string | null = null;
+    let dimKind: Kind | null = null;
+    const arg = node.args[1];
+    if (arg) {
+      const needs = `${fn}()'s second argument must be a dimension, like [Year]`;
+      if (arg.type !== "ref") return fail(arg, needs, "bad_argument");
+      const id = this.refId(arg);
+      if (this.env.calculation(id)) {
+        const a = this.sub(id, arg, w);
+        if (a.role !== "dimension")
+          fail(arg, `${needs}; [${this.labelOf(id)}] is a measure calculation`, "bad_argument");
+        dimKind = a.kind;
+      } else {
+        const d = this.env.dimension(id);
+        if (!d)
+          return fail(
+            arg,
+            this.env.measure(id)
+              ? `${needs}; [${this.labelOf(id)}] is a measure`
+              : `No field [${arg.id}] in this model`,
+            this.env.measure(id) ? "bad_argument" : "unknown_field",
+          );
+        dimKind = d.kind;
+      }
+      this.count(w, 1, arg);
+      dim = id;
+      if (fn === "year_ago" && dimKind !== "date" && dimKind !== "number")
+        fail(
+          arg,
+          `year_ago() needs a date or number dimension; [${this.labelOf(id)}] is ${KIND_NAME[dimKind]}`,
+          "bad_argument",
+        );
+    }
+    // The call itself was counted by `call()`.
+    w.analytic = true;
+    return {
+      expr: { t: "analytic", fn, arg: value.expr, dim, dimKind },
+      type: "number",
+      depth: value.depth + 1,
+    };
   }
 
   private aggregate(

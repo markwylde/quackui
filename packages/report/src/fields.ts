@@ -37,6 +37,8 @@ export type MeasureInfo = {
   dimension?: Dimension;
   /** Set for a measure calculation; it offers no aggregation choice and isn't additive. */
   calculation?: Calculation;
+  /** A calculation using an analytic function: computed over the result, never filtered on. */
+  analytic?: true;
 };
 export type FieldInfo =
   | {
@@ -140,6 +142,7 @@ export class FieldIndex extends Map<string, FieldInfo> {
           aggregation: "count",
           aggregations: [],
           calculation: c,
+          ...(a.analytic ? { analytic: true as const } : {}),
         });
       }
     }

@@ -214,6 +214,41 @@ describe.skipIf(!hasDb)("calculations API", () => {
     expect(second.rows[0][0]).toBe(Number(first.rows[0][0]) * 2);
   });
 
+  test("queries: analytic calculations over the result", async () => {
+    const q = (spec: object) =>
+      app.req(`/api/models/${modelId}/query`, { json: { spec }, cookie: viewer });
+    const share = calc("rc:share", "measure", `percent_of_total([${qty}])`, "Share");
+    const rank = calc("rc:rank", "measure", `rank([${qty}])`, "Rank");
+    const res = await q({
+      dimensions: [category],
+      measures: [qty, share.id, rank.id],
+      calculations: [share, rank],
+      sort: [{ field: qty, dir: "desc" }],
+      limit: 2,
+    });
+    expect(res.status).toBe(200);
+    const r = await readJson(res);
+    expect(r.columns.map((c: { label: string }) => c.label)).toEqual([
+      expect.any(String),
+      expect.any(String),
+      "Share",
+      "Rank",
+    ]);
+    expect(r.rows.map((row: unknown[]) => row[3])).toEqual([1, 2]);
+    // Shares of every category, not just the two shown.
+    const all = await readJson(await q({ measures: [qty], dimensions: [] }));
+    expect(r.rows[0][2] as number).toBeCloseTo(Number(r.rows[0][1]) / Number(all.rows[0][0]), 6);
+
+    const filtered = await q({
+      dimensions: [category],
+      measures: [rank.id],
+      calculations: [rank],
+      filters: [{ field: rank.id, op: "lte", values: [3] }],
+    });
+    expect(filtered.status).toBe(400);
+    expect((await readJson(filtered)).error.code).toBe("invalid_query");
+  });
+
   test("report calculations: save, protection, uses and a run", async () => {
     const definition = {
       calculations: [band, margin],

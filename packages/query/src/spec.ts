@@ -199,6 +199,8 @@ export type Output =
       expr: Expr;
       leaves: Map<string, number>;
       masked?: true;
+      /** The expression holds an analytic function, computed over the result's rows. */
+      analytic?: true;
     };
 
 export type Resolved = {
@@ -420,6 +422,7 @@ export function resolve(
         expr: a.expr,
         leaves,
         ...(isMasked(id) ? { masked: true as const } : {}),
+        ...(a.analytic ? { analytic: true as const } : {}),
       });
       continue;
     }
@@ -522,6 +525,14 @@ export function resolve(
     } else if (mIndex >= 0) {
       const o = resolved.outputs[mIndex];
       if (!o || (o.kind === "plain" && o.leaf < 0)) continue;
+      if (o.kind === "calc" && o.analytic) {
+        add(
+          "filter_field",
+          `"${o.label}" compares rows of the result, so it can't be filtered on`,
+          f.field,
+        );
+        continue;
+      }
       kind = outputKind(mIndex).kind;
     } else if (lookupMeasure(f.field) || f.field.includes("~")) {
       add(
@@ -627,6 +638,8 @@ export function resolve(
       case "fn":
         for (const x of e.args) walk(x, owner);
         return;
+      case "analytic":
+        return walk(e.arg, owner);
       default:
         return;
     }
