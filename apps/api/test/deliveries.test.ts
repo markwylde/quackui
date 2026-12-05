@@ -1374,8 +1374,13 @@ describe.skipIf(!hasDb)("the delivery worker", () => {
       const [row] = await x.rows(second);
       await x.app.boss?.deleteJob("reports.deliver", row.job_id);
       await x.app.sql`UPDATE deliveries SET next_attempt_at = now() WHERE id = ${row.id}`;
+      // An attempt the last process was in the middle of: reconcile ends it as a retry.
+      await x.app.sql`INSERT INTO delivery_attempts (delivery_id) VALUES (${row.id})`;
+      const retried = { type: "webhook", outcome: "retry" };
+      const before = deliveryAttempts.get(retried);
       x.quiet();
       expect(await x.app.deliveries.reconcile(true)).toBe(1);
+      expect(deliveryAttempts.get(retried)).toBe(before + 1);
       await until(async () => (await x.rows(second))[0]?.status === "delivered");
       const [after] = await x.rows(second);
       expect(after.tries).toBe(2);

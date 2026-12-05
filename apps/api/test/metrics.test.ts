@@ -11,7 +11,12 @@ import {
   renderSnapshots,
   runsFinished,
 } from "../src/metrics.ts";
-import { bearerMatches, DB_GAUGE_TIMEOUT_MS, dbGauges } from "../src/metrics-routes.ts";
+import {
+  bearerMatches,
+  DB_GAUGE_ABANDON_MS,
+  DB_GAUGE_TIMEOUT_MS,
+  dbGauges,
+} from "../src/metrics-routes.ts";
 import { QueryService, queryOutcome } from "../src/query/service.ts";
 import { ADMIN, hasDb, readJson, startApp, type TestApp } from "./harness.ts";
 
@@ -152,10 +157,26 @@ describe("registry", () => {
     expect(bearerMatches("Bearer", token)).toBe(false);
   });
 
+  /** A stand-in for Bun.sql: `begin` runs its callback with a tag that answers `answer()`. */
+  const fakeSql = (answer: () => Promise<unknown>) => {
+    const counts = { begins: 0, queries: 0 };
+    const tag = () => {
+      counts.queries++;
+      return answer();
+    };
+    const sql = Object.assign(tag, {
+      begin: async (fn: (tx: typeof tag) => Promise<unknown>) => {
+        counts.begins++;
+        return fn(tag);
+      },
+    }) as unknown as SQL;
+    return { sql, counts };
+  };
+
   test("database gauges report cache size, active runs by status and pending deliveries", async () => {
-    const answers = [[{ entries: 4, bytes: 2048 }], [{ status: "queued", n: 3 }], [{ n: 2 }]];
-    let i = 0;
-    const sql = (() => Promise.resolve(answers[i++])) as unknown as SQL;
+    const { sql, counts } = fakeSql(async () => [
+      { entries: 4, bytes: "2048", queued: 3, running: 0, pending: 2 },
+    ]);
     const gauges = await dbGauges(sql);
     const body = parse(renderSnapshots(gauges ?? []));
     expect(Object.fromEntries(body)).toEqual({
@@ -167,27 +188,40 @@ describe("registry", () => {
     });
     // Reused for a while: no new read.
     expect(await dbGauges(sql)).toBe(gauges);
-    expect(i).toBe(3);
+    // One transaction: the statement timeout, then one statement.
+    expect(counts).toEqual({ begins: 1, queries: 2 });
   });
 
   test(
-    "a stalled database: no gauges, one read however many scrapes wait",
+    "a stalled database: no gauges, one read however many scrapes wait, replaced once abandoned",
     async () => {
-      let reads = 0;
-      const stalled = ((..._args: unknown[]) => {
-        reads++;
-        return new Promise(() => {});
-      }) as unknown as SQL;
+      const { sql, counts } = fakeSql(() => new Promise(() => {}));
       const started = Date.now();
-      const [a, b] = await Promise.all([dbGauges(stalled), dbGauges(stalled)]);
+      const [a, b] = await Promise.all([dbGauges(sql), dbGauges(sql)]);
       expect([a, b]).toEqual([null, null]);
       expect(Date.now() - started).toBeGreaterThanOrEqual(DB_GAUGE_TIMEOUT_MS - 50);
-      expect(await dbGauges(stalled)).toBeNull();
-      // One read is three aggregate queries.
-      expect(reads).toBe(3);
+      expect(await dbGauges(sql)).toBeNull();
+      expect(counts.begins).toBe(1);
+      // A read hung past the abandon age is given up and a new one starts.
+      expect(await dbGauges(sql, Date.now() + DB_GAUGE_ABANDON_MS)).toBeNull();
+      expect(counts.begins).toBe(2);
     },
-    DB_GAUGE_TIMEOUT_MS * 4,
+    DB_GAUGE_TIMEOUT_MS * 5,
   );
+
+  test("a deadline that aborts a query's signal is a timeout, a cancel is not", () => {
+    const err = new HttpError(499, "cancelled", "x");
+    const deadline = new AbortController();
+    deadline.abort("timeout");
+    const cancelled = new AbortController();
+    cancelled.abort("cancel");
+    expect(queryOutcome(err, deadline.signal)).toBe("timeout");
+    expect(
+      queryOutcome(err, AbortSignal.any([new AbortController().signal, deadline.signal])),
+    ).toBe("timeout");
+    expect(queryOutcome(err, cancelled.signal)).toBe("cancelled");
+    expect(queryOutcome(err)).toBe("cancelled");
+  });
 });
 
 describe.skipIf(!hasDb)("GET /metrics", () => {
@@ -238,7 +272,10 @@ describe.skipIf(!hasDb)("GET /metrics", () => {
 
   test("no token configured: open on the API's own port; turned off: 404", async () => {
     expect((await scrape(open)).status).toBe(200);
+    const unmatched = { method: "GET", route: "unmatched", status: "404" };
+    const before = httpRequests.get(unmatched);
     expect((await scrape(off)).status).toBe(404);
+    expect(httpRequests.get(unmatched)).toBe(before + 1);
   });
 
   test("requests are counted by route pattern; unknown paths as unmatched; scrapes not at all", async () => {

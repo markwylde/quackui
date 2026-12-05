@@ -71,7 +71,7 @@ const ConfigSchema = z.object({
   QUACKUI_OIDC_ALLOW_HTTP: bool.default(false),
   QUACKUI_PASSWORD_LOGIN: z.enum(["all", "admins"]).default("all"),
   QUACKUI_METRICS: bool.default(true),
-  QUACKUI_METRICS_TOKEN: z.string().min(16).optional(),
+  QUACKUI_METRICS_TOKEN: z.string().trim().min(16).optional(),
 });
 
 const GroupMapSchema = z.record(

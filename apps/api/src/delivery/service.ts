@@ -227,7 +227,7 @@ export class DeliveryService {
         Math.max(this.retryDelays[d.tries - 1] ?? MAX_RETRY_AFTER_MS, e.opts.retryAfterMs ?? 0),
         MAX_RETRY_AFTER_MS,
       );
-      await this.sql.begin(async (tx) => {
+      const requeued = await this.sql.begin(async (tx) => {
         await tx`UPDATE delivery_attempts SET outcome = 'retry', error = ${reason}
           WHERE id = ${attemptId}`;
         const [row] = await tx`
@@ -235,8 +235,10 @@ export class DeliveryService {
           WHERE id = ${deliveryId} AND status = 'pending'
             AND job_id IS NOT DISTINCT FROM ${d.job_id}::text RETURNING id`;
         if (row) await queueDelivery(tx, this.boss, deliveryId, wait);
+        return Boolean(row);
       });
-      recordDeliveryAttempt(d.destination_type, "retry");
+      // Only an attempt that will really be tried again is a retry.
+      if (requeued) recordDeliveryAttempt(d.destination_type, "retry");
     }
   }
 

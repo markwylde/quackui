@@ -207,4 +207,9 @@ test("metrics: on by default, can be turned off, token optional and at least 16 
   const token = "m".repeat(16);
   expect(loadConfig({ QUACKUI_METRICS_TOKEN: token }).metrics.token).toBe(token);
   expect(() => loadConfig({ QUACKUI_METRICS_TOKEN: "short" })).toThrow(/QUACKUI_METRICS_TOKEN/);
+  // Stray spaces around the value aren't part of the token.
+  expect(loadConfig({ QUACKUI_METRICS_TOKEN: ` ${token} ` }).metrics.token).toBe(token);
+  expect(() => loadConfig({ QUACKUI_METRICS_TOKEN: `${"x".repeat(10)}      ` })).toThrow(
+    /QUACKUI_METRICS_TOKEN/,
+  );
 });

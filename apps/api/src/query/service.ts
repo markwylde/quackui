@@ -284,8 +284,12 @@ async function untilAborted<T>(operation: Promise<T>, signal: AbortSignal): Prom
   }
 }
 
-/** The metrics outcome of a failed query execution, from its HttpError code. */
-export function queryOutcome(err: unknown): QueryOutcome {
+/**
+ * The metrics outcome of a failed query execution, from its HttpError code. A query stopped
+ * because a batch or run deadline aborted its signal (reason "timeout") is a timeout, not a cancel.
+ */
+export function queryOutcome(err: unknown, signal?: AbortSignal): QueryOutcome {
+  if (signal?.aborted && signal.reason === "timeout") return "timeout";
   const code = err instanceof HttpError ? err.code : null;
   switch (code) {
     case "busy":
@@ -593,7 +597,8 @@ export class QueryService {
     const timeoutMs = opts.timeoutMs ?? this.config.batchTimeoutMs;
     const started = performance.now();
     const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(), timeoutMs);
+    // The reason tells a deadline from a cancel, for metrics.
+    const timer = setTimeout(() => deadline.abort("timeout"), timeoutMs);
     const signal = client ? AbortSignal.any([client, deadline.signal]) : deadline.signal;
     const checkDeadline = () => {
       if (client?.aborted) throw new HttpError(499, "cancelled", "The request was cancelled");
@@ -690,7 +695,7 @@ export class QueryService {
     try {
       release = await this.limiter.acquire(signal, this.config.timeoutMs);
     } catch (err) {
-      queryExecutions.inc({ outcome: queryOutcome(err) });
+      queryExecutions.inc({ outcome: queryOutcome(err, signal) });
       throw err;
     }
     const acquired = performance.now();
@@ -705,7 +710,7 @@ export class QueryService {
         return r;
       });
     } catch (err) {
-      done(queryOutcome(err));
+      done(queryOutcome(err, signal));
       throw err;
     }
   }

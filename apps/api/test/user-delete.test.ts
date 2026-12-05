@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { runsFinished } from "../src/metrics.ts";
 import { ADMIN, hasDb, readJson, settlePasswords, startApp, type TestApp } from "./harness.ts";
 
 /** Deleting users (delete-users): content transfer or deletion, guards and personal data. */
@@ -255,7 +256,14 @@ describe.skipIf(!hasDb)("user deletion", () => {
         VALUES (${sharedReport}, 'R', 'schedule', ${sid}, 'S', ${u.id}, 'queued', '{}', 1, ${modelId})
         RETURNING id`;
       const body = content === "delete" ? { content } : { content, transferTo: to.id };
+      const cancelled = (trigger: string) => runsFinished.get({ trigger, status: "cancelled" });
+      const before = [cancelled("manual"), cancelled("schedule")];
       expect((await del(u.id, body)).status).toBe(204);
+      // Each run is counted once, after the deletion commits.
+      expect([cancelled("manual"), cancelled("schedule")]).toEqual([
+        (before[0] ?? 0) + 1,
+        (before[1] ?? 0) + 1,
+      ]);
       for (const id of [queued, scheduled.id]) {
         const [r] = await app.sql`
           SELECT status, cancel_requested_at FROM report_runs WHERE id = ${id}`;
