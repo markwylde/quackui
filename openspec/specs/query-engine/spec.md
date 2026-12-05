@@ -87,7 +87,7 @@ A `semi_additive` measure SHALL aggregate normally when its date dimension is re
 - **THEN** each store's value is from its latest snapshot on or before that date
 
 ### Requirement: Filters
-A filter SHALL name a field, an operator (`eq`, `ne`, `in`, `not_in`, `lt`, `lte`, `gt`, `gte`, `between`, `contains`, `starts_with`, `is_null`, `not_null`, `in_period`) and values matching the field's kind; `contains` and `starts_with` apply to text only, `in_period` to date dimensions only. Dimension filters SHALL apply before aggregation in every pass, measure filters to the merged result. `ne` and `not_in` SHALL keep nulls; other comparisons SHALL exclude them. Values SHALL be bound as parameters.
+A filter SHALL name a field, an operator (`eq`, `ne`, `in`, `not_in`, `lt`, `lte`, `gt`, `gte`, `between`, `contains`, `starts_with`, `is_null`, `not_null`, `in_period`) and values matching the field's kind; `contains` and `starts_with` apply to text only, `in_period` to date dimensions only. Dimension filters SHALL apply before aggregation in every pass, measure filters to the merged result. A measure filter on a calculation that uses an analytic function, directly or through another calculation, SHALL be refused with 400 `invalid_query` naming it. `ne` and `not_in` SHALL keep nulls; other comparisons SHALL exclude them. Values SHALL be bound as parameters.
 
 #### Scenario: Dimension filter in every pass
 - **WHEN** a query of sales and returns by category is filtered to year 2024
@@ -104,6 +104,10 @@ A filter SHALL name a field, an operator (`eq`, `ne`, `in`, `not_in`, `lt`, `lte
 #### Scenario: Period on a text field
 - **WHEN** `in_period` is applied to a text field or given an unknown period
 - **THEN** the API answers 400 `invalid_query` naming the field
+
+#### Scenario: Filter on an analytic calculation
+- **WHEN** a query filters a `rank([Quantity])` calculation `lte` 3
+- **THEN** the API answers 400 `invalid_query` naming that calculation, and nothing runs
 
 ### Requirement: Dates and text rendering
 Date filter values SHALL be `YYYY-MM-DD` and compare calendar days in UTC, also for timestamp columns, so `eq` matches the whole day and `between` includes both end days. A dimension of kind `text` over a non-text column SHALL be cast to text for grouping, filtering, sorting and output.
