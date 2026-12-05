@@ -488,3 +488,21 @@ describe("compressed static files", () => {
     expect(acceptsEncoding("x-gzip", "gzip")).toBe(true);
   });
 });
+
+test("the API's /metrics is never forwarded: the app answers, encoded traversals stay under /api", async () => {
+  lastApiRequest = null;
+  const page = await fetch(`${base}/metrics`);
+  expect(page.status).toBe(200);
+  expect(await page.text()).toContain("<div id=root>");
+  expect(lastApiRequest).toBeNull();
+  for (const path of ["/api/%2e%2e/metrics", "/api/..%2fmetrics", "/api/%2E%2E%2Fmetrics"]) {
+    lastApiRequest = null;
+    await fetch(`${base}${path}`);
+    const forwarded = lastApiRequest as { url: string } | null;
+    if (forwarded) {
+      const { pathname } = new URL(forwarded.url);
+      expect(pathname.startsWith("/api/")).toBe(true);
+      expect(pathname).not.toBe("/metrics");
+    }
+  }
+});

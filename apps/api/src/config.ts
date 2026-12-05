@@ -70,6 +70,8 @@ const ConfigSchema = z.object({
   /** Test-only: allow a plain-HTTP issuer (and endpoints) for a provider on a private test network. */
   QUACKUI_OIDC_ALLOW_HTTP: bool.default(false),
   QUACKUI_PASSWORD_LOGIN: z.enum(["all", "admins"]).default("all"),
+  QUACKUI_METRICS: bool.default(true),
+  QUACKUI_METRICS_TOKEN: z.string().trim().min(16).optional(),
 });
 
 const GroupMapSchema = z.record(
@@ -160,6 +162,8 @@ export type Config = {
   /** Single sign-on, or null when not configured. */
   oidc: OidcConfig | null;
   passwordLogin: "all" | "admins";
+  /** Prometheus `/metrics`: on unless disabled; a bearer token when set. */
+  metrics: { enabled: boolean; token: string | null };
 };
 
 export class ConfigError extends Error {}
@@ -234,6 +238,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     secretKey: parseSecretKey(c.QUACKUI_SECRET_KEY),
     oidc,
     passwordLogin: c.QUACKUI_PASSWORD_LOGIN,
+    metrics: { enabled: c.QUACKUI_METRICS, token: c.QUACKUI_METRICS_TOKEN ?? null },
   };
 }
 

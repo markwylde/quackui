@@ -8,6 +8,7 @@ const NEW_PASSWORD = "a-password-of-my-own";
 /** Routes that need no session, or that a session with a pending change may use. */
 const ALLOWED = new Set([
   "GET /api/health",
+  "GET /metrics",
   "POST /api/auth/login",
   "POST /api/auth/forgot-password",
   "POST /api/auth/reset-password",

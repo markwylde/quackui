@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { deliveryAttempts } from "../src/metrics.ts";
 import {
   type Any,
   alert,
@@ -1082,12 +1083,19 @@ describe.skipIf(!hasDb)("scheduled deliveries", () => {
     test("a temporary outage: the third attempt delivers, and all three are recorded", async () => {
       const s = await make([mail(["a@out.io"])]);
       const id = await x.run(s.id);
+      const retried = { type: "email", outcome: "retry" };
+      const delivered = { type: "email", outcome: "delivered" };
+      const before = [deliveryAttempts.get(retried), deliveryAttempts.get(delivered)];
       x.smtp.script((c) => (c.startsWith("EHLO") ? "421 down host-7.internal" : null));
       await x.attempt(id);
       await x.attempt(id);
       x.smtp.script(undefined);
       const [row] = await x.attempt(id);
       expect([row.status, row.tries]).toEqual(["delivered", 3]);
+      expect([deliveryAttempts.get(retried), deliveryAttempts.get(delivered)]).toEqual([
+        (before[0] ?? 0) + 2,
+        (before[1] ?? 0) + 1,
+      ]);
       const [d] = await history(id);
       expect(d.attempts.map((a: Any) => a.outcome)).toEqual(["retry", "retry", "delivered"]);
       expect(JSON.stringify(d)).not.toContain("host-7");
@@ -1133,8 +1141,11 @@ describe.skipIf(!hasDb)("scheduled deliveries", () => {
     test("a webhook retry keeps its delivery id", async () => {
       const s = await make([hook()]);
       const id = await x.run(s.id);
+      const retried = { type: "webhook", outcome: "retry" };
+      const before = deliveryAttempts.get(retried);
       x.net.handle(() => new Response("", { status: 503 }));
       await x.attempt(id);
+      expect(deliveryAttempts.get(retried)).toBe(before + 1);
       x.net.handle(() => new Response(null, { status: 204 }));
       await x.attempt(id);
       const ids = x.hooks().map((r) => r.headers["x-quackui-delivery"]);
@@ -1363,8 +1374,13 @@ describe.skipIf(!hasDb)("the delivery worker", () => {
       const [row] = await x.rows(second);
       await x.app.boss?.deleteJob("reports.deliver", row.job_id);
       await x.app.sql`UPDATE deliveries SET next_attempt_at = now() WHERE id = ${row.id}`;
+      // An attempt the last process was in the middle of: reconcile ends it as a retry.
+      await x.app.sql`INSERT INTO delivery_attempts (delivery_id) VALUES (${row.id})`;
+      const retried = { type: "webhook", outcome: "retry" };
+      const before = deliveryAttempts.get(retried);
       x.quiet();
       expect(await x.app.deliveries.reconcile(true)).toBe(1);
+      expect(deliveryAttempts.get(retried)).toBe(before + 1);
       await until(async () => (await x.rows(second))[0]?.status === "delivered");
       const [after] = await x.rows(second);
       expect(after.tries).toBe(2);

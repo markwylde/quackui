@@ -102,7 +102,7 @@ export async function startApp(
     port: 0,
     hostname: "127.0.0.1",
     maxRequestBodySize: (Number(env.QUACKUI_MAX_UPLOAD_MB ?? 2048) + 1) * 1024 * 1024,
-    fetch: () => notFound(),
+    fetch: (req) => notFound(req),
   });
   const base = `http://127.0.0.1:${server.port}`;
   const ssoEnv =
@@ -140,7 +140,7 @@ export async function startApp(
       passwordResets,
       oidc,
     }),
-    fetch: () => notFound(),
+    fetch: (req) => notFound(req),
   });
 
   const req: TestApp["req"] = (path, init = {}) => {

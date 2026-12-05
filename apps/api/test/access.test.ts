@@ -3,6 +3,7 @@ import type { ModelDefinition } from "@quackui/shared";
 import { canEditSchedules, EDIT, reportLevel, VIEW } from "../src/access/index.ts";
 import { createRoutes } from "../src/app.ts";
 import type { AppDeps } from "../src/http.ts";
+import { runsFinished } from "../src/metrics.ts";
 import { loadMigrations, migrate } from "../src/migrate.ts";
 import { reviewAll, type SourcesApp, sourceByPath, startSourcesApp } from "./fixtures.ts";
 import { freshDatabase, hasDb, readJson, settlePasswords } from "./harness.ts";
@@ -980,9 +981,12 @@ describe.skipIf(!hasDb)("access control", () => {
         json: { disabled: true },
         cookie: app.admin,
       });
+      const counted = { trigger: "schedule", status: "failed" };
+      const before = runsFinished.get(counted);
       expect(await app.schedules.fire(`job-${crypto.randomUUID()}`, s.id)).toBe(
         "owner_unavailable",
       );
+      expect(runsFinished.get(counted)).toBe(before + 1);
       const [failed] = await app.sql`
         SELECT id, status, error_code, run_as FROM report_runs WHERE schedule_id = ${s.id}
         ORDER BY queued_at DESC LIMIT 1`;
@@ -1095,6 +1099,7 @@ describe.skipIf(!hasDb)("access control", () => {
     const sched = { name: "S", cron: "0 7 * * *", timezone: "UTC", answers: {} };
     const ROUTES: Record<string, Entry> = {
       "GET /api/health": { kind: "open" },
+      "GET /metrics": { kind: "open" },
       "POST /api/auth/login": { kind: "open" },
       "POST /api/auth/forgot-password": { kind: "open" },
       "POST /api/auth/reset-password": { kind: "open" },

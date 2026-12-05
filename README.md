@@ -527,6 +527,31 @@ is recorded too.
 - **Limits.** The app can't change or delete single entries, but anyone with access to the database
   can. Copy exports elsewhere if you need evidence that an administrator can't touch.
 
+## Monitoring
+
+The API serves [Prometheus](https://prometheus.io) metrics at `/metrics` on its own port. It is
+outside `/api`, so the web service never forwards it: browsers and anyone else reaching QuackUI's
+public port can't see it.
+
+- **Scraping.** Run Prometheus on the compose network (or attach it to `quackui_default`) and scrape
+  `api:3000/metrics`. Each API instance reports its own counters.
+- **A token.** Set `QUACKUI_METRICS_TOKEN` (at least 16 characters) to require
+  `Authorization: Bearer <token>` (in Prometheus, `authorization: { credentials: <token> }`).
+  Sign-ins and API tokens don't open it. Set a token whenever the API port is reachable from outside,
+  for example with the dev stack (`compose.dev.yml` publishes port 3000).
+- **Turning it off.** `QUACKUI_METRICS=false` makes `/metrics` answer 404.
+- **What's there.** API requests by method, route pattern and status, with latency and requests in
+  flight; DuckDB query executions by outcome, their duration and time spent waiting for a slot, and
+  slots in use and waiting; result-cache hits, misses, writes and evictions, with its entries and
+  bytes; report runs by trigger and final status, with durations, and runs queued or running;
+  delivery attempts by destination type and outcome, and deliveries pending; plus process CPU,
+  memory and start time. Every family starts with `quackui_` (or `process_`); see the HELP lines.
+- **Labels.** Labels only hold route patterns (`/api/reports/:id`, never an id), methods, status
+  codes and named outcomes. No ids, names, email addresses, SQL or error text.
+- **Shared gauges.** Cache size, active runs and pending deliveries come from the database and are
+  the same for every instance; aggregate them with `max()`. If the database doesn't answer within
+  two seconds the scrape still succeeds, without them, and `quackui_metrics_database_up` is 0.
+
 ## Development
 
 See [`AGENTS.md`](AGENTS.md).

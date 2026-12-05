@@ -199,3 +199,17 @@ test("report revisions kept: default 50, from 1 to 1000", () => {
     /QUACKUI_REPORT_REVISIONS/,
   );
 });
+
+test("metrics: on by default, can be turned off, token optional and at least 16 characters", () => {
+  expect(loadConfig({}).metrics).toEqual({ enabled: true, token: null });
+  expect(loadConfig({ QUACKUI_METRICS_TOKEN: "" }).metrics.token).toBeNull();
+  expect(loadConfig({ QUACKUI_METRICS: "false" }).metrics.enabled).toBe(false);
+  const token = "m".repeat(16);
+  expect(loadConfig({ QUACKUI_METRICS_TOKEN: token }).metrics.token).toBe(token);
+  expect(() => loadConfig({ QUACKUI_METRICS_TOKEN: "short" })).toThrow(/QUACKUI_METRICS_TOKEN/);
+  // Stray spaces around the value aren't part of the token.
+  expect(loadConfig({ QUACKUI_METRICS_TOKEN: ` ${token} ` }).metrics.token).toBe(token);
+  expect(() => loadConfig({ QUACKUI_METRICS_TOKEN: `${"x".repeat(10)}      ` })).toThrow(
+    /QUACKUI_METRICS_TOKEN/,
+  );
+});

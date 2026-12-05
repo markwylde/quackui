@@ -76,7 +76,7 @@ test("health is 503 when the database is unreachable", async () => {
       samples: () => ({ status: "disabled" }),
       ...depsFor(sql),
     }),
-    fetch: () => notFound(),
+    fetch: (req) => notFound(req),
   });
   try {
     const r = await fetch(`http://127.0.0.1:${server.port}/api/health`);
@@ -100,7 +100,7 @@ test("unknown API paths are 404 JSON", async () => {
       samples: () => ({ status: "disabled" }),
       ...depsFor(sql),
     }),
-    fetch: () => notFound(),
+    fetch: (req) => notFound(req),
   });
   try {
     const r = await fetch(`http://127.0.0.1:${server.port}/api/nope`);
