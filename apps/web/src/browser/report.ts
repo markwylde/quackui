@@ -196,7 +196,10 @@ const reportView = commandBinding<{
 export const useReportEditorCommands = editing.useBinding;
 export const useReportViewCommands = reportView.useBinding;
 
-const define = commandsFor({ get: () => editing.get() ?? undefined });
+const define = commandsFor({ get: () => editing.get() ?? undefined }, undefined, {
+  context: "A report open in Editing",
+  open: 'Open a report in Editing: reports.create, or workspace.open with kind "report" and mode "edit".',
+});
 const view = commandsFor({ get: () => reportView.get() ?? undefined });
 const refreshReport = commandsFor({ get: () => reportView.get() ?? undefined }, (context) =>
   context.canRefresh ? available : unavailable("no_ready_blocks", "No blocks are ready to refresh"),

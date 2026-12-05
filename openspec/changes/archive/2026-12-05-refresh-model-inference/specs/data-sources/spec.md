@@ -4,7 +4,7 @@
 
 ### Requirement: Draft a model after an interactive upload
 
-After an admin uploads a DuckDB file from Sources, the active upload workflow SHALL wait for its catalog and open one unsaved inferred draft. Leaving Sources or starting another upload SHALL end the earlier upload's automatic draft opening. Once registration commits, the source SHALL remain registered and available as a starting point for a later draft.
+After an admin uploads a data file (DuckDB, Parquet, CSV or TSV) from Sources, the active upload workflow SHALL wait for its catalog and open one unsaved inferred draft. Leaving Sources or starting another upload SHALL end the earlier upload's automatic draft opening. Once registration commits, the source SHALL remain registered and available as a starting point for a later draft.
 
 #### Scenario: Review the upload
 
