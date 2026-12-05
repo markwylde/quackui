@@ -32,6 +32,8 @@ export function restrictCommands(when: () => boolean) {
 export function commandsFor<T>(
   binding: { get: () => T | undefined },
   readiness: (context: T) => ReturnType<typeof unavailable> = () => available,
+  /** The context these commands need, named in help and in the unavailable reason. */
+  needs?: { context: string; open: string },
 ) {
   return function define<S extends z.ZodType>(
     id: string,
@@ -69,9 +71,13 @@ export function commandsFor<T>(
             }),
         effects,
         examples: [example],
-        prerequisites: requirements.role
-          ? `Signed in as ${requirements.role} or higher`
-          : "App ready",
+        prerequisites:
+          [
+            needs?.context,
+            requirements.role ? `Signed in as ${requirements.role} or higher` : undefined,
+          ]
+            .filter(Boolean)
+            .join("; ") || "App ready",
       },
       (input) => {
         const context = binding.get();
@@ -82,7 +88,8 @@ export function commandsFor<T>(
         if (restricted() && !requirements.whileRestricted)
           return unavailable(PASSWORD_CHANGE_REQUIRED, "Change your password first.");
         const context = binding.get();
-        if (!context) return unavailable("context_unavailable", "Open the required workspace.");
+        if (!context)
+          return unavailable("context_unavailable", needs?.open ?? "Open the required workspace.");
         if (requirements.role) {
           const user = requirements.user?.(context);
           if (!user) return unavailable("unauthenticated", "Sign in first.");

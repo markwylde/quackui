@@ -33,7 +33,7 @@ Column, horizontal bar, line, area, stacked and pictorial bar presets SHALL take
 
 #### Scenario: Split stacked chart
 - **WHEN** an editor binds Category, one numeric measure, and Channel as a split on a stacked column chart
-- **THEN** the chart shows stacks by Channel and explains that Max rows and additional measures are unavailable while split is bound
+- **THEN** the chart shows stacks by Channel, Properties shows Max rows as unavailable, and adding a second measure reports that a split chart shows one measure
 
 #### Scenario: Negative doughnut slice
 - **WHEN** a doughnut result contains a negative value
@@ -272,7 +272,7 @@ The left and right thirds of a table column SHALL accept insertion at that edge 
 - **THEN** the builder inserts it as the first column
 
 ### Requirement: Crosstab field drop targets
-Dropping a field on a crosstab's row-header band or column-header band SHALL insert it at the indicated position with a full-height insertion bar. Dropping a measure on the data area SHALL add a value. Dropping a dimension on the data area SHALL add a row field.
+Dropping a field on a crosstab's row-header band or column-header band SHALL insert it at the indicated position and show an insertion bar there. Dropping a measure on the data area SHALL add a value. Dropping a dimension on the data area SHALL add a row field.
 
 #### Scenario: Drop on the crosstab data area
 - **WHEN** an editor drops a dimension on the data area of a crosstab
@@ -369,11 +369,15 @@ Fields SHALL be droppable on block-specific targets, the report filter bar, and 
 - **THEN** the chart's axis becomes Month
 
 ### Requirement: Turn into
-An editor SHALL be able to turn a block into a table, a crosstab, or any supported chart template from its context menu or the Properties pane. The block SHALL keep its title, position, size, and the filters and settings the new type allows. The change SHALL be undoable.
+An editor SHALL be able to turn a block into a table, a crosstab, or any supported chart template from its context menu or the Properties pane. The block SHALL keep its title, position, size, and the filters and settings the new type allows. The change SHALL be undoable. KPI blocks SHALL NOT offer Turn into, and no block SHALL turn into a KPI.
 
 #### Scenario: Table to column chart
 - **WHEN** an editor turns a table of Category, Year and Net amount into a column chart
 - **THEN** the chart has Category as its axis, Year as its series and Net amount as its value
+
+#### Scenario: KPI has no Turn into
+- **WHEN** an editor opens a KPI block's context menu
+- **THEN** it offers no Turn into
 
 ### Requirement: Turn into keeps fields
 Turning a block into another type SHALL keep every field the new type can hold. The builder SHALL match roles first, then fill compatible slots in display order. Original charts place dimensions in category then series and measures in values. Omitted field sorts are dropped. Max rows carries over where supported and Rows per page between tables and crosstabs. The builder SHALL identify fields, filters, limits and explicit options it leaves out.
@@ -391,7 +395,7 @@ Turning a block into another type SHALL keep every field the new type can hold. 
 - **THEN** the previous chart, fields and axis option are restored
 
 ### Requirement: Part selection
-In Editing, parts SHALL include table columns, chart roles and series, and crosstab row fields, column fields and values. The first click SHALL select the block. A click on a part of the selected block or its named equivalent SHALL select and highlight that part. A table column highlight SHALL cover the full column.
+In Editing, the selection SHALL be the report, a block, or a part of a block. Parts SHALL include table columns, chart roles and series, and crosstab row fields, column fields and values. The first click SHALL select the block. A click on a part of the selected block or its named equivalent SHALL select and highlight that part. A table column highlight SHALL cover the full column.
 
 #### Scenario: Two clicks to a column
 - **WHEN** an editor clicks the List price header of an unselected table, then clicks it again
