@@ -187,6 +187,28 @@ describe("analytic functions over a result", () => {
     ]);
   });
 
+  test("a related dimension splits the comparison", async () => {
+    // Year is another dimension: the first day of each year has no previous day.
+    expect(await by(["d:yr", "d:day"], "previous([m:qty], [d:day])")).toEqual([
+      [2024, "2024-01-01", null],
+      [2025, "2024-02-01", null],
+      [2025, "2024-03-01", 20],
+      [2026, "2025-02-01", null],
+      [2026, "2025-03-01", 7],
+      [null, null, null],
+    ]);
+  });
+
+  test("filters limit what year ago can reach", async () => {
+    const rows = await by(["d:day"], "year_ago([m:qty], [d:day])", {
+      filters: [{ field: "d:day", op: "between", values: ["2025-01-01", "2025-12-31"] }],
+    });
+    expect(rows).toEqual([
+      ["2025-02-01", null],
+      ["2025-03-01", null],
+    ]);
+  });
+
   test("rank with ties, highest first", async () => {
     const rows = await by(["d:prod"], "rank([m:qty])");
     expect(rows).toEqual([
