@@ -107,6 +107,8 @@ export type QuerySpecInput = z.input<typeof QuerySpecSchema>;
 export const RunQueryRequestSchema = z.object({
   spec: QuerySpecSchema,
   cache: z.enum(["use", "refresh"]).default("use"),
+  /** The report the query is for: attributes it on File › Queries (admin-slow-queries). */
+  reportId: z.uuid().optional(),
 });
 export type RunQueryRequest = z.infer<typeof RunQueryRequestSchema>;
 

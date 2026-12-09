@@ -13,6 +13,7 @@ import {
   CreateFolderRequestSchema,
   CreatePostgresSourceRequestSchema,
   CreateReportRequestSchema,
+  DEFAULT_QUERY_WINDOW,
   DEFAULT_USAGE_WINDOW,
   DeliverySchema,
   DestinationRequestSchema,
@@ -30,6 +31,11 @@ import {
   PutModelGrantsRequestSchema,
   PutRowRuleRequestSchema,
   PutRowSecurityRequestSchema,
+  QUERY_LISTS,
+  QUERY_WINDOWS,
+  QueryRankingResponseSchema,
+  QueryRecordsResponseSchema,
+  QueryStatusSchema,
   ReportDetailSchema,
   ReportRevisionListSchema,
   ReportSummarySchema,
@@ -85,6 +91,7 @@ import {
   groupKey,
   MODELS_KEY,
   modelGrantsKey,
+  QUERIES_KEY,
   REPORTS_KEY,
   RUNS_KEY,
   reportKey,
@@ -96,6 +103,7 @@ import {
   schedulesKey,
   userAttributesKey,
 } from "@/lib/keys";
+import { askToCancelQuery } from "@/lib/queries";
 import { commandBinding, commandsFor } from "./binding";
 import { CommandError, noInput } from "./commands";
 import { askToDelete } from "./decisions";
@@ -1378,6 +1386,99 @@ define(
   "Reads usage counts",
   { days: 30 },
   (_, input) => api.modelUsage(input.days ?? DEFAULT_USAGE_WINDOW),
+  admin,
+);
+define(
+  "queries.status",
+  noInput,
+  "Read query status",
+  {
+    description:
+      "Query slots on the instance that answered, active queries on all instances, report runs and the result cache",
+    schema: QueryStatusSchema,
+    relatedCommands: ["queries.list", "workspace.openFile"],
+  },
+  "Reads query status",
+  {},
+  () => api.queryStatus(),
+  admin,
+);
+define(
+  "queries.list",
+  z.strictObject({
+    list: z.enum(QUERY_LISTS).describe("active, slowest, failing, reports or models"),
+    window: z
+      .enum(QUERY_WINDOWS)
+      .optional()
+      .describe("24h, 7d or 30d; 7d when omitted; ignored for active"),
+  }),
+  "List queries or query time",
+  {
+    description:
+      "Active queries, the slowest or failing ones in the window with their SQL, or reports or models ranked by query time",
+    schema: z.union([QueryRecordsResponseSchema, QueryRankingResponseSchema]),
+    notes: [
+      "Failing: failed, timed out or lost. Lost queries have no duration.",
+      "The reports ranking has one row with no id for queries without a report.",
+      "Records never say who ran a query.",
+    ],
+    relatedCommands: ["queries.status", "queries.cancel", "workspace.openFile"],
+  },
+  "Reads query records",
+  { list: "slowest", window: "24h" },
+  (_, input) => {
+    const window = input.window ?? DEFAULT_QUERY_WINDOW;
+    switch (input.list) {
+      case "active":
+        return api.activeQueries();
+      case "slowest":
+      case "failing":
+        return api.queryRecords(input.list, window);
+      default:
+        return api.queryRanking(input.list, window);
+    }
+  },
+  admin,
+);
+define(
+  "queries.cancel",
+  z.strictObject({ id: id.describe("Query id, from queries.list") }),
+  "Cancel a query",
+  {
+    description: "Whether it was cancelled",
+    schema: z.object({ cancelled: z.boolean() }),
+    notes: [
+      "Asks for confirmation first, as File › Queries does.",
+      "query_finished: the query ended before the cancel.",
+    ],
+    relatedCommands: ["queries.list"],
+  },
+  "Stops a waiting or running query after confirmation",
+  { id: exampleId },
+  async ({ qc }, { id: queryId }) => {
+    // Names it when it is listed; the server alone decides whether it has ended (the list is capped).
+    const active = await api.activeQueries();
+    const q = active.queries.find((x) => x.id === queryId) ?? {
+      id: queryId,
+      modelName: `query ${queryId}`,
+      reportName: null,
+    };
+    const { decisions } = requireWorkspace();
+    return decisions.run(async (prompt) => {
+      const choice = await askToCancelQuery(prompt, q);
+      if (choice === "cancel") return { cancelled: false };
+      try {
+        await api.cancelQuery(queryId);
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "query_finished")
+          throw new CommandError("query_finished", "The query already finished.");
+        throw e;
+      } finally {
+        await qc.invalidateQueries({ queryKey: QUERIES_KEY });
+      }
+      return { cancelled: true };
+    });
+  },
   admin,
 );
 define(

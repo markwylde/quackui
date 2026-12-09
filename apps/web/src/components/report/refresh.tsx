@@ -25,6 +25,7 @@ import { ApiError, api } from "@/lib/api";
 import { formatBytes, timeAgo } from "@/lib/format";
 import type { Command } from "@/shell/Ribbon";
 import type { StatusItem } from "@/shell/Status";
+import { useReportId } from "./report-id";
 import {
   type BlockState,
   type PreviewScope,
@@ -179,6 +180,7 @@ export function useReportRefresh({
   blockName: (block: Block) => string;
 }) {
   const qc = useQueryClient();
+  const reportId = useReportId();
   const plan = useMemo(
     () => buildPlan(definition, model, version, answers, drills, through),
     [definition, model, version, answers, drills, through],
@@ -254,6 +256,7 @@ export function useReportRefresh({
             {
               expectedModelVersion: version,
               specs: plan.specs,
+              ...(reportId ? { reportId } : {}),
             },
             controller.signal,
           ),

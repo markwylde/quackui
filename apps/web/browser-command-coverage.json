@@ -260,5 +260,12 @@
     "workspace.filterList"
   ],
   "File / Usage": ["usage.reports", "usage.models", "workspace.openFile", "workspace.filterList"],
+  "File / Queries": [
+    "queries.status",
+    "queries.list",
+    "queries.cancel",
+    "workspace.openFile",
+    "workspace.selectRecord"
+  ],
   "Run delivery": ["runs.send", "runs.deliveries", "runs.retryDelivery"]
 }

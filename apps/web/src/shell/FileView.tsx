@@ -10,6 +10,7 @@ import { GroupsPage } from "@/file/GroupsPage";
 import { HomePage } from "@/file/HomePage";
 import { ModelsPage } from "@/file/ModelsPage";
 import { NewPage } from "@/file/NewPage";
+import { QueriesPage } from "@/file/QueriesPage";
 import { ReportsPage } from "@/file/ReportsPage";
 import { RunsPage } from "@/file/RunsPage";
 import { ShareLinksPage } from "@/file/ShareLinksPage";
@@ -35,6 +36,7 @@ const PAGES: Record<FilePage, () => ReactNode> = {
   embedding: () => <EmbeddingPage />,
   audit: () => <AuditPage />,
   usage: () => <UsagePage />,
+  queries: () => <QueriesPage />,
   account: () => <AccountPage />,
 };
 

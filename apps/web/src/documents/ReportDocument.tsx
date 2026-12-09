@@ -68,6 +68,7 @@ import {
   ReportRefreshView,
   useReportRefresh,
 } from "@/components/report/refresh";
+import { ReportIdContext } from "@/components/report/report-id";
 import { SelectionBar } from "@/components/report/SelectionBar";
 import { TabBar } from "@/components/report/TabBar";
 import { DrillThroughProvider, ThroughBanner, ThroughFilters } from "@/components/report/through";
@@ -258,42 +259,46 @@ export function ReportDocument() {
   const saved = r.definition.calculations ?? [];
   if (doc.mode === "edit" && canEdit)
     return (
+      <ReportIdContext.Provider value={r.id}>
+        <ReportCalculations.Provider value={saved}>
+          {pane}
+          {/* Keyed by report and restores only: a newer revision never replaces the draft without
+            asking, while a restore (allowed only without unsaved changes) reloads it. */}
+          <ReportEditing
+            key={`${r.id}:${restores}`}
+            initial={r}
+            model={modelDef}
+            sources={modelVersion.sources}
+            modelVersion={modelVersion.version}
+            publication={publication}
+            setPublication={setPublication}
+            mode={mode}
+            tabId={params.get("tab")}
+            setTabId={setTab}
+          />
+        </ReportCalculations.Provider>
+      </ReportIdContext.Provider>
+    );
+  return (
+    <ReportIdContext.Provider value={r.id}>
       <ReportCalculations.Provider value={saved}>
         {pane}
-        {/* Keyed by report and restores only: a newer revision never replaces the draft without
-            asking, while a restore (allowed only without unsaved changes) reloads it. */}
-        <ReportEditing
-          key={`${r.id}:${restores}`}
-          initial={r}
+        <ReportReading
+          report={r}
           model={modelDef}
-          sources={modelVersion.sources}
           modelVersion={modelVersion.version}
           publication={publication}
           setPublication={setPublication}
           mode={mode}
-          tabId={params.get("tab")}
-          setTabId={setTab}
+          params={params}
+          setParams={setParams}
+          tab={tab}
+          setTab={setTab}
+          showSchedules={() => setBottom("schedules")}
+          showHistory={() => setBottom("history")}
         />
       </ReportCalculations.Provider>
-    );
-  return (
-    <ReportCalculations.Provider value={saved}>
-      {pane}
-      <ReportReading
-        report={r}
-        model={modelDef}
-        modelVersion={modelVersion.version}
-        publication={publication}
-        setPublication={setPublication}
-        mode={mode}
-        params={params}
-        setParams={setParams}
-        tab={tab}
-        setTab={setTab}
-        showSchedules={() => setBottom("schedules")}
-        showHistory={() => setBottom("history")}
-      />
-    </ReportCalculations.Provider>
+    </ReportIdContext.Provider>
   );
 }
 
@@ -486,6 +491,7 @@ function ReportReading({
     doc.active
       ? {
           docId: doc.id,
+          reportId: r.id,
           definition: viewed,
           tabId: tab.id,
           selectTab: setTab,

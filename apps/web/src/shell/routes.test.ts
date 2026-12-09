@@ -49,6 +49,7 @@ describe("File pages and old addresses", () => {
       minRole: "admin",
     });
     expect(parseRoute("/admin/usage")).toMatchObject({ page: "usage", minRole: "admin" });
+    expect(parseRoute("/admin/queries")).toMatchObject({ page: "queries", minRole: "admin" });
     expect(parseRoute("/new")).toMatchObject({ minRole: "editor" });
   });
 

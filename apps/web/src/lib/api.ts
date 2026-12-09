@@ -68,8 +68,12 @@ import {
   type PutRowSecurityRequest,
   type QueryBatchRequest,
   QueryBatchResponseSchema,
+  QueryRankingResponseSchema,
+  QueryRecordsResponseSchema,
   QueryResultSchema,
   type QuerySpecInput,
+  QueryStatusSchema,
+  type QueryWindow,
   type RefreshModelRequest,
   RefreshModelResponseSchema,
   type ReportExportRequest,
@@ -353,10 +357,15 @@ export const api = {
   runQuery: (
     modelId: string,
     spec: QuerySpecInput,
-    opts: { cache?: "use" | "refresh"; signal?: AbortSignal } = {},
+    opts: { cache?: "use" | "refresh"; signal?: AbortSignal; reportId?: string } = {},
   ) =>
     request(`/api/models/${modelId}/query`, QueryResultSchema, {
-      body: { spec, cache: opts.cache ?? "use" },
+      // The report the query is for, so File › Queries can attribute it (admin-slow-queries).
+      body: {
+        spec,
+        cache: opts.cache ?? "use",
+        ...(opts.reportId ? { reportId: opts.reportId } : {}),
+      },
       signal: opts.signal,
     }),
   runQueryBatch: (modelId: string, body: QueryBatchRequest, signal: AbortSignal) =>
@@ -592,6 +601,20 @@ export const api = {
   /** Admins: every model's queries, its reports' use and last use in the window. */
   modelUsage: (days: UsageWindow) =>
     request(`/api/usage/models?days=${days}`, ModelUsageResponseSchema),
+
+  /** Admins: query slots, active queries, runs and the result cache (admin-slow-queries). */
+  queryStatus: () => request("/api/queries/status", QueryStatusSchema),
+  /** Admins: queries waiting or running now, oldest first. */
+  activeQueries: () => request("/api/queries/active", QueryRecordsResponseSchema),
+  /** Admins: the slowest or failing queries that ended in the window. */
+  queryRecords: (list: "slowest" | "failing", window: QueryWindow) =>
+    request(`/api/queries/${list}?window=${window}`, QueryRecordsResponseSchema),
+  /** Admins: reports or models ranked by query time in the window. */
+  queryRanking: (list: "reports" | "models", window: QueryWindow) =>
+    request(`/api/queries/${list}?window=${window}`, QueryRankingResponseSchema),
+  /** Admins: stops a waiting or running query; 409 `query_finished` once it has ended. */
+  cancelQuery: (id: string) =>
+    request(`/api/queries/${encodeURIComponent(id)}/cancel`, null, { method: "POST" }),
 
   /** Everything but secrets for admins; names, types and whether enabled for editors. */
   listDestinations: () => request("/api/destinations", DestinationListResponseSchema),

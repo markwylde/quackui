@@ -59,7 +59,7 @@ import { runDataChecker } from "../access/rows.ts";
 import type { ExportConfig } from "../config.ts";
 import { errors, HttpError, hasRole } from "../http.ts";
 import { log } from "../log.ts";
-import { Limiter, type Loaded, type QueryService } from "../query/service.ts";
+import { Limiter, type Loaded, type QueryContext, type QueryService } from "../query/service.ts";
 import { imageProblems, loadImages } from "../reports/images.ts";
 import { measureKindsOf, reportProblems } from "../reports/routes.ts";
 import { stillReadable } from "../runs/routes.ts";
@@ -237,7 +237,7 @@ export class ExportService {
       throw mapFailure(err, false);
     }
     const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(), Math.max(0, remainingMs()));
+    const timer = setTimeout(() => deadline.abort("timeout"), Math.max(0, remainingMs()));
     const signal = client ? AbortSignal.any([client, deadline.signal]) : deadline.signal;
     try {
       return await fn(signal, remainingMs);
@@ -294,7 +294,14 @@ export class ExportService {
       const badImages = draft ? await imageProblems(this.sql, reportId, def) : [];
       const { loaded, planned, labels, completedAt } = await this.compute(
         actor,
-        { modelId: row.model_id, def: shown, target, answers, drill },
+        {
+          modelId: row.model_id,
+          def: shown,
+          target,
+          answers,
+          drill,
+          context: { origin: "export", reportId },
+        },
         { signal, remainingMs },
         (loaded) => {
           if (!draft) return;
@@ -373,6 +380,7 @@ export class ExportService {
       target: DataBlock | null | undefined;
       answers: RunAnswers;
       drill: Record<string, DrillState | null>;
+      context: QueryContext;
     },
     time: { signal: AbortSignal; remainingMs: () => number },
     check?: (loaded: Loaded) => void,
@@ -422,7 +430,7 @@ export class ExportService {
       actor,
       what.modelId,
       plan,
-      { client: time.signal, timeoutMs: Math.max(1, time.remainingMs()) },
+      { client: time.signal, timeoutMs: Math.max(1, time.remainingMs()), context: what.context },
     );
     for (const p of planned) {
       const parts = positions.get(p.block.id);
@@ -457,7 +465,14 @@ export class ExportService {
       const def = report.definition;
       const { loaded, planned, labels, completedAt } = await this.compute(
         viewer,
-        { modelId: report.modelId, def, target: null, answers, drill: {} },
+        {
+          modelId: report.modelId,
+          def,
+          target: null,
+          answers,
+          drill: {},
+          context: { origin: pool, reportId: report.id },
+        },
         { signal, remainingMs },
       );
       const view = shareView({

@@ -66,6 +66,7 @@ export const AUDIT_ACTIONS = {
     "destination.update",
     "destination.delete",
     "audit.retention",
+    "query.cancel",
   ],
   export: ["report.export", "run.export", "audit.export", "share.view", "embed.view"],
   delivery: ["delivery.send", "delivery.retry", "delivery.result", "destination.test"],

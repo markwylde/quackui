@@ -836,6 +836,7 @@ export function ReportEditing({
     doc.active
       ? {
           docId: doc.id,
+          reportId,
           definition: def,
           tabId: tab.id,
           selectTab: switchTab,

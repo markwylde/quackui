@@ -175,6 +175,8 @@ const editing = commandBinding<{
 } | null>();
 const reportView = commandBinding<{
   docId: string;
+  /** The report, so its queries are attributed to it. */
+  reportId?: string;
   definition: ReportDefinition;
   tabId: string;
   selectTab: (id: string) => void;
@@ -1945,7 +1947,7 @@ view(
       queryParts(q.specs).map(async ([name, spec]) => [
         name,
         await context.qc.fetchQuery(
-          previewOptions(context.modelId, spec, context.refreshView.scope),
+          previewOptions(context.modelId, spec, context.refreshView.scope, context.reportId),
         ),
       ]),
     );
