@@ -389,11 +389,11 @@ export const api = {
     ).reports;
   },
   /** Replaces a report's tags; they are not part of its revisions. */
-  setReportTags: async (id: string, tags: string[]) =>
+  setReportTags: async (id: string, tags: string[], expected?: string[]) =>
     (
       await request(`/api/reports/${id}/tags`, ReportResponseSchema, {
         method: "PUT",
-        body: { tags } satisfies SetReportTagsRequest,
+        body: { tags, ...(expected && { expected }) } satisfies SetReportTagsRequest,
       })
     ).report,
   /** Marks or unmarks a report as the caller's favourite. */

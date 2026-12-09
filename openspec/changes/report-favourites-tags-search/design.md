@@ -17,6 +17,8 @@ Stored as `reports.tags text[] NOT NULL DEFAULT '{}'`. Changed by `PUT /api/repo
 
 Shared schema `ReportTagsSchema`: an array of at most 50 raw strings (bounds the input), each trimmed, 1–32 chars, no control characters (`\p{Cc}`, so NUL and line breaks are rejected rather than 500ing in Postgres); then case-insensitive dedupe keeping the first; then at most 10. Eleven inputs where two are case-duplicates are therefore accepted as 10.
 
+The request may carry `expected` (the tags the client last saw); a mismatch answers 409 `stale_tags` with the current tags, so a quick add or remove never drops someone else's change. The web app always sends it and refreshes on 409.
+
 Audit `report.tags` only when the normalised list differs, with `details: { changes: listChanges(...) }`-style `{ tags: { from, to } }` so File › Audit log renders it under Changes. Add the action to `AUDIT_ACTIONS.edit` and the web `ACTION_LABEL`.
 
 *Alternative considered:* tags inside the definition. Rejected: every tag change would be a revisioned save, and viewers' summaries would need definition parsing to show tags.

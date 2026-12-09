@@ -22,7 +22,7 @@ const year = "d:retail.main.dim_date.year";
 const WRITE = { chartWriteVersion: CHART_WRITE_VERSION, writeFeatures: [...WRITE_FEATURES] };
 
 const definition = {
-  tabs: [{ id: "t1", name: "Overview" }],
+  tabs: [{ id: "t1", name: "Quarterly" }],
   filters: [
     {
       id: "p1",
@@ -130,13 +130,38 @@ describe.skipIf(!hasDb)("report favourites, tags and search", () => {
       expect(body.updatedAt).toBe(r.updatedAt);
       expect((await one(viewer, r.id))?.tags).toEqual(["Finance", "Monthly"]);
       const [entry] = await audits(r.id);
-      expect(entry.details).toMatchObject({ changes: { tags: {} } });
+      expect(entry.details.changes.tags).toMatchObject({ to: ["Finance", "Monthly"] });
 
       // The same tags again change nothing and record nothing.
       expect((await setTags(r.id, ["Finance", "Monthly"])).status).toBe(200);
       expect(await audits(r.id)).toHaveLength(1);
+      // Another editor's tag change leaves Last saved as it was.
+      const again = await readJson(await setTags(r.id, ["Ops"], editor2));
+      expect(again.report.updatedBy).toEqual(r.updatedBy);
 
       expect((await readJson(await setTags(r.id, []))).report.tags).toEqual([]);
+    });
+
+    test("a change made from stale tags is refused and keeps the other change", async () => {
+      const r = await create("Raced tags");
+      await setTags(r.id, ["Finance"]);
+      const first = await app.req(`/api/reports/${r.id}/tags`, {
+        method: "PUT",
+        json: { tags: ["Finance", "Ops"], expected: ["Finance"] },
+        cookie: editor,
+      });
+      expect(first.status).toBe(200);
+      const second = await app.req(`/api/reports/${r.id}/tags`, {
+        method: "PUT",
+        json: { tags: ["Finance", "Monthly"], expected: ["Finance"] },
+        cookie: editor2,
+      });
+      expect(second.status).toBe(409);
+      expect((await readJson(second)).error).toMatchObject({
+        code: "stale_tags",
+        details: { tags: ["Finance", "Ops"] },
+      });
+      expect((await one(editor, r.id))?.tags).toEqual(["Finance", "Ops"]);
     });
 
     test("invalid tags are refused and leave the tags alone", async () => {
@@ -206,6 +231,9 @@ describe.skipIf(!hasDb)("report favourites, tags and search", () => {
       expect((await star(r.id, viewer, false)).status).toBe(204);
       expect((await star(r.id, viewer, false)).status).toBe(204);
       expect((await one(viewer, r.id))?.favourite).toBe(false);
+      expect(
+        await app.sql`SELECT 1 FROM audit_log WHERE target_id = ${r.id} AND action <> 'report.create'`,
+      ).toHaveLength(0);
 
       const hidden = await create("Hidden fav", { folderId: undefined }, editor2);
       const unknown = await star(crypto.randomUUID(), viewer);
@@ -260,7 +288,7 @@ describe.skipIf(!hasDb)("report favourites, tags and search", () => {
       expect(await matchOf("sales")).toEqual({ in: "name", text: "Sales overview" });
       expect(await matchOf("board")).toEqual({ in: "description", text: "For the board" });
       expect(await matchOf("finance")).toEqual({ in: "tag", text: "Finance" });
-      expect(await matchOf("overview tab")).toBeUndefined();
+      expect(await matchOf("quarterly")).toEqual({ in: "tab", text: "Quarterly" });
       expect((await matchOf("margin trend"))?.in).toBe("title");
       expect(await matchOf("sales churn")).toEqual({ in: "text", text: "Churn see notes" });
       expect((await matchOf("brand"))?.in).toBe("column");

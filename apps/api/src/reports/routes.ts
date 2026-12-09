@@ -628,6 +628,14 @@ export function reportRoutes(handler: Handler) {
           if (!r) throw errors.notFound("Report not found");
           // Again under the row lock, so a move or revoke that committed first wins.
           await requireReport(tx, a, id, "edit", "You can't change this report's tags");
+          // Someone else changed the tags since the caller read them: don't drop their change.
+          if (body.expected && !Bun.deepEquals(body.expected, r.tags ?? []))
+            throw new HttpError(
+              409,
+              "stale_tags",
+              "Someone else changed this report's tags; check them and try again",
+              { tags: r.tags ?? [] },
+            );
           const changes = listChanges("tags", r.tags ?? [], body.tags);
           if (!changes) return;
           // Tags are not part of the definition: no revision, and Last saved stays as it was.
@@ -649,9 +657,15 @@ export function reportRoutes(handler: Handler) {
         const a = actor(ctx);
         await requireReport(sql, a, id, "view");
         try {
-          await sql`INSERT INTO report_favourites (user_id, report_id)
+          const added = await sql`INSERT INTO report_favourites (user_id, report_id)
             SELECT ${a.id}, id FROM reports WHERE id = ${id}
-            ON CONFLICT DO NOTHING`;
+            ON CONFLICT DO NOTHING RETURNING report_id`;
+          // Nothing added: already a favourite, or the report was deleted since the check.
+          if (!added.length) {
+            const [kept] = await sql`SELECT 1 FROM report_favourites
+              WHERE user_id = ${a.id} AND report_id = ${id}`;
+            if (!kept) throw errors.notFound("Report not found");
+          }
         } catch (err) {
           // The report was deleted between the check and the insert.
           if (pgCode(err) === "23503") throw errors.notFound("Report not found");

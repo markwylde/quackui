@@ -107,6 +107,16 @@ describe("snippet", () => {
     expect(snippet("short", "s")).toBe("short");
   });
 
+  test("text whose lower case is longer still shows the word", () => {
+    const text = `${"İ".repeat(60)} needle ${"b".repeat(60)}`;
+    expect(snippet(text, "needle")).toContain("needle");
+  });
+
+  test("a word longer than the snippet starts it", () => {
+    const word = "w".repeat(100);
+    expect(snippet(`${"a ".repeat(60)}${word} end`, word).replace("…", "")).toStartWith("www");
+  });
+
   test("long text is cut around the word", () => {
     const text = `${"a ".repeat(100)}needle${" b".repeat(100)}`;
     const s = snippet(text, "needle");

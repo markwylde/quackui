@@ -34,6 +34,8 @@ const list = commandBinding<{
   more?: () => Promise<unknown>;
   /** True while rows for the current filters are still being fetched. */
   loading?: boolean;
+  /** Why the rows for the current filters couldn't be fetched. */
+  error?: string | null;
 }>();
 
 const FILTER_WAIT_MS = 15_000;
@@ -45,6 +47,8 @@ async function settled() {
     if (Date.now() > end) throw new CommandError("timeout", "The list didn’t finish loading.");
     await new Promise((r) => setTimeout(r, 16));
   }
+  const error = list.get()?.error;
+  if (error) throw new CommandError("list_failed", error);
 }
 export const useFileListCommands = list.useBinding;
 export const getFileList = list.get;

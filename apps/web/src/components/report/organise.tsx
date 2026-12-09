@@ -74,25 +74,40 @@ export function FavouriteButton({
   // Shows the new state at once; the list catches up when it refetches.
   const on = toggle.isPending ? (toggle.variables ?? report.favourite) : report.favourite;
   return (
-    <button
-      type="button"
-      aria-pressed={on}
-      aria-label={`Favourite ${report.name}`}
-      title={on ? "Remove from favourites" : "Add to favourites"}
-      onClick={(e) => {
-        stop(e);
-        toggle.mutate(!on);
-      }}
-      onDoubleClick={stop}
-      onKeyDown={stop}
-      className={cn(
-        "inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-4 hover:bg-hover hover:text-fg-2 focus-visible:outline-2 focus-visible:outline-accent",
-        on && "text-accent-deep hover:text-accent-deep",
-        className,
+    <>
+      <button
+        type="button"
+        aria-pressed={on}
+        aria-label={`Favourite ${report.name}`}
+        title={
+          toggle.error
+            ? "Couldn’t change favourite; try again"
+            : on
+              ? "Remove from favourites"
+              : "Add to favourites"
+        }
+        onClick={(e) => {
+          stop(e);
+          // One change at a time, so the last click is the state that sticks.
+          if (!toggle.isPending) toggle.mutate(!on);
+        }}
+        onDoubleClick={stop}
+        onKeyDown={stop}
+        className={cn(
+          "inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-4 hover:bg-hover hover:text-fg-2 focus-visible:outline-2 focus-visible:outline-accent",
+          on && "text-accent-deep hover:text-accent-deep",
+          toggle.error && "text-bad",
+          className,
+        )}
+      >
+        <Star aria-hidden className={cn("size-3.5", on && "fill-current")} />
+      </button>
+      {toggle.error && (
+        <span role="alert" className="sr-only">
+          Couldn’t change favourite for {report.name}
+        </span>
       )}
-    >
-      <Star aria-hidden className={cn("size-3.5", on && "fill-current")} />
-    </button>
+    </>
   );
 }
 
@@ -145,10 +160,14 @@ export function ReportTags({
   const listId = useId();
   const [draft, setDraft] = useState("");
   const save = useMutation({
-    mutationFn: (tags: string[]) => api.setReportTags(report.id, tags),
+    // Sent with the tags it was made from, so a change someone else just made isn't lost.
+    mutationFn: (tags: string[]) => api.setReportTags(report.id, tags, report.tags),
     onSuccess: () => {
       setDraft("");
       return refreshReport(qc, report.id);
+    },
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === "stale_tags") return refreshReport(qc, report.id);
     },
   });
   const add = (e: FormEvent) => {

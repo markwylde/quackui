@@ -53,6 +53,13 @@ A report SHALL hold 0 to 10 tags. A tag SHALL be trimmed, 1 to 32 characters, wi
 - **WHEN** a user with view but not edit on a report sets its tags
 - **THEN** the API answers 403; a global viewer gets 403 for any report id, and an editor gets 404 for a report they cannot view
 
+### Requirement: Concurrent tag changes
+A tag change MAY name the tags it was made from. When the report's current tags differ, the API SHALL answer 409 `stale_tags` with the current tags and change nothing, and File › Reports SHALL show the current tags and say so.
+
+#### Scenario: Someone else tagged first
+- **WHEN** two editors see a report tagged "Finance", one adds "Ops", and the other then adds "Monthly"
+- **THEN** the second change is refused with 409 `stale_tags`, the report stays tagged "Finance" and "Ops", and the second editor sees both
+
 ### Requirement: Tags travel with the report
 Duplicate SHALL copy tags. Saving a report SHALL keep its tags, and a tag change SHALL NOT make an open editor's next save stale. Restoring an earlier revision SHALL keep the current tags, because tags are not part of revisions.
 

@@ -74,8 +74,12 @@ const SNIPPET = 80;
 /** The text shortened to about 80 characters around its first match of the word. */
 export function snippet(text: string, word: string): string {
   if (text.length <= SNIPPET) return text;
-  const at = Math.max(0, text.toLowerCase().indexOf(word));
-  let start = Math.max(0, at - Math.floor((SNIPPET - word.length) / 2));
+  // Find the word in the text itself: lower-casing can change a string's length.
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const found = text.search(new RegExp(escaped, "iu"));
+  const at = Math.max(0, found >= 0 ? found : text.toLowerCase().indexOf(word));
+  // A word longer than the snippet starts it.
+  let start = Math.max(0, at - Math.max(0, Math.floor((SNIPPET - word.length) / 2)));
   const end = Math.min(text.length, start + SNIPPET);
   start = Math.max(0, end - SNIPPET);
   return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
@@ -92,7 +96,7 @@ export function searchReport(query: string, report: SearchableReport): ReportSea
   const places: SearchPlace[] = [
     { in: "name", text: report.name },
     ...(str(report.description)
-      ? [{ in: "description" as const, text: report.description as string }]
+      ? [{ in: "description" as const, text: str(report.description) as string }]
       : []),
     ...report.tags.map((t) => ({ in: "tag" as const, text: t })),
     ...reportSearchPlaces(report.definition),
@@ -101,7 +105,7 @@ export function searchReport(query: string, report: SearchableReport): ReportSea
   if (!words.every((w) => lower.some((t) => t.includes(w)))) return null;
   const name = report.name.toLowerCase();
   const missing = words.filter((w) => !name.includes(w));
-  if (!missing.length) return { in: "name", text: report.name };
+  if (!missing.length) return { in: "name", text: snippet(report.name, words[0] as string) };
   for (let i = 1; i < places.length; i++) {
     const word = missing.find((w) => lower[i]?.includes(w));
     const place = places[i];

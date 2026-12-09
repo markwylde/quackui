@@ -194,6 +194,7 @@ describe("File › Reports favourites, tags and search", () => {
     await waitFor(() =>
       expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
         tags: ["Finance", "Monthly"],
+        expected: ["Finance"],
       }),
     );
     await within(preview).findByText("Monthly");
@@ -201,8 +202,65 @@ describe("File › Reports favourites, tags and search", () => {
     await waitFor(() =>
       expect(calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({
         tags: ["Monthly"],
+        expected: ["Finance", "Monthly"],
       }),
     );
+  });
+
+  test("a half-typed tag stays with its report when the selection moves", async () => {
+    setup(editor, [summary(1, { name: "Sales overview" }), summary(2, { name: "Churn" })]);
+    const user = userEvent.setup();
+    renderApp("/reports");
+    const preview = await screen.findByRole("complementary", { name: "Preview" });
+    await user.type(within(preview).getByRole("combobox", { name: "New tag" }), "Finance");
+    await user.click(screen.getByRole("row", { name: "Churn" }));
+    await within(preview).findByRole("heading", { name: "Churn" });
+    expect(
+      (within(preview).getByRole("combobox", { name: "New tag" }) as HTMLInputElement).value,
+    ).toBe("");
+  });
+
+  test("a tag change made from stale tags refreshes them and says so", async () => {
+    let tags = ["Finance"];
+    setup(editor, [summary(1, { name: "Sales overview", tags })], {
+      "GET /api/reports": () => ({
+        body: { reports: [summary(1, { name: "Sales overview", tags })] },
+      }),
+      [`PUT /api/reports/${id(1)}/tags`]: () => {
+        tags = ["Finance", "Ops"];
+        return {
+          status: 409,
+          body: {
+            error: {
+              code: "stale_tags",
+              message: "Someone else changed this report's tags; check them and try again",
+              details: { tags },
+            },
+          },
+        };
+      },
+    });
+    const user = userEvent.setup();
+    renderApp("/reports");
+    const preview = await screen.findByRole("complementary", { name: "Preview" });
+    await user.type(within(preview).getByRole("combobox", { name: "New tag" }), "Monthly");
+    await user.click(within(preview).getByRole("button", { name: "Add" }));
+    expect(await within(preview).findByText(/Someone else changed/)).toBeTruthy();
+    expect(await within(preview).findByText("Ops")).toBeTruthy();
+  });
+
+  test("a failed search says so instead of showing no matches", async () => {
+    setup(viewer, reports, {
+      "GET /api/reports": ({ search }) =>
+        search?.includes("q=")
+          ? { status: 500, body: { error: { code: "error", message: "Search is down" } } }
+          : { body: { reports } },
+    });
+    const user = userEvent.setup();
+    renderApp("/reports");
+    await screen.findByRole("row", { name: "Churn" });
+    await user.type(screen.getByRole("searchbox", { name: "Search reports" }), "churn");
+    expect(await screen.findByText("Search is down")).toBeTruthy();
   });
 
   test("viewers see tags without controls", async () => {
@@ -289,6 +347,21 @@ describe("File › Home favourites", () => {
     );
     await user.click(within(panel).getByRole("button", { name: /Apple/ }));
     expect(await screen.findByRole("tab", { name: /Apple/ })).toBeTruthy();
+  });
+
+  test("shows eight favourites and links to the rest", async () => {
+    setup(
+      viewer,
+      Array.from({ length: 9 }, (_, i) => summary(i, { name: `Fav ${i}`, favourite: true })),
+    );
+    renderApp("/");
+    const panel = await screen.findByRole("region", { name: "Favourites" });
+    await waitFor(() => expect(within(panel).getAllByRole("button")).toHaveLength(8));
+    expect(
+      within(panel)
+        .getByRole("link", { name: /All favourites/ })
+        .getAttribute("href"),
+    ).toBe("/reports?favourites=1");
   });
 
   test("hint when there are no favourites", async () => {

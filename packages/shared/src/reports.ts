@@ -624,7 +624,11 @@ export const ReportTagsSchema = z
   .transform(uniqueTags)
   .refine((t) => t.length <= MAX_REPORT_TAGS, `A report has at most ${MAX_REPORT_TAGS} tags`);
 
-export const SetReportTagsRequestSchema = z.object({ tags: ReportTagsSchema });
+export const SetReportTagsRequestSchema = z.object({
+  tags: ReportTagsSchema,
+  /** The tags the change was made from; a different current list answers 409 `stale_tags`. */
+  expected: z.array(z.string().max(200)).max(50).optional(),
+});
 export type SetReportTagsRequest = z.input<typeof SetReportTagsRequestSchema>;
 
 /** Longest report search query, in characters. */

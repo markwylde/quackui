@@ -1,4 +1,4 @@
-import type { Folder, ReportSummary } from "@quackui/shared";
+import { type Folder, MAX_REPORT_SEARCH, type ReportSummary } from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileBarChart2, FolderPlus, Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -108,7 +108,25 @@ export function ReportsPage() {
   const [model, setModel] = useState("");
   const [tag, setTag] = useState("");
   // File › Home's "All favourites" link opens the page with ?favourites=1.
-  const [favourites, setFavourites] = useState(() => params.get("favourites") === "1");
+  // Kept in the page so commands see it at once, and in ?favourites=1 so links and reloads keep it.
+  const [favourites, setFavouritesState] = useState(() => params.get("favourites") === "1");
+  const setFavourites = (on: boolean) => {
+    setFavouritesState(on);
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (on) n.set("favourites", "1");
+        else n.delete("favourites");
+        return n;
+      },
+      { replace: true },
+    );
+  };
+  // Home's "All favourites" link may land here while the page is already open.
+  const linkedFavourites = params.get("favourites") === "1";
+  useEffect(() => {
+    setFavouritesState(linkedFavourites);
+  }, [linkedFavourites]);
   const [dialog, setDialog] = useState<
     | { kind: "create"; parent: Folder | null }
     | { kind: "rename"; folder: Folder }
@@ -133,7 +151,7 @@ export function ReportsPage() {
   const inFolder = useQuery({
     queryKey: [...REPORTS_KEY, { folderId }],
     queryFn: () => api.listFolderReports(folderId),
-    enabled: !!folder && !q && !favourites && !tag,
+    enabled: !!folder && !q.trim() && !favourites && !tag,
   });
   const term = searched.trim();
   const search = useQuery({
@@ -158,8 +176,10 @@ export function ReportsPage() {
   // Searching, Favourites and a tag cover every report the user can view, whichever folder is
   // selected.
   const everywhere = !!(q.trim() || favourites || tag);
-  const source = term ? search : everywhere || !folder ? list : inFolder;
+  const source = q.trim() ? search : everywhere || !folder ? list : inFolder;
   const searching = !!q.trim() && (q.trim() !== term || search.isPending);
+  // For scripts: not settled while any of this list's rows are being fetched, even a refetch.
+  const fetching = searching || (q.trim() ? search.isFetching : source.isFetching);
   const rows = (q.trim() ? (searching ? [] : (search.data ?? [])) : (source.data ?? [])).filter(
     (r) =>
       (everywhere || !folder || r.folder.id === folder.id) &&
@@ -173,7 +193,8 @@ export function ReportsPage() {
     selected,
     select,
     filters: { query: q, modelId: model, folderId, favourites, tag },
-    loading: searching || (source.isPending && source.fetchStatus !== "idle"),
+    loading: fetching,
+    error: source.error ? message(source.error, "Couldn’t load reports") : null,
     setFilters(input) {
       if (input.query !== undefined) {
         // A script's search runs at once rather than waiting for typing to settle.
@@ -262,7 +283,7 @@ export function ReportsPage() {
   const canNewFolder = folder ? folder.canCreate : isAdmin;
   const newHere =
     folder && folder.permission === "edit" ? `?kind=report&folder=${folder.id}` : "?kind=report";
-  const filtered = !!(q || model || favourites || tag);
+  const filtered = !!(q.trim() || model || favourites || tag);
   const folderName = folder ? folderLabel(folder, user) : null;
   const folderError = folderList.error ?? removeFolder.error;
   return (
@@ -279,6 +300,7 @@ export function ReportsPage() {
             value={q}
             onChange={setQ}
             placeholder="Search all folders"
+            maxLength={MAX_REPORT_SEARCH}
           />
           <FilterSelect label="Model" value={model} onChange={setModel}>
             <option value="">All models</option>
@@ -288,7 +310,11 @@ export function ReportsPage() {
               </option>
             ))}
           </FilterSelect>
-          <FilterSelect label="Tag" value={tag} onChange={setTag}>
+          <FilterSelect
+            label="Tag"
+            value={tags.find((t) => t.toLowerCase() === tag.toLowerCase()) ?? tag}
+            onChange={setTag}
+          >
             <option value="">Any tag</option>
             {tag && !tags.some((t) => t.toLowerCase() === tag.toLowerCase()) && (
               <option value={tag}>{tag}</option>
@@ -313,7 +339,7 @@ export function ReportsPage() {
       }
       preview={
         current ? (
-          <ReportPreview report={current} where={where(current)} tags={tags} />
+          <ReportPreview key={current.id} report={current} where={where(current)} tags={tags} />
         ) : (
           <PreviewEmpty>
             Select a report to see its blocks, prompts, schedules and runs.
@@ -321,7 +347,14 @@ export function ReportsPage() {
         )
       }
     >
-      {list.error && <Alert>{message(list.error, "Couldn’t load reports")}</Alert>}
+      {(source.error ?? list.error) && (
+        <Alert>
+          {message(
+            source.error ?? list.error,
+            q.trim() ? "Couldn’t search reports" : "Couldn’t load reports",
+          )}
+        </Alert>
+      )}
       <div className="flex min-w-0 items-start gap-3.5 max-md:flex-col">
         <section
           aria-label="Folder list"
