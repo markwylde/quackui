@@ -174,13 +174,15 @@ export function UsagePage() {
           { key, dir: ["views", "runs", "queries", "reports"].includes(key) ? "desc" : "asc" },
     );
 
-  const unusedBadge = (r: Row) =>
+  // The badge sits under the name, beside the folder, so names keep their width.
+  const nameSub = (r: Row, folder?: string | null) =>
     r.unused ? (
-      <span>
+      <span className="flex items-center gap-1.5">
         <Badge tone="amber">Unused</Badge>
+        {folder && <span className="truncate">{folder}</span>}
       </span>
     ) : (
-      <span />
+      folder
     );
   const num = (n: number) => n.toLocaleString();
   const date = (iso: string | null) => (
@@ -194,9 +196,9 @@ export function UsagePage() {
           {
             key: "name",
             label: "Report",
-            width: "minmax(0,1.6fr)",
+            width: "minmax(0,2fr)",
             sortable: true,
-            render: (r) => <Cell strong main={r.name} sub={r.folder} />,
+            render: (r) => <Cell strong main={r.name} sub={nameSub(r, r.folder)} />,
           },
           {
             key: "model",
@@ -224,18 +226,17 @@ export function UsagePage() {
           {
             key: "lastViewed",
             label: "Last viewed",
-            width: "minmax(0,1fr)",
+            width: "112px",
             sortable: true,
             render: (r) => date("lastViewedAt" in r ? r.lastViewedAt : null),
           },
           {
             key: "lastRun",
             label: "Last run",
-            width: "minmax(0,1fr)",
+            width: "112px",
             sortable: true,
             render: (r) => date("lastRunAt" in r ? r.lastRunAt : null),
           },
-          { key: "unused", label: "", width: "72px", render: unusedBadge },
         ]
       : [
           {
@@ -243,7 +244,7 @@ export function UsagePage() {
             label: "Model",
             width: "minmax(0,1.6fr)",
             sortable: true,
-            render: (r) => <Cell strong main={r.name} />,
+            render: (r) => <Cell strong main={r.name} sub={nameSub(r)} />,
           },
           {
             key: "reports",
@@ -280,11 +281,10 @@ export function UsagePage() {
           {
             key: "lastUsed",
             label: "Last used",
-            width: "minmax(0,1fr)",
+            width: "112px",
             sortable: true,
             render: (r) => date(lastUsed(r)),
           },
-          { key: "unused", label: "", width: "72px", render: unusedBadge },
         ];
 
   const recent = data && Date.parse(data.recordingSince) > Date.parse(`${data.from}T00:00:00Z`);
