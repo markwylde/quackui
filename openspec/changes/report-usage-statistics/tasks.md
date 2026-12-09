@@ -28,7 +28,7 @@
 
 ## 5. Integration check
 
-- [ ] 5.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh`; all pass
+- [x] 5.1 Run `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck` and `scripts/test.sh`; all pass
 
 ## Workflow follow-up
 
