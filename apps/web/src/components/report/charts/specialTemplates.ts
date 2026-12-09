@@ -17,6 +17,7 @@ import type {
   QueryResult,
   ResultValue,
 } from "@quackui/shared";
+import { OTHER_NEUTRAL } from "./chartPalette";
 import type { TemplatePlot } from "./templateOptions";
 
 const LIMIT = 2_000;
@@ -201,8 +202,9 @@ export function rangeTemplate(block: ChartBlock, result: QueryResult): TemplateP
   ];
   const rows: number[] = [];
   const labels: string[] = [];
-  const data: number[][] = [];
+  const data: ChartJson[] = [];
   let invalid = 0;
+  let combined = 0;
   const categoryField = chartRoleFields(block, "category")[0];
   const other = otherRows(result, categoryField);
   for (const [index, row] of result.rows.slice(0, LIMIT).entries()) {
@@ -215,11 +217,13 @@ export function rangeTemplate(block: ChartBlock, result: QueryResult): TemplateP
       invalid++;
       continue;
     }
-    data.push([labels.length, from, to]);
+    const value = [labels.length, from, to];
+    // "Other" is neutral, and only noted when it is drawn.
+    data.push(folded ? { value, itemStyle: { color: OTHER_NEUTRAL } } : value);
+    if (folded) combined = Math.max(combined, other.get(index) ?? 0);
     labels.push(folded ? OTHER_LABEL : valueLabel(category ?? null));
     rows.push(index);
   }
-  const combined = Math.max(0, ...other.values());
   return {
     defaults: data.length
       ? {

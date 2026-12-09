@@ -316,6 +316,78 @@ describe("folded dimensions", () => {
     expect(r.rows).toHaveLength(5);
   });
 
+  test("running total, previous and year ago: empty on Other, as unfolded on named rows", async () => {
+    const f = await sampleModel();
+    const rc = (id: string, formula: string) => ({
+      id: `rc:${id}`,
+      label: id,
+      role: "measure" as const,
+      formula,
+    });
+    const along = (dim: string, count: number) => {
+      const calcs = [
+        rc("run", `running_total([${qty}], [${dim}])`),
+        rc("prev", `previous([${qty}], [${dim}])`),
+        rc("ago", `year_ago([${qty}], [${dim}])`),
+      ];
+      const spec = {
+        dimensions: [dim],
+        measures: [qty, ...calcs.map((c) => c.id)],
+        calculations: calcs,
+        sort: [{ field: dim, dir: "asc" as const }],
+      };
+      return { spec, fold: { ...spec, folds: [{ field: dim, count }] } };
+    };
+    const months = along(month, 6);
+    const allMonths = (await query(f, months.spec)).rows;
+    expect(allMonths.length).toBe(12);
+    const m = await folded(f, months.fold);
+    expect(m.rows.slice(0, 6)).toEqual(allMonths.slice(0, 6));
+    expect(m.rows[6]?.[0]).toBeNull();
+    expect(num(m.rows[6]?.[1])).toBe(allMonths.slice(6).reduce((t, row) => t + num(row[1]), 0));
+    expect(m.rows[6]?.slice(2)).toEqual([null, null, null]);
+    expect(m.other[6]?.[0]).toBe(6);
+
+    const years = along(year, 2);
+    const allYears = (await query(f, years.spec)).rows;
+    expect(allYears.length).toBeGreaterThan(2);
+    const y = await folded(f, years.fold);
+    expect(y.rows.slice(0, 2)).toEqual(allYears.slice(0, 2));
+    expect(y.rows[1]?.[4]).toEqual(allYears[0]?.[1]);
+    expect(y.rows[2]?.slice(2)).toEqual([null, null, null]);
+  });
+
+  test("rank and percent of total with Other", async () => {
+    const f = await sampleModel();
+    const rank = {
+      id: "rc:rank",
+      label: "Rank",
+      role: "measure" as const,
+      formula: `rank([${qty}])`,
+    };
+    const within = {
+      id: "rc:within",
+      label: "Within",
+      role: "measure" as const,
+      formula: `percent_of_total([${qty}], [${category}])`,
+    };
+    const r = await folded(f, {
+      dimensions: [category, product],
+      measures: [qty, rank.id, within.id],
+      calculations: [rank, within],
+      sort: [{ field: qty, dir: "desc" }],
+      folds: [{ field: product, count: 3 }],
+    });
+    // Rank orders every row, Other included, by quantity.
+    const byQty = [...r.rows].sort((a, b) => num(b[2]) - num(a[2]));
+    expect(byQty.map((row) => row[3])).toEqual(byQty.map((_, i) => i + 1));
+    // Within each category, the named products and Other add up to 100%.
+    const totals = new Map<unknown, number>();
+    for (const row of r.rows) totals.set(row[0], (totals.get(row[0]) ?? 0) + num(row[4]));
+    for (const t of totals.values()) expect(t).toBeCloseTo(1, 9);
+    expect(r.other.some((o) => o[0] !== null)).toBe(true);
+  });
+
   test("a masked folded dimension has one value, so nothing is Other", async () => {
     const f = await sampleModel();
     const columns: ColumnAccess = {

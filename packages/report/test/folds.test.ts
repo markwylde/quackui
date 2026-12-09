@@ -1,14 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import type { ChartBlock, QueryResult } from "@quackui/shared";
 import {
+  alertRows,
   chartData,
   chartFolds,
   cutByServer,
+  deliveryRows,
   fieldIndex,
+  foldIndex,
   isOther,
+  labelOther,
   OTHER_KEY,
   otherRows,
   remapFolds,
+  returnedRows,
+  sectionCut,
   sectionSplitter,
   turnInto,
 } from "../src/index.ts";
@@ -49,6 +55,24 @@ describe("fold helpers", () => {
     expect(isOther(r, 2, "d:category")).toBe(true);
     expect(isOther(r, 2, "d:other")).toBe(false);
     expect(otherRows(r, "d:category")).toEqual(new Map([[2, 7]]));
+    const index = foldIndex(r);
+    expect(index.any).toBe(true);
+    expect([0, 1, 2].map((row) => index.is(row, "d:category"))).toEqual([false, false, true]);
+    expect([0, 1, 2].map((row) => index.row(row))).toEqual([false, false, true]);
+    expect(index.count(2, "d:category")).toBe(7);
+    expect(index.key(1, "d:category", null)).toBe("null");
+    expect(index.key(2, "d:category", null)).toBe(OTHER_KEY);
+    expect(foldIndex({}).any).toBe(false);
+  });
+
+  test("label Other in folded cells only", () => {
+    expect(labelOther(r)).toEqual([
+      ["A", 5],
+      [null, 2],
+      ["Other", 9],
+    ]);
+    const plain = folded([["A", 5]], []);
+    expect(labelOther(plain)).toBe(plain.rows);
   });
 
   test("remap row indexes after picking or reordering rows", () => {
@@ -69,6 +93,11 @@ describe("fold helpers", () => {
     ]);
     expect(chartFolds(column({ category: "d:year", series: "d:category" }), "d:category")).toEqual([
       { field: "d:year", count: 100 },
+    ]);
+    // With a series, a saved Max categories is ignored: the category folds at 100 (D4).
+    expect(chartFolds(column({ category: "d:year", series: "d:category", limit: 5 }))).toEqual([
+      { field: "d:year", count: 100 },
+      { field: "d:category", count: 12 },
     ]);
     const heat = block({ id: "h", type: "chart", chart: "heatmap", limit: 10 });
     expect(chartFolds(heat)).toEqual([]);
@@ -200,4 +229,54 @@ test("turning a table into charts caps or drops its Max rows", () => {
   const scatter = turnInto(table, { type: "chart", chart: "scatter" }, fields);
   expect(scatter.block).not.toHaveProperty("limit");
   expect(scatter.dropped).toContain("top 250");
+});
+
+test("alerts skip Other rows and call the result incomplete; deliveries keep them", () => {
+  const r = folded(
+    [
+      ["A", 5],
+      [null, 9],
+    ],
+    [{ field: "d:category", rows: [{ row: 1, values: 4 }] }],
+  );
+  expect(alertRows(column(), r)).toEqual({ rows: [["A", 5]], incomplete: true });
+  expect(returnedRows(column(), r)).toEqual({ rows: r.rows, incomplete: false });
+  expect(deliveryRows(column(), r)).toEqual({
+    rows: [
+      ["A", 5],
+      ["Other", 9],
+    ],
+    incomplete: false,
+  });
+  expect(deliveryRows(column(), { ...r, truncated: true }).incomplete).toBe(true);
+  const none = folded([["A", 5]], [{ field: "d:category", rows: [] }]);
+  expect(alertRows(column(), none)).toEqual({ rows: none.rows, incomplete: false });
+});
+
+test("a server cut of a sectioned chart is only in its last section and missing ones", () => {
+  const cols: [string, "dimension" | "measure", ("text" | "number")?][] = [
+    ["d:year", "dimension", "number"],
+    ["d:category", "dimension", "text"],
+    ["m:qty", "measure"],
+  ];
+  const r = folded(
+    [
+      [2023, "A", 1],
+      [2023, null, 2],
+      [2024, "B", 3],
+    ],
+    [{ field: "d:category", rows: [{ row: 1, values: 5 }] }],
+    cols,
+    true,
+  );
+  expect(sectionCut(r, "d:year", 2023)).toBe(false);
+  expect(sectionCut(r, "d:year", 2024)).toBe(true);
+  expect(sectionCut(r, "d:year", 2025)).toBe(true);
+  expect(sectionCut({ ...r, truncated: false }, "d:year", 2024)).toBe(false);
+  const split = sectionSplitter(column(), "d:year", { main: r });
+  expect(cutByServer(column(), split(2023).main as QueryResult)).toBe(false);
+  expect(cutByServer(column(), split(2024).main as QueryResult)).toBe(true);
+  // A table's sections keep the whole result's cut, as before.
+  const table = block({ id: "t", type: "table", columns: ["d:category", "m:qty"] });
+  expect(sectionSplitter(table, "d:year", { main: r })(2023).main?.truncated).toBe(true);
 });

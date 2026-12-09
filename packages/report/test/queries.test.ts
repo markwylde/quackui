@@ -126,7 +126,8 @@ test("charts: no fold on the tab's section field", () => {
   });
   expect(specOf(blockQueries(col, sectioned, model))).toMatchObject({
     partition: "d:category",
-    folds: [{ field: "d:year", count: 5 }],
+    // With a series, Max categories doesn't apply (design D4).
+    folds: [{ field: "d:year", count: 100 }],
   });
 });
 

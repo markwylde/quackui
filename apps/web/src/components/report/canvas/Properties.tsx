@@ -596,7 +596,10 @@ export function BlockProperties({
                       min={1}
                       max={limitMax}
                       disabled={!limitAllowed}
-                      value={limitText ?? (block.limit !== undefined ? String(block.limit) : "")}
+                      value={
+                        limitText ??
+                        (block.limit !== undefined ? String(Math.min(block.limit, limitMax)) : "")
+                      }
                       placeholder={
                         !limitAllowed ? "Unavailable" : block.type === "chart" ? "100" : "All"
                       }

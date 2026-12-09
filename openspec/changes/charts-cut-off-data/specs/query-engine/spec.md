@@ -15,7 +15,7 @@ A query MAY fold up to two of its dimensions, each with a count N from 1 to 1,00
 
 #### Scenario: Measures from two tables
 - **WHEN** a query of sales quantity and stock on hand by product, from two fact tables, folds product at 5
-- **THEN** each measure on the "Other" row equals that measure aggregated over the products not kept, and stock on hand reads each product's latest date as it does unfolded
+- **THEN** each measure on the "Other" row equals that measure aggregated over the products not kept, and stock on hand on "Other" reads the latest date across the combined products, as for one value
 
 #### Scenario: Fewer values than the fold
 - **WHEN** a query folds a dimension at 10 and it has 6 values

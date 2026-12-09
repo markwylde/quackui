@@ -6,10 +6,9 @@ import {
   cutByServer,
   formatValue,
   type Grid,
-  isOther,
   kpiValues,
+  labelOther,
   maskResults,
-  OTHER_LABEL,
   pivot,
   remapFolds,
   resultFieldFormat,
@@ -155,9 +154,7 @@ function chartData(block: DataBlock, main: QueryResult, lead: string[] = []): Ex
     }),
     header: [idx.map((i) => (main.columns[i] as ResultColumn).label)],
     // A folded field's "Other" rows read "Other", never an empty value (charts-cut-off-data).
-    rows: main.rows.map((row, r) =>
-      idx.map((i, j) => (isOther(main, r, ids[j]) ? OTHER_LABEL : (row[i] ?? null))),
-    ),
+    rows: labelOther(main).map((row) => idx.map((i) => row[i] ?? null)),
     rowHeaderColumns: 0,
   };
 }

@@ -47,6 +47,8 @@ export const CHART_DARK = {
  * The neutral colour of an "Other" category or series, apart from every series colour; 3:1 or more
  * against the chart surface.
  */
+/** "Other" in template charts, drawn without the surface: 3:1 or more on light and dark. */
+export const OTHER_NEUTRAL = "#8a8580";
 export const otherColor = (surface: ChartSurface) => (surface === "dark" ? "#9b958a" : "#78716c");
 
 export function chartPalette(preset: ChartPreset, surface: ChartSurface) {

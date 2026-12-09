@@ -30,8 +30,8 @@ export type DrillHandler = {
   drill: (field: string, value: ResultValue, row: Record<string, ResultValue>) => void;
   /** Set when a click selects the value to filter other blocks instead of drilling. */
   selected?: (field: string, value: ResultValue) => boolean;
-  /** False for a row nothing can be drilled from, such as a chart's "Other". */
-  allows?: (row: Record<string, ResultValue>) => boolean;
+  /** False for a row, by its index in the shown result, that nothing is drilled from (a chart's "Other"). */
+  allows?: (row: number) => boolean;
 };
 
 export function RowPager({
@@ -107,8 +107,7 @@ export function DrillValue({
   /** The cell is conditionally formatted: the link takes its text colour. */
   styled?: boolean;
 }) {
-  if (!drill || value === null || !drill.can(field) || drill.allows?.(row) === false)
-    return <>{text}</>;
+  if (!drill || value === null || !drill.can(field)) return <>{text}</>;
   if (drill.selected) {
     const on = drill.selected(field, value);
     return (
@@ -248,6 +247,7 @@ export const TableView = memo(function TableView({
             )}
             {rows.map((row, offset) => {
               const r = start + offset;
+              const rowDrill = drill?.allows?.(r) === false ? undefined : drill;
               const byField =
                 drill || through
                   ? Object.fromEntries(cols.map(({ id, i }) => [id, row[i] ?? null]))
@@ -283,7 +283,7 @@ export const TableView = memo(function TableView({
                               value={v}
                               row={byField}
                               text={text}
-                              drill={drill}
+                              drill={rowDrill}
                               styled={!!style}
                             />
                           ) : through && !col.masked ? (

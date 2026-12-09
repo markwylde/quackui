@@ -4,9 +4,10 @@ import {
   chartPrimaryDataset,
   chartRoleFields,
   chartRoleSlots,
-  isOtherRow,
+  type FoldIndex,
+  foldIndex,
   newBlock,
-  otherRows,
+  OTHER_LABEL,
   otherText,
   primaryChartDatasetId,
   type ResolvedChartMap,
@@ -70,17 +71,14 @@ function useMap(asset: ChartAsset | undefined) {
   return state?.asset === asset ? state : undefined;
 }
 
-/** Ends the text that stands in for an "Other" cell in the data view: no model value has it. */
-const OTHER_MARK = "\u2060";
-
 /** "Other" for a folded field of a row, with what it combines; undefined when the row isn't. */
 function otherCell(
   block: ChartBlock,
-  result: QueryResult,
+  other: FoldIndex,
   rowIndex: number,
   field: string,
 ): string | undefined {
-  const values = otherRows(result, field).get(rowIndex);
+  const values = other.count(rowIndex, field);
   if (values === undefined) return;
   const series = chartRoleFields(block, "split")[0] === field || block.series === field;
   return otherText(values, series ? "series" : "categories");
@@ -93,9 +91,10 @@ export function rowTooltipText(
   row: QueryResult["rows"][number],
 ): string {
   const at = result.rows.indexOf(row);
+  const folds = foldIndex(result);
   return result.columns
     .map(({ id, label, kind, role }, index) => {
-      const other = at >= 0 ? otherCell(block, result, at, id) : undefined;
+      const other = at >= 0 ? otherCell(block, folds, at, id) : undefined;
       if (other) return `${label}: ${other}`;
       const v = row[index] ?? null;
       const format = resultFieldFormat(block, result, id);
@@ -253,6 +252,7 @@ export function TemplateChart({
     return { ...draft, columns: result.columns.map(({ id }) => ({ field: id })) };
   }, [block.id, block.layout, block.tabId, result.columns]);
   const field = plot.drillField;
+  const folds = useMemo(() => foldIndex(result), [result]);
   const canDrill = field && drill?.can(field);
   const rowForMark = useCallback(
     (event: Pick<ECElementEvent, "seriesId" | "dataIndex">) => {
@@ -271,7 +271,7 @@ export function TemplateChart({
     const row = rowForMark(event) ?? modelDatasetRow(readOption(), event, result);
     if (!row) return;
     // "Other" stands for many values: nothing to drill into, through or filter by.
-    if (isOtherRow(result, result.rows.indexOf(row))) return;
+    if (folds.row(result.rows.indexOf(row))) return;
     const context = Object.fromEntries(
       result.columns.map(({ id }, index) => [id, row[index] ?? null]),
     );
@@ -304,16 +304,23 @@ export function TemplateChart({
           template,
           event,
           row
-            ? Object.fromEntries(
-                result.columns.map(({ label }, index) => [label, row[index] ?? null]),
-              )
+            ? (() => {
+                // A custom tooltip reads "Other" in a folded column, never an empty value.
+                const at = result.rows.indexOf(row);
+                return Object.fromEntries(
+                  result.columns.map(({ id, label }, index) => [
+                    label,
+                    folds.is(at, id) ? OTHER_LABEL : (row[index] ?? null),
+                  ]),
+                );
+              })()
             : undefined,
         );
       return row
         ? rowTooltipText(block, result, row)
         : [event.seriesName, event.name, chartText(event.value)].filter(Boolean).join(" · ");
     },
-    [block, result, rowForMark],
+    [block, result, rowForMark, folds],
   );
   const failed = !!(geographic?.error || plot.error || resolution?.ok === false);
   const shownRows =
@@ -321,27 +328,27 @@ export function TemplateChart({
       ? result.rows
       : (plot.dataViewRows ??
         plot.rows.flatMap((index) => (result.rows[index] ? [result.rows[index]] : [])));
-  const folded = !!result.folds?.some((fold) => fold.rows.length);
-  // The data view names "Other" with what it combines, and drills from no "Other" row.
+  // The data view names "Other" with what it combines, and drills from no "Other" row: its rows
+  // are told by their place in the view, never by their text.
+  const otherShown = new Set<number>();
   const plottedRows = {
     ...result,
-    rows: !folded
+    rows: !folds.any
       ? shownRows
       : (() => {
           const at = new Map(result.rows.map((row, index) => [row, index]));
-          return shownRows.map((row) => {
+          return shownRows.map((row, shown) => {
             const index = at.get(row);
-            if (index === undefined || !isOtherRow(result, index)) return row;
+            if (index === undefined || !folds.row(index)) return row;
+            otherShown.add(shown);
             return row.map((value, column): ResultValue => {
               const id = result.columns[column]?.id;
-              const other = id ? otherCell(block, result, index, id) : undefined;
-              return other ? `${other}${OTHER_MARK}` : value;
+              return (id ? otherCell(block, folds, index, id) : undefined) ?? value;
             });
           });
         })(),
   };
-  const allows = (row: Record<string, ResultValue>) =>
-    !Object.values(row).some((v) => typeof v === "string" && v.endsWith(OTHER_MARK));
+  const allows = (row: number) => !otherShown.has(row);
   const options = resolution?.ok ? resolution.options : undefined;
 
   return (

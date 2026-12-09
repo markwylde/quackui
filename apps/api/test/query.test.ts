@@ -779,6 +779,30 @@ describe.skipIf(!hasDb)("query engine API", () => {
     );
   });
 
+  test("a folded query cut by the row cap: truncated, Other indexes only of returned rows", async () => {
+    const product = D("dim_product", "product_name");
+    const store = D("dim_store", "store_name");
+    const spec = S({
+      dimensions: [product],
+      measures: [salesQty],
+      sort: [{ field: salesQty, dir: "desc" }],
+      partition: store,
+      folds: [{ field: product, count: 2 }],
+    });
+    const full = await service({ cacheTtlMs: 0 }).run(SYSTEM, retailModel, spec);
+    expect(full.truncated).toBe(false);
+    const otherRows = full.folds?.[0]?.rows ?? [];
+    // Each store: two named products and Other.
+    expect(otherRows.length).toBeGreaterThan(2);
+    const cap = (otherRows[1]?.row as number) + 2;
+    const cut = await service({ maxRows: cap, cacheTtlMs: 0 }).run(SYSTEM, retailModel, spec);
+    expect(cut.truncated).toBe(true);
+    expect(cut.rows).toHaveLength(cap);
+    expect(cut.rows).toEqual(full.rows.slice(0, cap));
+    expect(cut.folds?.[0]?.rows).toEqual(otherRows.filter((o) => o.row < cap));
+    expect(cut.folds?.[0]?.rows.every((o) => o.row < cut.rows.length)).toBe(true);
+  });
+
   test("preview returns SQL without running or caching", async () => {
     await app.sql`DELETE FROM query_cache`;
     const r = await app.req(`/api/models/${retailModel}/query/sql`, {

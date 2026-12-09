@@ -6,12 +6,11 @@ import type {
   ValueFormat,
 } from "@quackui/shared";
 import {
-  foldedKey,
+  foldIndex,
   MAX_CHART_CATEGORIES,
   MAX_CHART_SERIES,
   OTHER_KEY,
   OTHER_LABEL,
-  otherRows,
 } from "./folds.ts";
 import { blockFieldFormat, effectiveFormat, formatValue } from "./format.ts";
 import { isCut } from "./truncation.ts";
@@ -113,19 +112,18 @@ export function chartData(block: ChartBlock, result: QueryResult): ChartData {
   const catKeys = new Map<string, ResultValue>();
   const serKeys = new Map<string, ResultValue>();
   const cells = new Map<string, ResultValue[]>();
-  const otherCats = otherRows(result, block.category);
-  const otherSers = otherRows(result, block.series);
+  const other = foldIndex(result);
   let combinedCats = 0;
   let combinedSers = 0;
   result.rows.forEach((row, r) => {
     const c = row[ci] ?? null;
-    const ck = foldedKey(result, r, block.category, c);
+    const ck = other.key(r, block.category, c);
     if (!catKeys.has(ck)) catKeys.set(ck, c);
-    combinedCats = Math.max(combinedCats, otherCats.get(r) ?? 0);
+    combinedCats = Math.max(combinedCats, other.count(r, block.category) ?? 0);
     const s = si >= 0 ? (row[si] ?? null) : null;
-    const sk = si >= 0 ? foldedKey(result, r, block.series, s) : "null";
+    const sk = si >= 0 ? other.key(r, block.series, s) : "null";
     if (si >= 0 && !serKeys.has(sk)) serKeys.set(sk, s);
-    combinedSers = Math.max(combinedSers, otherSers.get(r) ?? 0);
+    combinedSers = Math.max(combinedSers, other.count(r, block.series) ?? 0);
     cells.set(
       `${ck}|${sk}`,
       plotted.map((id) => row[col(id)] ?? null),

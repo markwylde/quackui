@@ -126,6 +126,16 @@ const report: ReportDefinitionInput = {
       layout: rect(260),
     },
     {
+      id: "big",
+      type: "chart",
+      title: "Saved before Max categories",
+      chart: "bar",
+      category: "d:cat",
+      measures: ["m:qty"],
+      limit: 250,
+      layout: rect(780),
+    },
+    {
       id: "scatter",
       type: "chart",
       title: "Points",
@@ -199,6 +209,12 @@ test("a category chart's Properties offer Max categories up to 100; a scatter ha
   const user = userEvent.setup({ pointerEventsCheck: 0 });
   await user.type(limit, "250{Enter}");
   await waitFor(async () => expect(await limitOf("chart")).toBe(100));
+
+  // A limit saved before charts had Max categories shows as the 100 that applies.
+  await run("reports.select", { blockId: "big" });
+  await waitFor(() =>
+    expect((within(panel).getByLabelText("Max categories") as HTMLInputElement).value).toBe("100"),
+  );
 
   await run("reports.select", { blockId: "scatter" });
   await waitFor(() => expect(within(panel).queryByLabelText("Max categories")).toBeNull());

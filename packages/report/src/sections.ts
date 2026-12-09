@@ -104,6 +104,23 @@ function splitResult(
   };
 }
 
+/**
+ * Whether the server's row cap may have cut a section of a block's whole result. A partitioned
+ * result is in section order (ascending, empty last), so the cap can only have shortened the
+ * section of its last row, or left sections out; the sections before it are whole.
+ */
+export function sectionCut(whole: QueryResult, field: string, value: ResultValue): boolean {
+  if (!whole.truncated) return false;
+  const at = columnOf(whole, field);
+  const last = whole.rows.at(-1);
+  if (at < 0 || !last) return true;
+  const key = sectionKey(value);
+  return (
+    key === sectionKey(valueAt(whole, last, at)) ||
+    !whole.rows.some((row) => sectionKey(valueAt(whole, row, at)) === key)
+  );
+}
+
 /** A sectioned block's results for one section value; every part is split the same way. */
 export function sectionSplitter(
   block: DataBlock,
@@ -122,7 +139,20 @@ export function sectionSplitter(
             : showsField(block, field);
     return [[part, splitResult(r, field, keep)] as const];
   });
-  return (value) => Object.fromEntries(parts.map(([part, split]) => [part, split(value)]));
+  // A chart draws only whole data: a section the cap couldn't have reached isn't cut.
+  const whole = block.type === "chart" ? results.main : undefined;
+  return (value) =>
+    Object.fromEntries(
+      parts.map(([part, split]) => {
+        const r = split(value);
+        return [
+          part,
+          part === "main" && whole?.truncated
+            ? { ...r, truncated: sectionCut(whole, field, value) }
+            : r,
+        ];
+      }),
+    );
 }
 
 export type TabSections = {
