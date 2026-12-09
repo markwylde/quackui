@@ -152,15 +152,7 @@ A chart SHALL NOT draw a result that the server's row cap cut. Instead of the pl
 - **THEN** the run still draws those 15 bars
 
 ### Requirement: Other marks
-An "Other" category or series SHALL be labelled "Other", drawn after the named ones in a neutral colour, and named in tooltips, the text equivalent and the data view with the number of values it combines. A mark whose category or series is "Other" SHALL NOT drill down, drill through, or filter other blocks, by click, keyboard or data view. Shared and embedded views SHALL draw "Other" the same way.
-
-#### Scenario: Click Other
-- **WHEN** a reader clicks the "Other" bar of a chart with drill-through
-- **THEN** nothing opens and no filter is applied
-
-#### Scenario: Named category in the Other series
-- **WHEN** a reader clicks the "Other" segment of the Books stack in a stacked column chart split by channel
-- **THEN** it does not filter or drill by Books
+An "Other" category or series SHALL be labelled "Other" and drawn after the named ones. An "Other" series, and an "Other" category of a chart with one series, SHALL be drawn in a neutral colour. Either SHALL be named in tooltips, the text equivalent and the data view with the number of values it combines. Shared and embedded views SHALL draw "Other" the same way.
 
 #### Scenario: Share link
 - **WHEN** a folded chart is viewed through a share link
@@ -169,3 +161,14 @@ An "Other" category or series SHALL be labelled "Other", drawn after the named o
 #### Scenario: Other next to an empty category
 - **WHEN** a chart has an "(empty)" category among its first categories and an "Other" category
 - **THEN** both are drawn as separate marks with their own values
+
+### Requirement: Other marks are not interactive
+A mark whose category or series is "Other" SHALL NOT drill down, drill through, or filter other blocks, by click, keyboard or data view.
+
+#### Scenario: Click Other
+- **WHEN** a reader clicks the "Other" bar of a chart with drill-through
+- **THEN** nothing opens and no filter is applied
+
+#### Scenario: Named category in the Other series
+- **WHEN** a reader clicks the "Other" segment of the Books stack in a stacked column chart split by channel
+- **THEN** it does not filter or drill by Books

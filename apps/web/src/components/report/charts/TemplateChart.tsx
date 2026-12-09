@@ -125,9 +125,10 @@ export function TemplateChart({
   const [showData, setShowData] = useState(false);
   const asset = block.chartConfig?.asset;
   const geographic = useMap(asset);
+  const surface = useChartSurface();
   const plot = useMemo(
-    () => templatePlot(block, result, geographic?.map),
-    [block, result, geographic?.map],
+    () => templatePlot(block, result, geographic?.map, surface),
+    [block, result, geographic?.map, surface],
   );
   const presetPalette = useChartPalette(block.chartConfig?.preset ?? "automatic");
   const palette = useMemo(
@@ -143,7 +144,6 @@ export function TemplateChart({
     [series],
   );
   const identities = useMemo(() => templatePaletteIdentities(series), [series]);
-  const surface = useChartSurface();
   const slots = useChartSlots(identities, block.chart, slotMemory);
   const resolutionInput = useMemo<ResolveChartOptionsInput | undefined>(() => {
     if (!plot.defaults) return;
@@ -207,7 +207,7 @@ export function TemplateChart({
                 },
               }
             : {}),
-          series: series.map((entry) => styleTemplateSeries(entry, { palette, slots })),
+          series: series.map((entry) => styleTemplateSeries(entry, { palette, slots, surface })),
         };
     const primary =
       block.chartConfig?.overrides && defaults.xAxis && defaults.yAxis

@@ -5,7 +5,7 @@ import {
   chartPattern,
   chartPointSymbol,
   chartSlot,
-  OTHER_NEUTRAL,
+  otherColor,
 } from "./chartPalette";
 
 const itemColors = new Set(["pie", "funnel", "radar", "parallel", "tree", "sunburst", "treemap"]);
@@ -35,14 +35,15 @@ export function templatePaletteIdentities(series: ChartOptionObject[]) {
 
 export function styleTemplateSeries(
   entry: ChartOptionObject,
-  { palette, slots }: ChartVisualStyle,
+  { palette, slots, surface = "light" }: ChartVisualStyle,
 ): ChartOptionObject {
   const colors = palette.categorical;
   // "Other" is neutral, never a colour another series could take: its line, area, symbol and
   // legend mark all share the one grey.
   const other = entry.id === OTHER_SERIES;
   const slot = other ? 0 : chartSlot(slots, String(entry.id));
-  const color = other ? OTHER_NEUTRAL : (colors[slot % colors.length] ?? palette.boundary);
+  const neutral = otherColor(surface);
+  const color = other ? neutral : (colors[slot % colors.length] ?? palette.boundary);
   const pattern = chartPattern(slot);
   if (entry.type === "line") {
     return {
@@ -89,9 +90,7 @@ export function styleTemplateSeries(
         if (!identity || !isChartOptionObject(item)) return item;
         const otherItem = identity === OTHER_IDENTITY;
         const index = otherItem ? 0 : chartSlot(slots, identity);
-        const fill = otherItem
-          ? OTHER_NEUTRAL
-          : (colors[index % colors.length] ?? palette.boundary);
+        const fill = otherItem ? neutral : (colors[index % colors.length] ?? palette.boundary);
         const cue = chartPattern(index);
         const line = type === "radar" || type === "parallel";
         return {

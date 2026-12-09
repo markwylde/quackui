@@ -16,6 +16,43 @@ import { type Fixture, fixtureFrom, makeDb, query, sampleModel } from "./fixture
 
 const ref = { alias: "e", schema: "main", table: "s" };
 let empty: Promise<Fixture> | null = null;
+const cref = { alias: "c", schema: "main", table: "s" };
+let channels: Promise<Fixture> | null = null;
+/** Sales by month and channel: February sold only in channels that fold into Other. */
+function channelModel(): Promise<Fixture> {
+  channels ??= (async () => {
+    const dir = mkdtempSync(join(tmpdir(), "quackui-folds-"));
+    const file = join(dir, "c.duckdb");
+    await makeDb(file, [
+      "CREATE TABLE s (month INTEGER, channel VARCHAR, qty INTEGER)",
+      `INSERT INTO s VALUES (1, 'a', 10), (1, 'b', 5), (2, 'c', 4), (2, 'd', 3),
+        (3, 'a', 4), (3, 'c', 1)`,
+    ]);
+    const f = await fixtureFrom(dir, { c: file });
+    const def: ModelDefinition = {
+      tables: [{ id: "t:s", ref: cref, role: "fact", label: "S" }],
+      dimensions: [
+        { id: "d:month", label: "Month", table: cref, column: "month", kind: "number" },
+        { id: "d:channel", label: "Channel", table: cref, column: "channel", kind: "text" },
+      ],
+      measures: [
+        {
+          id: "m:qty",
+          label: "Qty",
+          table: cref,
+          column: "qty",
+          aggregation: "sum",
+          additivity: { kind: "additive" },
+        },
+      ],
+      joins: [],
+      hierarchies: [],
+    };
+    return { ...f, def };
+  })();
+  return channels;
+}
+
 /** Cities with an empty one, to tell "(empty)" from "Other". */
 function emptyModel(): Promise<Fixture> {
   empty ??= (async () => {
@@ -207,6 +244,45 @@ describe("folded dimensions", () => {
     for (const row of r.rows) byMonth.set(row[0], (byMonth.get(row[0]) ?? 0) + 1);
     expect([...byMonth.values()].every((n) => n <= 2)).toBe(true);
     expect(r.other.some((o) => o[1] !== null)).toBe(true);
+  });
+
+  test("a month with sales only in folded channels stays in its place", async () => {
+    const f = await channelModel();
+    const r = await folded(f, {
+      dimensions: ["d:month", "d:channel"],
+      measures: ["m:qty"],
+      sort: [{ field: "d:month", dir: "asc" }],
+      folds: [
+        { field: "d:month", count: 12 },
+        { field: "d:channel", count: 2 },
+      ],
+    });
+    // Channels a and b are kept (first to appear); February sold only in c and d.
+    expect(r.rows).toEqual([
+      [1, "a", 10],
+      [1, "b", 5],
+      [2, null, 7],
+      [3, "a", 4],
+      [3, null, 1],
+    ]);
+    expect(r.other).toEqual([
+      [null, null],
+      [null, null],
+      [null, 2],
+      [null, null],
+      [null, 2],
+    ]);
+    const one = await folded(f, {
+      dimensions: ["d:month", "d:channel"],
+      measures: ["m:qty"],
+      sort: [{ field: "d:month", dir: "asc" }],
+      folds: [
+        { field: "d:month", count: 12 },
+        { field: "d:channel", count: 1 },
+      ],
+    });
+    expect(one.rows.map((row) => row[0])).toEqual([1, 1, 2, 3, 3]);
+    expect(one.rows[2]).toEqual([2, null, 7]);
   });
 
   test("two folds: every combination aggregated from the underlying rows", async () => {
@@ -476,8 +552,8 @@ describe("fold validity", () => {
         measures: [qty],
         limit: 5,
         folds: [{ field: product, count: 2 }],
-      }).map(([c]) => c),
-    ).toEqual(["fold_limit"]);
+      }),
+    ).toEqual([["fold_limit", product]]);
     expect(
       codes({
         dimensions: [product],

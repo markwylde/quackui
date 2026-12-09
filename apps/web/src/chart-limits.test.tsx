@@ -136,6 +136,18 @@ const report: ReportDefinitionInput = {
       layout: rect(780),
     },
     {
+      id: "stacked",
+      type: "chart",
+      title: "Stacked by category",
+      chart: "stackedColumn",
+      bindings: {
+        category: [{ id: "c", field: "d:year" }],
+        values: [{ id: "v", field: "m:qty" }],
+        split: [{ id: "s", field: "d:cat" }],
+      },
+      layout: rect(1040),
+    },
+    {
       id: "scatter",
       type: "chart",
       title: "Points",
@@ -214,6 +226,17 @@ test("a category chart's Properties offer Max categories up to 100; a scatter ha
   await run("reports.select", { blockId: "big" });
   await waitFor(() =>
     expect((within(panel).getByLabelText("Max categories") as HTMLInputElement).value).toBe("100"),
+  );
+
+  // A split stacked chart has categories but no Max categories.
+  await run("reports.select", { blockId: "stacked" });
+  await waitFor(() =>
+    expect((within(panel).getByLabelText("Max categories") as HTMLInputElement).disabled).toBe(
+      true,
+    ),
+  );
+  expect((within(panel).getByLabelText("Max categories") as HTMLInputElement).placeholder).toBe(
+    "Unavailable",
   );
 
   await run("reports.select", { blockId: "scatter" });

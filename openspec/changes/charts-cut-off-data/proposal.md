@@ -26,6 +26,7 @@ None.
 - `reports`: chart display limits, Max rows semantics for category charts, removal of Max rows from other chart templates, behaviour when the server cuts a chart's result, "Other" marks not drillable.
 - `report-export`: chart exports carry "Other" rows; the hidden-categories scenario changes.
 - `report-alerts`: "Other" rows are not checked and make a chart's result incomplete.
+- `report-delivery`: delivered chart rows keep "Other" rows and folding is not incomplete data.
 
 ## Impact
 

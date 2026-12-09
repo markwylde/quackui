@@ -598,3 +598,38 @@ test("a KPI prints as its tile, with value, target and change (kpi-tiles)", () =
   expect(container.querySelector("[data-kpi-target]")?.textContent).toContain("55.0% of target");
   expect(container.querySelector("[data-kpi-change]")?.textContent).toContain("+10 (+10.0%)");
 });
+
+test("a shared or embedded chart names its folded rows Other, never (empty)", async () => {
+  const { payloadOf } = await import("./pages/SharePage");
+  const def = definition([
+    {
+      id: "c",
+      type: "chart",
+      chart: "column",
+      title: "By category",
+      category: "d:cat",
+      measures: ["m:qty"],
+      layout: { x: 0, y: 0, w: 600, h: 300 },
+    },
+  ]);
+  const main: QueryResult = {
+    ...resultOf(
+      [col("d:cat", "Category", "dimension"), col("m:qty", "Quantity", "measure", "number")],
+      [
+        ["Toys", 5],
+        [null, 9],
+      ],
+    ),
+    folds: [{ field: "d:cat", rows: [{ row: 1, values: 4 }] }],
+  };
+  const view = {
+    ...payload(def, { c: { status: "ok", results: { main } } }),
+    rowScope: "unrestricted",
+    columnsMasked: false,
+  };
+  const { container } = render(<PrintLayout payload={payloadOf(view as never)} />);
+  const heads = [...container.querySelectorAll("th[scope='row']")].map((th) => th.textContent);
+  expect(heads).toEqual(["Toys", "Other (4 categories)"]);
+  expect(container.textContent).toContain("Other combines 4 more categories.");
+  expect(container.textContent).not.toContain("(empty)");
+});

@@ -9,7 +9,7 @@
 ## 2. Folding SQL
 
 - [x] 2.1 Render folded queries in `packages/query/src/sql.ts` per design D2 (`fullrows`, `top_k`, `left_k`, folded passes in every `renderPass` branch, `fk` key union, analytic windows partitioned by `o_k`, order, trailing count columns) and expose fold columns in `Compiled`; verify with SQL unit tests
-- [x] 2.2 Strip fold columns into `QueryResult.folds` in `apps/api/src/query/service.ts` and pass `folds` through share results (`apps/api/src/share/view.ts`); verify with API integration tests over sample data: top N plus Other sums to the unfolded total, distinct count in Other matches a filtered query, two fact tables, semi-additive measure, empty value inside and outside the first N, two folds keeping category order, fold per partition, measure filters before folding, percent of total, fewer values than N, row cap with folds, SQL preview, invalid folds answer 400
+- [x] 2.2 Strip fold columns into `QueryResult.folds` in `apps/api/src/query/service.ts` and pass `folds` through share results (`apps/api/src/share/view.ts`); verify with engine tests over sample data in `packages/query/test/folds.test.ts` and API tests in `apps/api/test/query.test.ts`, together covering: top N plus Other sums to the unfolded total, distinct count in Other matches a filtered query, two fact tables, semi-additive measure, empty value inside and outside the first N, two folds keeping category order, fold per partition, measure filters before folding, percent of total, fewer values than N, row cap with folds, SQL preview, invalid folds answer 400
 
 ## 3. Report layer
 

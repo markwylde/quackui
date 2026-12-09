@@ -14,7 +14,7 @@ import {
   valueLabel,
 } from "@quackui/report";
 import type { ChartBlock, ChartJson, QueryResult, ResultValue } from "@quackui/shared";
-import { OTHER_NEUTRAL } from "./chartPalette";
+import { type ChartSurface, otherColor } from "./chartPalette";
 import type { TemplatePlot } from "./templateOptions";
 
 const LIMIT = 2_000;
@@ -35,7 +35,12 @@ function pointIds(block: ChartBlock, result: QueryResult) {
   return { x, y, size, split };
 }
 
-export function categoricalTemplate(block: ChartBlock, result: QueryResult): TemplatePlot {
+export function categoricalTemplate(
+  block: ChartBlock,
+  result: QueryResult,
+  surface: ChartSurface = "light",
+): TemplatePlot {
+  const neutral = otherColor(surface);
   const radial = block.chart === "doughnut" || block.chart === "funnel";
   const horizontal = block.chart === "stackedBar";
   const stack =
@@ -124,7 +129,7 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
           id: category.other ? OTHER_KEY : resultKey(category.value),
           name: category.label,
           value,
-          ...(category.other ? { itemStyle: { color: OTHER_NEUTRAL } } : {}),
+          ...(category.other ? { itemStyle: { color: neutral } } : {}),
         },
       ];
     });
@@ -164,12 +169,12 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
       ...(area ? { areaStyle: {} } : {}),
       ...(mixed && index > 0 ? { yAxisIndex: 1 } : {}),
       ...(type === "pictorialBar" ? { symbol: "roundRect" } : {}),
-      ...(series.other ? { itemStyle: { color: OTHER_NEUTRAL } } : {}),
+      ...(series.other ? { itemStyle: { color: neutral } } : {}),
       // A lone series' "Other" category is neutral, never the series colour.
       data: indexes.map((index): ChartJson => {
         const value = series.points[index]?.value ?? null;
         return lone && shaped.categories[index]?.other && value !== null
-          ? { value, itemStyle: { color: OTHER_NEUTRAL } }
+          ? { value, itemStyle: { color: neutral } }
           : value;
       }),
     };

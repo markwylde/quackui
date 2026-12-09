@@ -17,7 +17,7 @@ import type {
   QueryResult,
   ResultValue,
 } from "@quackui/shared";
-import { OTHER_NEUTRAL } from "./chartPalette";
+import { type ChartSurface, otherColor } from "./chartPalette";
 import type { TemplatePlot } from "./templateOptions";
 
 const LIMIT = 2_000;
@@ -194,7 +194,11 @@ export function riverTemplate(block: ChartBlock, result: QueryResult): TemplateP
   };
 }
 
-export function rangeTemplate(block: ChartBlock, result: QueryResult): TemplatePlot {
+export function rangeTemplate(
+  block: ChartBlock,
+  result: QueryResult,
+  surface: ChartSurface = "light",
+): TemplatePlot {
   const columns = [
     chartColumn(block, result, "category"),
     chartColumn(block, result, "low"),
@@ -219,7 +223,7 @@ export function rangeTemplate(block: ChartBlock, result: QueryResult): TemplateP
     }
     const value = [labels.length, from, to];
     // "Other" is neutral, and only noted when it is drawn.
-    data.push(folded ? { value, itemStyle: { color: OTHER_NEUTRAL } } : value);
+    data.push(folded ? { value, itemStyle: { color: otherColor(surface) } } : value);
     if (folded) combined = Math.max(combined, other.get(index) ?? 0);
     labels.push(folded ? OTHER_LABEL : valueLabel(category ?? null));
     rows.push(index);

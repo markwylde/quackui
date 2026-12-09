@@ -685,7 +685,11 @@ export function resolve(
     folded.add(f.field);
   }
   if (spec.folds && spec.limitSet)
-    add("fold_limit", "A query that folds values into Other can't also set a limit");
+    add(
+      "fold_limit",
+      "A query that folds values into Other can't also set a limit",
+      spec.folds[0]?.field,
+    );
   if (spec.folds && spec.detail)
     add("not_in_detail", "Detail rows can't be folded into Other", spec.folds[0]?.field);
 

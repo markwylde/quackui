@@ -12,14 +12,17 @@ import type { ComponentProps } from "react";
 import { BlockResultView } from "./components/report/BlockView";
 import { Chart } from "./components/report/charts/Chart";
 import { categoricalTemplate } from "./components/report/charts/cartesianTemplates";
-import { OTHER_NEUTRAL } from "./components/report/charts/chartPalette";
+import { otherColor } from "./components/report/charts/chartPalette";
 import * as plotModule from "./components/report/charts/EChartsPlot";
+import { legacyOption } from "./components/report/charts/legacyOptions";
 import { rangeTemplate } from "./components/report/charts/specialTemplates";
 import { rowTooltipText, TemplateChart } from "./components/report/charts/TemplateChart";
 import {
   styleTemplateSeries,
   templatePaletteIdentities,
 } from "./components/report/charts/templatePalette";
+
+const OTHER_NEUTRAL = otherColor("light");
 
 // The plot as it is, with its click handler kept: jsdom draws no marks to click.
 type PlotProps = ComponentProps<typeof plotModule.default>;
@@ -277,6 +280,76 @@ describe("marks", () => {
     await clickMark(id, 0);
     expect(hits).toEqual(["Toys"]);
   });
+});
+
+test("a drill-through opens nothing from an Other mark, legacy or template", async () => {
+  const folded = result(
+    [
+      ["Toys", 15],
+      [null, 40],
+    ],
+    { folds: [{ field: "d:cat", rows: [{ row: 1, values: 7 }] }] },
+  );
+  const opened: unknown[] = [];
+  const onMark = (point: unknown) => void opened.push(point);
+  const legacyView = render(
+    <Chart type="column" data={chartData(block, folded)} title="T" onMark={onMark} />,
+  );
+  const series = chartModelSeriesId("m:qty");
+  await clickMark(series, 1);
+  expect(opened).toEqual([]);
+  await clickMark(series, 0);
+  expect(opened).toHaveLength(1);
+  legacyView.unmount();
+  click = undefined;
+  opened.length = 0;
+  const doughnut = ChartBlockSchema.parse({
+    tabId: "tab1",
+    layout: L,
+    id: "d",
+    type: "chart",
+    chart: "doughnut",
+    bindings: {
+      category: [{ id: "slice", field: "d:cat" }],
+      values: [{ id: "size", field: "m:qty" }],
+    },
+  });
+  render(<TemplateChart block={doughnut} result={folded} title="T" onMark={onMark} />);
+  await clickMark(chartModelSeriesId("size"), 1);
+  expect(opened).toEqual([]);
+  await clickMark(chartModelSeriesId("size"), 0);
+  expect(opened).toHaveLength(1);
+});
+
+test("a scatter the server cut says there's too much data", () => {
+  const scatter = ChartBlockSchema.parse({
+    tabId: "tab1",
+    layout: L,
+    id: "p",
+    type: "chart",
+    chart: "scatter",
+    bindings: {
+      x: [{ id: "x", field: "m:qty" }],
+      y: [{ id: "y", field: "m:qty" }],
+      pointId: [{ id: "p", field: "d:cat" }],
+    },
+  });
+  const cut = result([["Toys", 15]], { truncated: true });
+  const view = render(
+    <BlockResultView block={scatter} title="T" results={{ main: cut }} label={label} />,
+  );
+  expect(screen.getByText(/Too much data to draw this chart/)).toBeTruthy();
+  expect(screen.queryByText(/Data incomplete/)).toBeNull();
+  view.unmount();
+  render(
+    <BlockResultView
+      block={scatter}
+      title="T"
+      results={{ main: { ...cut, truncated: false } }}
+      label={label}
+    />,
+  );
+  expect(screen.queryByText(/Too much data/)).toBeNull();
 });
 
 describe("sectioned charts", () => {
@@ -568,5 +641,92 @@ describe("category templates", () => {
     const axis = plot.defaults?.xAxis as { data: string[] };
     expect(axis.data.slice(0, 2)).toEqual(["2024-01-01", "2024-02-01"]);
     expect(axis.data.slice(2)).toEqual(["(empty)", "Other"]);
+  });
+});
+
+describe("legacy options", () => {
+  const legacy = (chart: string, extra: object = {}) =>
+    ChartBlockSchema.parse({
+      tabId: "tab1",
+      layout: L,
+      id: "l",
+      type: "chart",
+      chart,
+      category: "d:cat",
+      measures: ["m:qty"],
+      ...extra,
+    });
+
+  test("a pie keeps (empty) and Other apart, and Other is neutral on each surface", () => {
+    const pie = legacy("pie");
+    const data = chartData(
+      pie,
+      result(
+        [
+          ["Toys", 5],
+          [null, 2],
+          [null, 9],
+        ],
+        { folds: [{ field: "d:cat", rows: [{ row: 2, values: 4 }] }] },
+      ),
+    );
+    for (const surface of ["light", "dark"] as const) {
+      const option = legacyOption("pie", data, false, undefined, surface);
+      const slices =
+        (
+          option.series as { data: { id: string; name: string; itemStyle: { color: string } }[] }[]
+        )[0]?.data ?? [];
+      expect(slices.map((s) => [s.id, s.name])).toEqual([
+        ['"Toys"', "Toys"],
+        ["null", "(empty)"],
+        [OTHER_KEY, "Other"],
+      ]);
+      expect(new Set(slices.map((s) => s.id)).size).toBe(3);
+      expect(slices[2]?.itemStyle.color).toBe(otherColor(surface));
+      expect(slices[1]?.itemStyle.color).not.toBe(otherColor(surface));
+    }
+  });
+
+  test("a bar's Other category, alone, and its Other series are neutral", () => {
+    const lone = chartData(
+      legacy("bar"),
+      result(
+        [
+          ["Toys", 5],
+          [null, 9],
+        ],
+        { folds: [{ field: "d:cat", rows: [{ row: 1, values: 4 }] }] },
+      ),
+    );
+    const one = legacyOption("bar", lone, false, undefined, "dark");
+    expect((one.series as { data: unknown[] }[])[0]?.data).toEqual([
+      5,
+      { value: 9, itemStyle: { color: otherColor("dark") } },
+    ]);
+    const split = chartData(
+      legacy("bar", { category: "d:year", series: "d:cat" }),
+      result(
+        [
+          [2024, "Toys", 5],
+          [2024, null, 9],
+        ],
+        { folds: [{ field: "d:cat", rows: [{ row: 1, values: 4 }] }] },
+        [
+          ["d:year", "dimension", "number"],
+          ["d:cat", "dimension", "text"],
+          ["m:qty", "measure"],
+        ],
+      ),
+    );
+    const many = legacyOption("bar", split, false);
+    const series = many.series as { id: string; itemStyle?: { color: string }; data: unknown[] }[];
+    expect(series.map((s) => s.id)).toEqual([
+      chartModelSeriesId('"Toys"'),
+      chartModelSeriesId(OTHER_KEY),
+    ]);
+    expect(series[1]?.itemStyle?.color).toBe(otherColor("light"));
+    expect(series[0]?.itemStyle?.color).not.toBe(otherColor("light"));
+    // With several series a category keeps each series' colour.
+    expect(series[0]?.data).toEqual([5]);
   });
 });
