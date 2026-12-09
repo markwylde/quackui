@@ -1,4 +1,5 @@
 import {
+  Activity,
   AppWindow,
   ArrowLeft,
   Boxes,
@@ -51,6 +52,7 @@ export function fileItems(role: "admin" | "editor" | "viewer"): Item[][] {
             { page: "shareLinks" as const, label: "Share links", icon: Link2 },
             { page: "embedding" as const, label: "Embedding", icon: AppWindow },
             { page: "audit" as const, label: "Audit log", icon: ScrollText },
+            { page: "usage" as const, label: "Usage", icon: Activity },
           ]
         : []),
       { page: "account", label: "Account", icon: UserRound },

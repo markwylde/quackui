@@ -20,10 +20,10 @@
 
 ## 4. Web
 
-- [ ] 4.1 Add the usage API methods and query keys; post a view once per tab when first shown (active, workspace visible, loaded, not forbidden), ignoring failures; verify with component tests for opening, switching back, background restored tabs and the not-authorised Editing address
-- [ ] 4.2 Add optional column sorting to `DataGrid` (header buttons, `aria-sort`); verify with a component test
-- [ ] 4.3 Add File › Usage at `/admin/usage` (route, File menu, FileView), with window, Reports/Models switch, search, sort, Unused badge and filter, address state, recording-since notice and open on double-click/Enter; verify with component tests and update the admin menu list in `app.test.tsx` and `routes.test.ts`, including non-admin direct access
-- [ ] 4.4 Add `usage.reports` and `usage.models` browser commands, the `usage` admin guard in `workspace.openFile`, and coverage JSON entries; verify `coverage.test.ts` and a command test for an editor's permission error
+- [x] 4.1 Add the usage API methods and query keys; post a view once per tab when first shown (active, workspace visible, loaded, not forbidden), ignoring failures; verify with component tests for opening, switching back, background restored tabs and the not-authorised Editing address
+- [x] 4.2 Add optional column sorting to `DataGrid` (header buttons, `aria-sort`); verify with a component test
+- [x] 4.3 Add File › Usage at `/admin/usage` (route, File menu, FileView), with window, Reports/Models switch, search, sort, Unused badge and filter, address state, recording-since notice and open on double-click/Enter; verify with component tests and update the admin menu list in `app.test.tsx` and `routes.test.ts`, including non-admin direct access
+- [x] 4.4 Add `usage.reports` and `usage.models` browser commands, the `usage` admin guard in `workspace.openFile`, and coverage JSON entries; verify `coverage.test.ts` and a command test for an editor's permission error
 - [ ] 4.5 Extend e2e coverage for the Usage page and capture light and dark screenshots; verify `scripts/e2e.sh` passes
 
 ## 5. Integration check

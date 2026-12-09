@@ -138,6 +138,20 @@ export function readAnswers(
   return { answers, ignored };
 }
 
+/**
+ * Counts one view of the report the first time its tab is shown with the report on screen
+ * (report-usage-statistics): not for tabs restored in the background, not again on switching
+ * back. A count that fails is of no concern to the reader.
+ */
+function useCountView(reportId: string, shown: boolean) {
+  const counted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!shown || counted.current === reportId) return;
+    counted.current = reportId;
+    api.recordView(reportId).catch(() => {});
+  }, [reportId, shown]);
+}
+
 /** A report: Reading lays out the saved page; Editing is the canvas. Both keep runs and schedules below. */
 export function ReportDocument() {
   const doc = useDoc();
@@ -202,6 +216,7 @@ export function ReportDocument() {
   // Editing a report the user can only view: the address works, the editor doesn't open.
   const forbidden = doc.mode === "edit" && !!report.data && !canEdit;
   useDocumentReady(!!report.data && !!model.data, error ?? (forbidden ? CANT_EDIT : null));
+  useCountView(doc.ref, doc.active && !!report.data && !!model.data && !error && !forbidden);
   if (error)
     return <DocError error={error} what="report" onClose={() => void shell.closeDoc(doc.id)} />;
   if (forbidden)

@@ -21,6 +21,7 @@ export type FilePage =
   | "shareLinks"
   | "embedding"
   | "audit"
+  | "usage"
   | "account";
 
 export type Route =
@@ -43,6 +44,7 @@ export const FILE_PATH: Record<FilePage, string> = {
   shareLinks: "/admin/share-links",
   embedding: "/admin/embedding",
   audit: "/admin/audit",
+  usage: "/admin/usage",
   account: "/account",
 };
 
@@ -55,6 +57,7 @@ const FILE_MIN_ROLE: Partial<Record<FilePage, Role>> = {
   shareLinks: "admin",
   embedding: "admin",
   audit: "admin",
+  usage: "admin",
 };
 
 /** Who may switch a document of this kind to Editing. */

@@ -256,5 +256,6 @@
     "audit.setRetention",
     "workspace.filterList"
   ],
+  "File / Usage": ["usage.reports", "usage.models", "workspace.openFile", "workspace.filterList"],
   "Run delivery": ["runs.send", "runs.deliveries", "runs.retryDelivery"]
 }

@@ -14,6 +14,7 @@ import { ReportsPage } from "@/file/ReportsPage";
 import { RunsPage } from "@/file/RunsPage";
 import { ShareLinksPage } from "@/file/ShareLinksPage";
 import { SourcesPage } from "@/file/SourcesPage";
+import { UsagePage } from "@/file/UsagePage";
 import { UsersPage } from "@/file/UsersPage";
 import { useShell } from "./context";
 import { FileMenu } from "./FileMenu";
@@ -33,6 +34,7 @@ const PAGES: Record<FilePage, () => ReactNode> = {
   shareLinks: () => <ShareLinksPage />,
   embedding: () => <EmbeddingPage />,
   audit: () => <AuditPage />,
+  usage: () => <UsagePage />,
   account: () => <AccountPage />,
 };
 
