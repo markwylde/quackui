@@ -60,8 +60,6 @@ function sortValue(r: Row, key: string): number | string {
   switch (key) {
     case "name":
       return r.name.toLocaleLowerCase();
-    case "folder":
-      return (r.folder ?? "").toLocaleLowerCase();
     case "model":
       return "modelName" in r ? r.modelName.toLocaleLowerCase() : "";
     case "views":
@@ -91,7 +89,10 @@ export function sortRows<T extends Row>(rows: T[], sort: GridSort): T[] {
 
 const DEFAULT_SORT: GridSort = { key: "lastUsed", dir: "asc" };
 const fromDay = (day: string) =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { dateStyle: "medium" });
+  new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  });
 
 /** File › Usage (admins): which reports and models are used, how often and when last. */
 export function UsagePage() {
@@ -102,6 +103,12 @@ export function UsagePage() {
   const unusedOnly = params.get("unused") === "1";
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<GridSort>(DEFAULT_SORT);
+  // Each list has its own columns: a new list starts in the default order, however it changed.
+  const [sortedList, setSortedList] = useState(list);
+  if (sortedList !== list) {
+    setSortedList(list);
+    setSort(DEFAULT_SORT);
+  }
 
   const reports = useQuery({
     queryKey: usageKey("reports", days),
@@ -296,10 +303,7 @@ export function UsagePage() {
                 size="sm"
                 variant={list === l ? "primary" : "outline"}
                 aria-pressed={list === l}
-                onClick={() => {
-                  set("list", l === "reports" ? "" : l);
-                  setSort(DEFAULT_SORT);
-                }}
+                onClick={() => set("list", l === "reports" ? "" : l)}
               >
                 {l === "reports" ? "Reports" : "Models"}
               </Button>
@@ -393,7 +397,9 @@ function UsagePreview({
       <PreviewHeader
         title={row.name}
         badge={row.unused ? { label: "Unused", tone: "amber" } : undefined}
-        meta={list === "reports" ? `${r.modelName} · ${row.folder ?? ""}` : undefined}
+        meta={
+          list === "reports" ? [r.modelName, row.folder].filter(Boolean).join(" · ") : undefined
+        }
       />
       <PreviewActions>
         <Button size="sm" onClick={onOpen}>

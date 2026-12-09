@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -463,6 +463,16 @@ describe.skipIf(!hasDb)("embedding", () => {
     expect((await view(a.id, token(a, { iat: now() - 500, exp: now() - 120 }))).status).toBe(401);
     expect(await views()).toBe(before);
     expect((await view(a.id, token(a))).status).toBe(200);
+    expect(await views()).toBe(before + 1);
+    // A count that can't be stored doesn't stop the embed.
+    const spy = spyOn(app.runs.usage as Any, "write").mockImplementation(() =>
+      Promise.reject(new Error("database down")),
+    );
+    try {
+      expect((await view(a.id, token(a))).status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
     expect(await views()).toBe(before + 1);
   });
 

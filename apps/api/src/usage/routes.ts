@@ -16,10 +16,9 @@ const iso = (d: Date | string | null): string | null =>
   d === null ? null : new Date(d).toISOString();
 
 function windowOf(ctx: Ctx): UsageWindow {
-  const params = Object.fromEntries(
-    [...new URL(ctx.req.url).searchParams].filter(([, v]) => v !== ""),
-  );
-  const parsed = UsageQuerySchema.safeParse(params);
+  // Only the window matters; other parameters (a cache-buster, say) are ignored.
+  const days = new URL(ctx.req.url).searchParams.get("days");
+  const parsed = UsageQuerySchema.safeParse(days ? { days } : {});
   if (!parsed.success) throw errors.badRequest("Bad usage window", parsed.error.issues);
   return parsed.data.days;
 }
@@ -29,7 +28,7 @@ async function bounds(sql: SQL, days: UsageWindow) {
   const [b]: { from: string; since: Date }[] = await sql`
     SELECT ((now() AT TIME ZONE 'UTC')::date - ${days - 1}::int)::text AS from,
       (SELECT recording_since FROM usage_settings) AS since`;
-  if (!b) throw new Error("usage_settings is empty");
+  if (!b?.since) throw new Error("usage_settings is empty");
   return { days, from: b.from, recordingSince: iso(b.since) as string };
 }
 

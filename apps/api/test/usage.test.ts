@@ -268,6 +268,23 @@ describe.skipIf(!hasDb)("usage statistics", () => {
       expect(await queries()).toBe(before + 2);
     });
 
+    test("queries asked with an API token count too", async () => {
+      const before = await queries();
+      const t = await readJson(
+        await app.req("/api/tokens", {
+          json: { name: "reader", expiresInDays: 1, scopes: ["data:read"] },
+          cookie: viewer,
+        }),
+      );
+      const r = await fetch(`${app.base}/api/models/${modelId}/query`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${t.secret}`, "content-type": "application/json" },
+        body: JSON.stringify({ spec }),
+      });
+      expect(r.status).toBe(200);
+      expect(await queries()).toBe(before + 1);
+    });
+
     test("a model the caller can't use counts nothing", async () => {
       const before = await queries();
       await app.req(`/api/models/${modelId}/grants`, {
@@ -379,6 +396,31 @@ describe.skipIf(!hasDb)("usage statistics", () => {
         (x: Any) => x.id === model,
       );
       expect(idle).toMatchObject({ views: 0, runs: 0, queries: 0, unused: true });
+    });
+
+    test("last-used times never move back; a model's last use is its latest", async () => {
+      const model = await newModel("Latest");
+      const r = await app.req("/api/reports", {
+        json: { name: "Latest report", modelId: model, folderId: team, definition: definition() },
+        cookie: editor,
+      });
+      const id = (await readJson(r)).report.id as string;
+      await app.sql`INSERT INTO report_usage (report_id, last_viewed_at)
+        VALUES (${id}, now() + interval '1 hour')`;
+      await app.sql`INSERT INTO model_usage (model_id, last_queried_at)
+        VALUES (${model}, now() - interval '7 days')`;
+      await views(id, viewer);
+      await usage().flush();
+      const [u] = await app.sql`SELECT last_viewed_at > now() AS future FROM report_usage
+        WHERE report_id = ${id}`;
+      expect(u.future).toBe(true);
+      const res = await readJson(await get("/api/usage/models?days=7", app.admin));
+      const m = res.models.find((x: Any) => x.id === model);
+      expect(Date.parse(m.lastUsedAt)).toBeGreaterThan(Date.now());
+    });
+
+    test("other query parameters are ignored", async () => {
+      expect((await get("/api/usage/reports?days=7&_=123", app.admin)).status).toBe(200);
     });
 
     test("reports in private folders and their subfolders are listed for admins", async () => {

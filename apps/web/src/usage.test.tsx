@@ -216,6 +216,28 @@ describe("File › Usage", () => {
     await waitFor(() => expect(viewPosts(calls)).toHaveLength(1));
   });
 
+  test("headers toggle direction; Enter on a model opens it", async () => {
+    const user = userEvent.setup();
+    const calls = api(admin);
+    const { router } = renderApp("/admin/usage?list=models");
+    await waitFor(() => expect(names()).toEqual(["Retail"]));
+    await user.click(screen.getByRole("button", { name: "Queries" }));
+    await user.click(screen.getByRole("button", { name: "Queries" }));
+    expect(screen.getByRole("columnheader", { name: "Queries" }).getAttribute("aria-sort")).toBe(
+      "ascending",
+    );
+    const row = within(grid()).getByText("Retail").closest("tr") as HTMLElement;
+    fireEvent.keyDown(row, { key: "Enter" });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/models/${MODEL}`));
+    expect(viewPosts(calls)).toHaveLength(0);
+  });
+
+  test("viewers are not authorised by address", async () => {
+    api(viewer);
+    renderApp("/admin/usage");
+    expect(await screen.findByText("You're not authorised to view this page")).toBeTruthy();
+  });
+
   test("not for editors: no menu entry, not authorised by address, commands refused", async () => {
     api(editor);
     renderApp("/admin/usage");
@@ -225,8 +247,8 @@ describe("File › Usage", () => {
       (a) => a.textContent,
     );
     expect(links).not.toContain("Usage");
-    const r = await invoke("usage.reports", {});
-    expect(r).toMatchObject({ ok: false });
+    expect(await invoke("usage.reports", {})).toMatchObject({ ok: false });
+    expect(await invoke("usage.models", {})).toMatchObject({ ok: false });
     const o = await invoke("workspace.openFile", { page: "usage" });
     expect(o).toMatchObject({ ok: false });
   });
@@ -272,6 +294,24 @@ describe("counting views", () => {
     expect(viewPosts(calls)).toHaveLength(0);
     await act(() => router.navigate(`/reports/${REPORT}`));
     await waitFor(() => expect(viewPosts(calls)).toHaveLength(1));
+  });
+
+  test("opening another document past a restored tab doesn't count the restored one", async () => {
+    let calls = api(viewer);
+    renderApp(`/reports/${REPORT}`);
+    await waitFor(() => expect(viewPosts(calls)).toHaveLength(1));
+    cleanup();
+    calls = api(viewer);
+    const { router } = renderApp("/home", { keepWorkspace: true });
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "GET" && c.path === `/api/reports/${REPORT}`)).toBe(
+        true,
+      ),
+    );
+    await act(() => router.navigate(`/models/${MODEL}`));
+    await screen.findAllByText("Retail");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(viewPosts(calls)).toHaveLength(0);
   });
 
   test("an Editing address the user can't use counts nothing", async () => {
