@@ -47,7 +47,7 @@ Model field labels are excluded: resolving them needs each model's version, and 
 - Mutations invalidate `REPORTS_KEY` (prefix also covers search/folder keys) and `reportKey(id)`.
 
 ### Browser commands
-`workspace.filterList` gains `favourites` and `tag`; File › Reports includes them in `filters` so other lists reject them via the existing key check. The binding gains an optional `settled(): Promise<void>` that `filterList` awaits after `setFilters`; File › Reports implements it by awaiting the search query for the new `q` (skipping the debounce for command-driven changes), so `listState` right after reads the search results. `reports.list` accepts `q` (uses `searchReports`). `reports.setFavourite { reportId, favourite }` → `{ reportId, favourite }`; `reports.setTags { reportId, tags }` → `{ reportId, tags }`; editor-gated like `reports.move`; both invalidate list and report keys. Add both to the coverage manifest and help.
+`workspace.filterList` gains `favourites` and `tag`; File › Reports includes them in `filters` so other lists reject them via the existing key check. The binding gains optional `loading` and `error`: after `setFilters` (which skips the debounce for command-driven changes), `filterList` waits until `loading` is false (any fetch of the list's rows, refetches included; 15 s timeout) and fails with `list_failed` when `error` is set, so `listState` right after reads the search results. `reports.list` accepts `q` (uses `searchReports`). `reports.setFavourite { reportId, favourite }` → `{ reportId, favourite }`; `reports.setTags { reportId, tags }` → `{ reportId, tags }`; editor-gated like `reports.move`; both invalidate list and report keys. Add both to the coverage manifest and help.
 
 ## Risks / Trade-offs
 

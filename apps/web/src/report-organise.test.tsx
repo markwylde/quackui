@@ -315,6 +315,27 @@ describe("File › Reports favourites, tags and search", () => {
     expect(calls.find((c) => c.path.endsWith("/tags"))?.body).toEqual({ tags: ["Ops"] });
   });
 
+  test("commands surface the API's refusal and a failed search", async () => {
+    setup(editor, reports, {
+      "GET /api/reports": ({ search }) =>
+        search?.includes("q=")
+          ? { status: 500, body: { error: { code: "error", message: "Search is down" } } }
+          : { body: { reports } },
+      [`PUT /api/reports/${id(1)}/tags`]: () => ({
+        status: 403,
+        body: { error: { code: "forbidden", message: "You can only view this report" } },
+      }),
+    });
+    renderApp("/reports");
+    await screen.findByRole("row", { name: "Churn" });
+    expect(
+      await browserCommands.facade.invoke("reports.setTags", { reportId: id(1), tags: ["X"] }),
+    ).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(
+      await browserCommands.facade.invoke("workspace.filterList", { query: "churn" }),
+    ).toMatchObject({ ok: false, error: { code: "list_failed" } });
+  });
+
   test("other lists refuse the new filters", async () => {
     setup(admin, reports);
     renderApp("/runs");
