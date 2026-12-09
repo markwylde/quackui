@@ -712,6 +712,97 @@ describe.skipIf(!hasDb)("query engine API", () => {
     expect(err.details.problems.map((p: { itemId: string }) => p.itemId)).toContain("m:nope");
   });
 
+  test("folded queries: Other rows, fold metadata, own cache entries and refusals", async () => {
+    await app.sql`DELETE FROM query_cache`;
+    const product = D("dim_product", "product_name");
+    const spec = {
+      dimensions: [product],
+      measures: [salesQty],
+      sort: [{ field: salesQty, dir: "desc" }],
+    };
+    const all = (await readJson(await run(retailModel, { spec }))) as QueryResult;
+    expect(all.folds).toBeUndefined();
+    const fold = (count: number) =>
+      run(retailModel, { spec: { ...spec, folds: [{ field: product, count }] } });
+    const r = await fold(3);
+    expect(r.status).toBe(200);
+    const three = (await readJson(r)) as QueryResult;
+    expect(three.rows.slice(0, 3)).toEqual(all.rows.slice(0, 3));
+    expect(three.rows).toHaveLength(4);
+    expect(three.rows[3]?.[0]).toBeNull();
+    const rest = all.rows.slice(3).reduce((s, row) => s + Number(row[1]), 0);
+    expect(Number(three.rows[3]?.[1])).toBe(rest);
+    expect(three.folds).toEqual([
+      { field: product, rows: [{ row: 3, values: all.rows.length - 3 }] },
+    ]);
+    expect(three.columns).toHaveLength(2);
+    // Folds are part of the cache key.
+    expect(((await readJson(await fold(3))) as QueryResult).cached).toBe(true);
+    const five = (await readJson(await fold(5))) as QueryResult;
+    expect(five.cached).toBe(false);
+    expect(five.rows).toHaveLength(6);
+    // Nothing to fold: the list is there, with no rows.
+    const many = (await readJson(await fold(1000))) as QueryResult;
+    expect(many.rows).toEqual(all.rows);
+    expect(many.folds).toEqual([{ field: product, rows: [] }]);
+    // Preview shows the folded SQL.
+    const preview = await app.req(`/api/models/${retailModel}/query/sql`, {
+      json: { spec: { ...spec, folds: [{ field: product, count: 3 }] } },
+      cookie: viewer,
+    });
+    expect((await readJson(preview)).sql).toContain("fullrows AS (");
+
+    const refused = async (body: unknown) => {
+      const res = await run(retailModel, { spec: body });
+      expect(res.status).toBe(400);
+      return (await readJson(res)).error;
+    };
+    const onMeasure = await refused({ ...spec, folds: [{ field: salesQty, count: 3 }] });
+    expect(onMeasure.code).toBe("invalid_query");
+    expect(onMeasure.details.problems.map((p: { itemId: string }) => p.itemId)).toEqual([salesQty]);
+    const onPartition = await refused({
+      ...spec,
+      partition: category,
+      folds: [{ field: category, count: 3 }],
+    });
+    expect(onPartition.code).toBe("invalid_query");
+    expect(onPartition.details.problems[0].itemId).toBe(category);
+    expect((await refused({ ...spec, limit: 5, folds: [{ field: product, count: 3 }] })).code).toBe(
+      "invalid_query",
+    );
+    const three3 = [product, category, year].map((field) => ({ field, count: 2 }));
+    expect(
+      (await refused({ ...spec, dimensions: [product, category, year], folds: three3 })).code,
+    ).toBe("bad_request");
+    expect((await refused({ ...spec, folds: [{ field: product, count: 0 }] })).code).toBe(
+      "bad_request",
+    );
+  });
+
+  test("a folded query cut by the row cap: truncated, Other indexes only of returned rows", async () => {
+    const product = D("dim_product", "product_name");
+    const store = D("dim_store", "store_name");
+    const spec = S({
+      dimensions: [product],
+      measures: [salesQty],
+      sort: [{ field: salesQty, dir: "desc" }],
+      partition: store,
+      folds: [{ field: product, count: 2 }],
+    });
+    const full = await service({ cacheTtlMs: 0 }).run(SYSTEM, retailModel, spec);
+    expect(full.truncated).toBe(false);
+    const otherRows = full.folds?.[0]?.rows ?? [];
+    // Each store: two named products and Other.
+    expect(otherRows.length).toBeGreaterThan(2);
+    const cap = (otherRows[1]?.row as number) + 2;
+    const cut = await service({ maxRows: cap, cacheTtlMs: 0 }).run(SYSTEM, retailModel, spec);
+    expect(cut.truncated).toBe(true);
+    expect(cut.rows).toHaveLength(cap);
+    expect(cut.rows).toEqual(full.rows.slice(0, cap));
+    expect(cut.folds?.[0]?.rows).toEqual(otherRows.filter((o) => o.row < cap));
+    expect(cut.folds?.[0]?.rows.every((o) => o.row < cut.rows.length)).toBe(true);
+  });
+
   test("preview returns SQL without running or caching", async () => {
     await app.sql`DELETE FROM query_cache`;
     const r = await app.req(`/api/models/${retailModel}/query/sql`, {

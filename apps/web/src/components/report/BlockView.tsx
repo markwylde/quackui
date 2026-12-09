@@ -4,6 +4,7 @@ import {
   chartData,
   crosstabFormatters,
   cutByMaxRows,
+  cutByServer,
   type DrillState,
   drillable,
   drillInto,
@@ -490,6 +491,12 @@ export const BlockResultView = memo(function BlockResultView({
       truncatedRows = main.truncated;
       incomplete = false;
     }
+  } else if (
+    effective.type === "chart" &&
+    (sectioned ? main.truncated : cutByServer(effective, main))
+  ) {
+    // A chart never draws a result the row cap cut: its marks would be a wrong answer.
+    body = <TooMuchData />;
   } else if (effective.type === "chart" && isLegacyChartType(effective.chart) && chart) {
     const category = effective.category as string;
     body = (
@@ -575,7 +582,7 @@ export const BlockResultView = memo(function BlockResultView({
       }}
     >
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
-      {incomplete && (
+      {incomplete && effective.type !== "chart" && (
         <p
           role="status"
           className="mx-3 mb-2 shrink-0 rounded-md bg-duck-50 px-2 py-1 text-xs text-duck-600"
@@ -605,3 +612,12 @@ export const BlockResultView = memo(function BlockResultView({
     </div>
   );
 });
+
+/** In place of a chart whose result the server's row cap cut. */
+export function TooMuchData() {
+  return (
+    <p role="status" className="m-auto max-w-xs px-3 py-8 text-center text-sm text-stone-500">
+      Too much data to draw this chart. Add filters to narrow it.
+    </p>
+  );
+}

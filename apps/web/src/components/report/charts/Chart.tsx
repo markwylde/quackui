@@ -1,7 +1,12 @@
 import {
   type ChartData,
+  categoryKey,
   chartModelSeriesId,
   chartPrimaryDataset,
+  isOtherRow,
+  OTHER_KEY,
+  otherNotes,
+  otherText,
   primaryChartDatasetId,
 } from "@quackui/report";
 import type { ResolveChartOptionsInput } from "@quackui/report/chart-options";
@@ -20,6 +25,7 @@ import { modelDatasetRow } from "./chartDatasetProvenance";
 import {
   type ChartSlotMemory,
   chartSlot,
+  otherColor,
   overrideChartColors,
   useChartPalette,
   useChartSlots,
@@ -121,6 +127,8 @@ export function Chart({
       if (field) parts?.selectMeasure?.(field);
       const row = data.categories[category];
       if (!row) return;
+      // "Other" stands for many values: nothing to drill into, through or filter by.
+      if (row.other || data.series[series]?.other) return;
       const split = bySeries ? (data.series[series]?.value ?? null) : undefined;
       const drillTo = drill?.can ? () => drill.onDrill(row.value, split) : undefined;
       if (onMark)
@@ -146,9 +154,15 @@ export function Chart({
   const identities = useMemo(
     () =>
       type === "pie"
-        ? data.categories.map((category) => JSON.stringify(category.value)).sort()
+        ? data.categories
+            .filter((category) => !category.other)
+            .map((category) => categoryKey(category))
+            .sort()
         : parts?.bySeries || bySeries
-          ? data.series.map((series) => series.key).sort()
+          ? data.series
+              .filter((series) => !series.other)
+              .map((series) => series.key)
+              .sort()
           : data.series.map((series) => series.key),
     [type, data, bySeries, parts?.bySeries],
   );
@@ -165,7 +179,7 @@ export function Chart({
     const numbers = data.series.flatMap((series) =>
       series.points.flatMap((point) => (point.value == null ? [] : [point.value])),
     );
-    const rowIds = data.categories.map((category) => JSON.stringify(category.value));
+    const rowIds = data.categories.map(categoryKey);
     const modelSeriesIds = series.flatMap((series) =>
       typeof series.id === "string" ? [series.id] : [],
     );
@@ -186,6 +200,7 @@ export function Chart({
     [resolution, option],
   );
   const colorFor = (id: string, index: number) => {
+    if (id === OTHER_KEY) return otherColor(surface);
     const slot = palette ? chartSlot(slots, id) : index;
     const colors = palette?.categorical ?? legacyPalette(surface);
     return colors[slot % colors.length] as string;
@@ -211,6 +226,7 @@ export function Chart({
       const category = result.columns.findIndex(({ id }) => id === resultRefs.category);
       const split = result.columns.findIndex(({ id }) => id === resultRefs.series);
       if (!row || category < 0) return;
+      if (isOtherRow(result, result.rows.indexOf(row))) return;
       const value = row[category] ?? null;
       const series = split >= 0 ? (row[split] ?? null) : undefined;
       const drillTo = drill?.can ? () => drill.onDrill(value, series) : undefined;
@@ -244,14 +260,18 @@ export function Chart({
       const category = data.categories[mark.category];
       const series = data.series[mark.series];
       const point = series?.points[mark.category];
+      const categoryLabel = category?.other
+        ? otherText(data.other.categories, "categories")
+        : category?.label;
+      const seriesLabel = series?.other ? otherText(data.other.series, "series") : series?.label;
       if (type === "pie") {
         const total = (series?.points ?? []).reduce(
           (sum, point) => sum + Math.max(0, point.value ?? 0),
           0,
         );
-        return `${category?.label}: ${point?.text} (${(((point?.value ?? 0) / total) * 100).toFixed(1)}%)`;
+        return `${categoryLabel}: ${point?.text} (${(((point?.value ?? 0) / total) * 100).toFixed(1)}%)`;
       }
-      return `${category?.label} · ${series?.label}: ${point?.text}`;
+      return `${categoryLabel} · ${seriesLabel}: ${point?.text}`;
     },
     [markFor, data, type],
   );
@@ -264,6 +284,7 @@ export function Chart({
     notes.push(`Showing ${data.categories.length} of ${data.totalCategories} categories.`);
   if (data.series.length < data.totalSeries)
     notes.push(`Showing ${data.series.length} of ${data.totalSeries} series.`);
+  notes.push(...otherNotes(data.other));
   if (data.dropped)
     notes.push(
       `${data.dropped} negative value${data.dropped === 1 ? "" : "s"} left out of the pie.`,
@@ -291,8 +312,8 @@ export function Chart({
           .filter((x) => x.v > 0)
           .map(({ c, i, v }) => ({
             label: c.label,
-            key: JSON.stringify(c.value),
-            color: colorFor(JSON.stringify(c.value), i),
+            key: categoryKey(c),
+            color: colorFor(categoryKey(c), i),
             extra: pieTotal > 0 ? `${((v / pieTotal) * 100).toFixed(1)}%` : undefined,
           }))
       : data.series.length > 1
@@ -375,16 +396,17 @@ export function Chart({
             <tr>
               <th>Category</th>
               {data.series.map((s) => (
-                <th key={s.key}>{s.label}</th>
+                <th key={s.key}>{s.other ? otherText(data.other.series, "series") : s.label}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {data.categories.map((c, i) => (
-              <tr key={JSON.stringify(c.value)}>
+              <tr key={categoryKey(c)}>
                 <th scope="row">
                   {drill?.can &&
                   !bySeries &&
+                  !c.other &&
                   (type !== "pie" || (data.series[0]?.points[i]?.value ?? 0) > 0) ? (
                     <button
                       type="button"
@@ -394,6 +416,8 @@ export function Chart({
                     >
                       {c.label}
                     </button>
+                  ) : c.other ? (
+                    otherText(data.other.categories, "categories")
                   ) : (
                     c.label
                   )}
@@ -404,6 +428,8 @@ export function Chart({
                     <td key={s.key} className="px-2 text-right">
                       {drill?.can &&
                       bySeries &&
+                      !c.other &&
+                      !s.other &&
                       point?.value !== null &&
                       point?.value !== undefined ? (
                         <button

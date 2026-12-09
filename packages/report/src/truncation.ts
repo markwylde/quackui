@@ -1,15 +1,18 @@
 import type { DataBlock, QueryResult } from "@quackui/shared";
 
-type Cut = Pick<QueryResult, "truncated" | "rows" | "limitedPartitions">;
+type Cut = Pick<QueryResult, "truncated" | "rows" | "limitedPartitions" | "folds">;
 
 /**
- * Whether the server's row limit cut a block's main result. A table or chart's own Max rows is its
- * query's limit, so stopping there is not a cut. A crosstab's Max rows applies to the grid, never
- * to the query. A partitioned (sectioned) query tells the two apart itself.
+ * Whether the server's row limit cut a block's main result. A table's own Max rows is its query's
+ * limit, so stopping there is not a cut. A crosstab's Max rows applies to the grid, never to the
+ * query. A partitioned (sectioned) query tells the two apart itself. A folded chart query has no
+ * limit, so any cut is the server's; a chart result without folds (a run stored before
+ * charts-cut-off-data) keeps the old test, so a top N stopped at its own Max rows still draws.
  */
 export function cutByServer(block: DataBlock, main: Cut): boolean {
   if (!main.truncated) return false;
   if (main.limitedPartitions) return true;
+  if (main.folds) return true;
   if (block.type === "crosstab" || block.type === "kpi") return true;
   return block.limit === undefined || main.rows.length !== block.limit;
 }

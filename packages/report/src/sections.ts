@@ -12,6 +12,7 @@ import {
 import { returnedRows } from "./alerts.ts";
 import { valueLabel } from "./chart.ts";
 import { blockFields } from "./fields.ts";
+import { remapFolds } from "./folds.ts";
 import { compareValues } from "./pivot.ts";
 
 /** The most sections a tab shows on screen and in a PDF. Data files include every one. */
@@ -72,28 +73,52 @@ function splitResult(
 ): (value: ResultValue) => QueryResult {
   const at = columnOf(result, field);
   const groups = new Map<string, ResultValue[][]>();
+  /** Each section's rows' indexes in the whole result, to carry "Other" rows over. */
+  const origins = new Map<string, number[]>();
   const without = (row: ResultValue[]) => row.filter((_, i) => i !== at);
   if (at >= 0)
-    for (const row of result.rows) {
+    result.rows.forEach((row, r) => {
       const key = sectionKey(valueAt(result, row, at));
       const list = groups.get(key) ?? [];
       list.push(keepColumn ? row : without(row));
       groups.set(key, list);
-    }
+      const from = origins.get(key) ?? [];
+      from.push(r);
+      origins.set(key, from);
+    });
   const columns = at < 0 || keepColumn ? result.columns : result.columns.filter((_, i) => i !== at);
   const limited = new Set(
     result.limitedPartitions?.map((v) => sectionKey(result.columns[at]?.masked ? MASK : v)),
   );
   return (value) => {
     const rows = groups.get(sectionKey(value)) ?? [];
+    const folds = remapFolds(result.folds, origins.get(sectionKey(value)) ?? []);
     return {
       ...result,
       columns,
       rows,
       rowCount: rows.length,
       limitedPartitions: limited.has(sectionKey(value)) ? [value] : [],
+      ...(folds ? { folds } : {}),
     };
   };
+}
+
+/**
+ * Whether the server's row cap may have cut a section of a block's whole result. A partitioned
+ * result is in section order (ascending, empty last), so the cap can only have shortened the
+ * section of its last row, or left sections out; the sections before it are whole.
+ */
+export function sectionCut(whole: QueryResult, field: string, value: ResultValue): boolean {
+  if (!whole.truncated) return false;
+  const at = columnOf(whole, field);
+  const last = whole.rows.at(-1);
+  if (at < 0 || !last) return true;
+  const key = sectionKey(value);
+  return (
+    key === sectionKey(valueAt(whole, last, at)) ||
+    !whole.rows.some((row) => sectionKey(valueAt(whole, row, at)) === key)
+  );
 }
 
 /** A sectioned block's results for one section value; every part is split the same way. */
@@ -114,7 +139,20 @@ export function sectionSplitter(
             : showsField(block, field);
     return [[part, splitResult(r, field, keep)] as const];
   });
-  return (value) => Object.fromEntries(parts.map(([part, split]) => [part, split(value)]));
+  // A chart draws only whole data: a section the cap couldn't have reached isn't cut.
+  const whole = block.type === "chart" ? results.main : undefined;
+  return (value) =>
+    Object.fromEntries(
+      parts.map(([part, split]) => {
+        const r = split(value);
+        return [
+          part,
+          part === "main" && whole?.truncated
+            ? { ...r, truncated: sectionCut(whole, field, value) }
+            : r,
+        ];
+      }),
+    );
 }
 
 export type TabSections = {

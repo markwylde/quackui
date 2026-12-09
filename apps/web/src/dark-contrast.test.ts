@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CHART_DARK, chartPalette } from "./components/report/charts/chartPalette";
+import { CHART_DARK, chartPalette, otherColor } from "./components/report/charts/chartPalette";
 import { legacyPalette, PALETTE } from "./components/report/charts/legacyOptions";
 import { contrast } from "./test/contrast";
 
@@ -115,6 +115,18 @@ describe("chart colours on the dark surface", () => {
       expect(contrast(color, surface)).toBeGreaterThanOrEqual(3);
       expect(contrast(ink, color)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  test("Other's neutral is 3:1 on each surface and no series colour", () => {
+    expect(contrast(otherColor("dark"), surface)).toBeGreaterThanOrEqual(3);
+    expect(contrast(otherColor("dark"), raised)).toBeGreaterThanOrEqual(3);
+    const light = (["harbour", "orchid", "terracotta"] as const).map(
+      (preset) => chartPalette(preset, "light")?.background ?? "#ffffff",
+    );
+    for (const ground of ["#ffffff", ...light])
+      expect(contrast(otherColor("light"), ground)).toBeGreaterThanOrEqual(3);
+    for (const colors of Object.values(palettes)) expect(colors).not.toContain(otherColor("dark"));
+    expect(PALETTE).not.toContain(otherColor("light"));
   });
 
   test("Legacy keeps its light colours, and in dark only replaces those below 4.5:1", () => {

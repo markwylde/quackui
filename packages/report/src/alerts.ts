@@ -21,6 +21,7 @@ import {
 import { valueLabel } from "./chart.ts";
 import { compareNumbers } from "./conditional.ts";
 import { blockFields, type FieldIndex, type MeasureKinds, reportFieldIndex } from "./fields.ts";
+import { foldIndex, labelOther } from "./folds.ts";
 import { sectionOf } from "./sections.ts";
 import { cutByMaxRows } from "./truncation.ts";
 
@@ -122,10 +123,7 @@ export function returnedRows(
   sectionField?: string,
 ): { rows: ResultValue[][]; incomplete: boolean } {
   if (block.type !== "crosstab" || block.limit === undefined)
-    return {
-      rows: main.rows,
-      incomplete: main.truncated || cutByMaxRows(block, main),
-    };
+    return { rows: main.rows, incomplete: main.truncated || cutByMaxRows(block, main) };
   const si = sectionField ? main.columns.findIndex((c) => c.id === sectionField) : -1;
   const at = block.rows.map((id) => main.columns.findIndex((c) => c.id === id));
   const sections = new Map<string, Set<string>>();
@@ -144,6 +142,36 @@ export function returnedRows(
     return true;
   });
   return { rows, incomplete: main.truncated || cut };
+}
+
+/**
+ * The rows an alert checks: `returnedRows` without a chart's "Other" rows. They aren't categories,
+ * and the values they combine weren't checked one by one, so the result is incomplete
+ * (charts-cut-off-data). Deliveries keep "Other" rows: they use `returnedRows`.
+ */
+export function alertRows(
+  block: DataBlock,
+  main: QueryResult,
+  sectionField?: string,
+): { rows: ResultValue[][]; incomplete: boolean } {
+  const returned = returnedRows(block, main, sectionField);
+  const other = foldIndex(main);
+  // Folded results are charts', whose returned rows are the result's own, in its order.
+  if (!other.any || returned.rows !== main.rows) return returned;
+  return { rows: main.rows.filter((_, i) => !other.row(i)), incomplete: true };
+}
+
+/**
+ * The rows a delivery sends: `returnedRows` with a chart's "Other" rows kept and written "Other".
+ * Combining values into "Other" isn't missing data, so it never makes the result incomplete.
+ */
+export function deliveryRows(
+  block: DataBlock,
+  main: QueryResult,
+  sectionField?: string,
+): { rows: ResultValue[][]; incomplete: boolean } {
+  const returned = returnedRows(block, main, sectionField);
+  return returned.rows === main.rows ? { ...returned, rows: labelOther(main) } : returned;
 }
 
 /** What happened to the alert's block in a run. */
@@ -177,7 +205,7 @@ export function evaluateAlert(
   const mi = main.columns.findIndex((c) => c.id === alert.measure);
   if (mi < 0 || main.columns[mi]?.kind !== "number") return unknown("invalid");
   if (main.columns[mi]?.masked) return unknown("masked");
-  const { rows, incomplete } = returnedRows(block, main, sectionOf(def, block)?.field);
+  const { rows, incomplete } = alertRows(block, main, sectionOf(def, block)?.field);
   const dims = main.columns.flatMap((c, i) => (c.role === "dimension" ? [i] : []));
   const matches: AlertMatch[] = [];
   let matchCount = 0;

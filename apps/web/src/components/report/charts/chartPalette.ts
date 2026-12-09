@@ -43,6 +43,12 @@ export const CHART_DARK = {
   ink: "#161513",
 };
 
+/**
+ * The neutral colour of an "Other" category or series in every chart, legacy and template: apart
+ * from every series colour, and 3:1 or more against the chart surface.
+ */
+export const otherColor = (surface: ChartSurface) => (surface === "dark" ? "#9b958a" : "#78716c");
+
 export function chartPalette(preset: ChartPreset, surface: ChartSurface) {
   if (preset === "legacy") return undefined;
   const colors = palettes[preset === "automatic" ? "harbour" : preset];
@@ -141,6 +147,8 @@ export function chartPattern(slot: number) {
 export type ChartVisualStyle = {
   palette: NonNullable<ReturnType<typeof chartPalette>>;
   slots: ReadonlyMap<string, number>;
+  /** The surface drawn on, for the "Other" neutral; light when not given. */
+  surface?: ChartSurface;
 };
 
 export function overrideChartColors(

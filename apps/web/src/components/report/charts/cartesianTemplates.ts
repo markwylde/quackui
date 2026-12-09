@@ -1,15 +1,20 @@
 import {
   asChartNumber,
   type ChartOptionObject,
+  categoryKey,
   chartColumn,
   chartData,
   chartDateUtc,
   chartModelSeriesId,
   chartRoleFields,
   chartRoleSlots,
+  foldedKey,
+  OTHER_KEY,
+  otherNotes,
   valueLabel,
 } from "@quackui/report";
 import type { ChartBlock, ChartJson, QueryResult, ResultValue } from "@quackui/shared";
+import { type ChartSurface, otherColor } from "./chartPalette";
 import type { TemplatePlot } from "./templateOptions";
 
 const LIMIT = 2_000;
@@ -30,7 +35,12 @@ function pointIds(block: ChartBlock, result: QueryResult) {
   return { x, y, size, split };
 }
 
-export function categoricalTemplate(block: ChartBlock, result: QueryResult): TemplatePlot {
+export function categoricalTemplate(
+  block: ChartBlock,
+  result: QueryResult,
+  surface: ChartSurface = "light",
+): TemplatePlot {
+  const neutral = otherColor(surface);
   const radial = block.chart === "doughnut" || block.chart === "funnel";
   const horizontal = block.chart === "stackedBar";
   const stack =
@@ -69,6 +79,7 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
     ...(shaped.totalSeries > shaped.series.length
       ? [`Showing ${shaped.series.length} of ${shaped.totalSeries} series.`]
       : []),
+    ...otherNotes(shaped.other),
     ...(shaped.dropped ? [`${shaped.dropped} negative values omitted.`] : []),
     ...(shaped.nonNumeric.length ? [`${shaped.nonNumeric.join(", ")} could not be plotted.`] : []),
   ];
@@ -76,7 +87,7 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
   const splitColumn = chartColumn(block, result, "split");
   const rowFor = new Map(
     result.rows.map((row, index) => [
-      JSON.stringify([row[categoryColumn] ?? null, row[splitColumn] ?? null]),
+      `${foldedKey(result, index, categoryField, row[categoryColumn])}|${foldedKey(result, index, splitField, splitColumn < 0 ? null : row[splitColumn])}`,
       index,
     ]),
   );
@@ -85,11 +96,18 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
   const seriesId = (key: string) => chartModelSeriesId(splitField ? key : (slots.get(key) ?? key));
   const indexes = shaped.categories.map((_, index) => index);
   if (result.columns[categoryColumn]?.kind === "date") {
-    indexes.sort(
-      (a, b) =>
-        (chartDateUtc(shaped.categories[a]?.value) ?? Infinity) -
-        (chartDateUtc(shaped.categories[b]?.value) ?? Infinity),
-    );
+    // Dates in order, then the empty date, then "Other": a total order, so the sort is stable.
+    const rank = (index: number) => {
+      const category = shaped.categories[index];
+      if (category?.other) return [2, 0];
+      const time = chartDateUtc(category?.value);
+      return time === null || time === undefined ? [1, 0] : [0, time];
+    };
+    indexes.sort((a, b) => {
+      const [ga = 0, ta = 0] = rank(a);
+      const [gb = 0, tb = 0] = rank(b);
+      return ga - gb || ta - tb;
+    });
   }
   const categories = indexes.flatMap((index) => {
     const category = shaped.categories[index];
@@ -103,10 +121,17 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
       const index = indexes[point];
       const value = index === undefined ? null : shaped.series[0]?.points[index]?.value;
       if (value == null || (type === "pie" && value === 0)) return [];
-      const row = rowFor.get(JSON.stringify([category.value, null]));
+      const row = rowFor.get(`${categoryKey(category)}|null`);
       if (row !== undefined) rows.add(row);
       retainedRows.push(row);
-      return [{ id: resultKey(category.value), name: category.label, value }];
+      return [
+        {
+          id: category.other ? OTHER_KEY : resultKey(category.value),
+          name: category.label,
+          value,
+          ...(category.other ? { itemStyle: { color: neutral } } : {}),
+        },
+      ];
     });
     markRows[id] = retainedRows;
     return {
@@ -127,10 +152,11 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
   const data = categories.map(({ label }) => label);
   const category = axes("category-axis", data);
   const value = axes("value-axis");
+  const lone = shaped.series.length === 1 && !shaped.series[0]?.other;
   const series = shaped.series.map((series, index) => {
     const id = seriesId(series.key);
     markRows[id] = categories.map((category) => {
-      const row = rowFor.get(JSON.stringify([category.value, series.value]));
+      const row = rowFor.get(`${categoryKey(category)}|${splitField ? series.key : "null"}`);
       if (row !== undefined) rows.add(row);
       return row;
     });
@@ -143,7 +169,14 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
       ...(area ? { areaStyle: {} } : {}),
       ...(mixed && index > 0 ? { yAxisIndex: 1 } : {}),
       ...(type === "pictorialBar" ? { symbol: "roundRect" } : {}),
-      data: indexes.map((index) => series.points[index]?.value ?? null),
+      ...(series.other ? { itemStyle: { color: neutral } } : {}),
+      // A lone series' "Other" category is neutral, never the series colour.
+      data: indexes.map((index): ChartJson => {
+        const value = series.points[index]?.value ?? null;
+        return lone && shaped.categories[index]?.other && value !== null
+          ? { value, itemStyle: { color: neutral } }
+          : value;
+      }),
     };
   });
   return {

@@ -4,6 +4,7 @@ import type { ExportFact } from "./export.ts";
 import {
   ResolvedPeriodSchema,
   ResultColumnSchema,
+  ResultFoldSchema,
   ResultValueSchema,
   RowScopeSchema,
 } from "./query.ts";
@@ -97,6 +98,7 @@ const ShareResultSchema = z.object({
   rowCount: z.number().int(),
   truncated: z.boolean(),
   limitedPartitions: z.array(ResultValueSchema).optional(),
+  folds: z.array(ResultFoldSchema).optional(),
 });
 export type ShareResult = z.infer<typeof ShareResultSchema>;
 

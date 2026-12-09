@@ -211,6 +211,43 @@ describe("hidden fields look unknown", () => {
     );
     expect(guess.compiled.shownParams).toEqual(["A", MASK]);
   });
+
+  test("a folded query hides row rules on a hidden column in every pass it shows", async () => {
+    const keys = hide(["p", "p_id"], ["f1", "p_id"], ["p", "pname"]);
+    const rule: RowFilter = {
+      kind: "anyOf",
+      rules: [
+        [
+          {
+            dimension: "d:pname",
+            table: { alias: "e", schema: "main", table: "p" },
+            column: "pname",
+            kind: "text",
+            values: ["A"],
+          },
+        ],
+      ],
+      openTables: [],
+    };
+    const spec: QuerySpecInput = {
+      dimensions: ["d:gname"],
+      measures: ["m:qty"],
+      folds: [{ field: "d:gname", count: 1 }],
+    };
+    const limited = await run(spec, keys, rule);
+    expect(limited.rows).toEqual([["G1", 5, null]]);
+    const { sql, shownSql, shownParams } = limited.compiled;
+    // The rule is in the unfolded and the folded passes, and shown in neither.
+    expect(sql).toContain("p0 AS (");
+    expect(sql).toContain("f0 AS (");
+    expect(sql.split("pname").length - 1).toBeGreaterThanOrEqual(2);
+    expect(shownSql).not.toContain("pname");
+    expect(shownSql).not.toContain("$1");
+    expect(shownSql.split("TRUE /* row security */").length - 1).toBe(
+      sql.split("pname").length - 1,
+    );
+    expect(shownParams).toEqual([MASK]);
+  });
 });
 
 describe("masked fields", () => {

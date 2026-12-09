@@ -463,3 +463,53 @@ test("a legacy chart renders query results and supports role drops and drill", a
   await path.getByRole("button", { name: "All" }).click();
   await expect(path).toHaveCount(0);
 });
+
+test("a top-N chart folds the rest into Other instead of cutting data", async ({ page }) => {
+  await signIn(page, EDITOR.email, EDITOR.password);
+  await openFile(page, "New");
+  await page.getByLabel("Name", { exact: true }).fill("Top brands");
+  await page.getByRole("button", { name: "Create report" }).click();
+  await ribbon(page).getByRole("tab", { name: "Insert", exact: true }).click();
+  await page
+    .getByRole("tabpanel", { name: "Insert" })
+    .getByRole("button", { name: "Chart", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Insert chart" })
+    .getByRole("button", { name: "Insert chart", exact: true })
+    .click();
+  const block = page.locator("[data-block-id]").last();
+  await tree(page, "Brand").dragTo(block.getByRole("button", { name: "Category", exact: true }));
+  await tree(page, "Quantity Sum").dragTo(
+    block.getByRole("button", { name: "Values", exact: true }),
+  );
+  const properties = page.getByRole("region", { name: "Properties", exact: true });
+  await properties
+    .getByRole("navigation", { name: "Selection" })
+    .getByRole("button", { name: "Quantity, Brand" })
+    .click();
+  const max = properties.getByLabel("Max categories");
+  await max.fill("5");
+  await max.press("Enter");
+  await expect(block.locator('[data-chart-renderer="canvas"] canvas')).toBeVisible();
+  await expect(block).toContainText(/Other combines \d+ more categor/);
+  await expect(page.getByText("Data incomplete")).toHaveCount(0);
+  await qat(page).getByRole("button", { name: "Save" }).click();
+  await expect(statusBar(page)).toContainText("Saved");
+
+  await mode(page, "Reading").click();
+  const chart = page.getByRole("figure", { name: "Quantity, Brand" });
+  await expect(chart.locator('[data-chart-renderer="canvas"] canvas')).toBeVisible();
+  await expect(page.getByText("Data incomplete")).toHaveCount(0);
+  await shot(page, "charts-other-bar");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await shot(page, "charts-other-bar-dark");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+
+  // The data view lists 5 brands and one Other row that names how many brands it combines.
+  await chart.getByRole("button", { name: "Show chart data" }).click();
+  await expect(chart.getByRole("rowheader", { name: /^Other \(\d+ categories\)$/ })).toBeVisible();
+  await expect(chart.getByRole("rowheader")).toHaveCount(6);
+  await expect(chart.getByRole("button", { name: /^Drill into Other/ })).toHaveCount(0);
+  await shot(page, "charts-other-data-view");
+});

@@ -145,7 +145,8 @@ export function chartRoleProblems(
     }
   }
   const split = chartRoleFields(block, "split").length > 0;
-  if (block.limit !== undefined && (!template.maxRows || split))
+  // A limit saved on a chart that no longer offers one is ignored, not refused (charts-cut-off-data).
+  if (block.limit !== undefined && ((!template.maxRows && !template.ignoresLimit) || split))
     problems.push({
       code: "unsupported_chart_limit",
       message: "Max rows is unavailable for this chart",

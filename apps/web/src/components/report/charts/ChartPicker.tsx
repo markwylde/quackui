@@ -86,14 +86,14 @@ export function ChartPicker({
             {template.requiresAsset && <p>Requires a map asset.</p>}
             {template.complete && <p>Requires the complete query result.</p>}
             <p>
-              {["bar", "line", "barLine", "pie", "pictorialBar", "funnel"].includes(template.series)
-                ? "Plots up to 100 categories and 12 series."
+              {template.maxRows
+                ? "Plots up to 100 categories and 12 series; the rest are combined into Other."
                 : "Uses up to 2,000 source rows and 2,000 plotted items."}
             </p>
             <p>
               {template.maxRows
-                ? "Supports Max rows when no split is bound."
-                : "Max rows unavailable."}
+                ? "Supports Max categories when no split is bound."
+                : "Draws all of its data: no Max rows."}
             </p>
             <p>
               {["tree", "treemap", "sunburst"].includes(template.series)

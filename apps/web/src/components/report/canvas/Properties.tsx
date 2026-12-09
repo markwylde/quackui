@@ -8,6 +8,7 @@ import {
   dropOn,
   type FieldInfo,
   knownKind,
+  MAX_CHART_CATEGORIES,
   moveInZone,
   type Part,
   partField,
@@ -315,9 +316,12 @@ export function BlockProperties({
   const specialized = block.type === "chart" && !isLegacyChartType(block.chart);
   const freeSort = shown.filter((f) => !block.sort.some((s) => s.field === f));
   const setSort = (sort: Sort[]) => set({ ...block, sort });
+  // A category chart's limit is Max categories (past it: "Other"); other charts have none.
+  const categoryChart = block.type === "chart" && CHART_TEMPLATES[block.chart].maxRows;
+  const showLimit = block.type !== "chart" || categoryChart;
   const limitAllowed =
-    block.type !== "chart" ||
-    (CHART_TEMPLATES[block.chart].maxRows && !chartRoleFields(block, "split").length);
+    block.type !== "chart" || (categoryChart && !chartRoleFields(block, "split").length);
+  const limitMax = block.type === "chart" ? MAX_CHART_CATEGORIES : MAX_BLOCK_LIMIT;
   const blockMeasures =
     block.type === "table"
       ? tableFields(block).filter((id) => fields.get(id)?.role === "measure")
@@ -341,7 +345,7 @@ export function BlockProperties({
     } else {
       const n = Number.parseInt(trimmed, 10);
       if (Number.isFinite(n) && n >= 1) {
-        const clamped = Math.min(n, MAX_BLOCK_LIMIT);
+        const clamped = Math.min(n, limitMax);
         if (clamped !== block.limit) set({ ...block, limit: clamped });
       }
     }
@@ -580,45 +584,56 @@ export function BlockProperties({
                   ))}
                 </Select>
               )}
-              <div>
-                <label htmlFor="block-limit" className="mb-1 block text-xs text-stone-500">
-                  Max rows (Top N)
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    id="block-limit"
-                    type="number"
-                    min={1}
-                    max={MAX_BLOCK_LIMIT}
-                    disabled={!limitAllowed}
-                    value={limitText ?? (block.limit !== undefined ? String(block.limit) : "")}
-                    placeholder={limitAllowed ? "All" : "Unavailable"}
-                    onChange={(e) => setLimitText(e.target.value)}
-                    onBlur={commitLimit}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") commitLimit();
-                      else if (e.key === "Escape") setLimitText(null);
-                    }}
-                    className="h-7 w-28 text-xs"
-                  />
-                  {limitAllowed && block.limit !== undefined && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        setLimitText(null);
-                        set({ ...block, limit: undefined });
+              {showLimit && (
+                <div>
+                  <label htmlFor="block-limit" className="mb-1 block text-xs text-stone-500">
+                    {block.type === "chart" ? "Max categories" : "Max rows (Top N)"}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      id="block-limit"
+                      type="number"
+                      min={1}
+                      max={limitMax}
+                      disabled={!limitAllowed}
+                      value={
+                        limitText ??
+                        (block.limit !== undefined ? String(Math.min(block.limit, limitMax)) : "")
+                      }
+                      placeholder={
+                        !limitAllowed ? "Unavailable" : block.type === "chart" ? "100" : "All"
+                      }
+                      onChange={(e) => setLimitText(e.target.value)}
+                      onBlur={commitLimit}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitLimit();
+                        else if (e.key === "Escape") setLimitText(null);
                       }}
-                      title="Remove row limit (show all rows up to server cap)"
-                      className="h-7 px-2 text-xs text-stone-500"
-                    >
-                      All
-                    </Button>
-                  )}
+                      className="h-7 w-28 text-xs"
+                    />
+                    {limitAllowed && block.limit !== undefined && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setLimitText(null);
+                          set({ ...block, limit: undefined });
+                        }}
+                        title={
+                          block.type === "chart"
+                            ? "Back to 100 categories, the rest combined into Other"
+                            : "Remove row limit (show all rows up to server cap)"
+                        }
+                        className="h-7 px-2 text-xs text-stone-500"
+                      >
+                        {block.type === "chart" ? "Default" : "All"}
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
               {block.type !== "chart" && (
                 <div>
                   <label htmlFor="block-page-size" className="mb-1 block text-xs text-stone-500">
