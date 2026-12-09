@@ -266,12 +266,18 @@ describe("File › Usage", () => {
 });
 
 describe("counting views", () => {
-  test("opening a report counts once; refreshes and coming back don't", async () => {
+  test("opening a report counts once; switching tabs and coming back don't", async () => {
     const calls = api(viewer);
     const { router } = renderApp(`/reports/${REPORT}`);
     await waitFor(() => expect(viewPosts(calls)).toHaveLength(1));
     await act(() => router.navigate("/home"));
     await act(() => router.navigate(`/reports/${REPORT}`));
+    // Switching to another tab and back, twice.
+    for (let i = 0; i < 2; i++) {
+      await act(() => router.navigate(`/models/${MODEL}`));
+      await screen.findAllByText("Retail");
+      await act(() => router.navigate(`/reports/${REPORT}`));
+    }
     await screen.findAllByText("Sales overview");
     await new Promise((r) => setTimeout(r, 50));
     expect(viewPosts(calls)).toHaveLength(1);
