@@ -24,7 +24,7 @@ Admins can't tell which reports and models people actually use, so stale reports
 
 ## Impact
 
-- `apps/api`: migration `0025_usage.sql`; a usage recorder used by the report view endpoint, share and embed views, `RunService.enqueue` and the query routes; usage routes; an hourly prune job.
+- `apps/api`: migration `0026_usage.sql`; a usage recorder used by the report view endpoint, share and embed views, `RunService.enqueue` and the query routes; usage routes; an hourly prune job.
 - `packages/shared`: usage request and response schemas.
 - `apps/web`: File › Usage page and menu entry (admins only); optional column sorting in the File-list grid; the report document posts a view when first shown; usage browser commands.
 - No new dependency; no API token scope (session only, like the audit log).

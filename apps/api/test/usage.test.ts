@@ -503,7 +503,7 @@ describe.skipIf(!hasDb)("usage statistics", () => {
       await ins("skipped", null, "1 day");
       await ins("failed", null, "1 day", "owner_unavailable");
       await ins("succeeded", "j3", "500 days");
-      const file = readFileSync(join(MIGRATIONS_DIR, "0025_usage.sql"), "utf8");
+      const file = readFileSync(join(MIGRATIONS_DIR, "0026_usage.sql"), "utf8");
       const backfill = file.slice(file.indexOf("-- Runs still stored"));
       // Only this report: the others already have rows.
       await app.sql.unsafe(

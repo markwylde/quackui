@@ -40,4 +40,4 @@ Reports are fetched with `GET /api/reports/:id`, which React Query refetches aft
 
 ## Migration Plan
 
-`0025_usage.sql` creates the tables, sets `recording_since = now()`, and backfills runs. Rollback is dropping the tables; nothing else reads them.
+`0026_usage.sql` creates the tables, sets `recording_since = now()`, and backfills runs. Rollback is dropping the tables; nothing else reads them.

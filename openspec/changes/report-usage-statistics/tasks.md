@@ -2,7 +2,7 @@
 
 ## 1. Storage and contracts
 
-- [x] 1.1 Add `apps/api/migrations/0025_usage.sql` (day and last-used tables with cascades, `usage_settings`, run backfill of queued runs within 400 days and `last_run_at` over all); verify with an integration test covering backfill counts, excluded skipped/owner-unavailable turns, a run older than 400 days, `recording_since`, and cascade on report and model delete
+- [x] 1.1 Add `apps/api/migrations/0026_usage.sql` (day and last-used tables with cascades, `usage_settings`, run backfill of queued runs within 400 days and `last_run_at` over all); verify with an integration test covering backfill counts, excluded skipped/owner-unavailable turns, a run older than 400 days, `recording_since`, and cascade on report and model delete
 - [x] 1.2 Add usage schemas to `packages/shared` (window enum with default 30, report and model usage rows and responses); verify typecheck passes
 
 ## 2. Recording
