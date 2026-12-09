@@ -101,6 +101,14 @@ A token with scopes SHALL be accepted only by endpoints whose scope it holds, an
 - **WHEN** a viewer's token with `admin:read` lists users
 - **THEN** the response is 403
 
+#### Scenario: Postgres connection details
+- **WHEN** an admin's token with only `models:read` reads a Postgres source
+- **THEN** it receives the source and catalog without connection details, which need `admin:read`
+
+#### Scenario: Managing Postgres sources
+- **WHEN** a token with `models:write` but not `admin:write` adds, edits, tests or deletes a Postgres source
+- **THEN** the response is 403 and nothing changes
+
 ### Requirement: Session-only endpoints
 Endpoints that manage tokens, passwords, single sign-on links, sign-out or user accounts SHALL refuse a valid token with 403, whatever its scopes. An endpoint with no declared scope SHALL refuse tokens.
 
