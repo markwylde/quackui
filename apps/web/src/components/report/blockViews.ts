@@ -8,6 +8,7 @@ import type { DataBlock, ModelDefinition, ReportDefinition } from "@quackui/shar
 import { useContext, useEffect, useMemo, useRef } from "react";
 import { resultPeriods, selfConsistent, useViewPeriods } from "./periods";
 import { ReportRefreshView } from "./refresh";
+import { useReportId } from "./report-id";
 import { type BlockState, pendingBlock, useBlocksResults } from "./results";
 import { ThroughFilters } from "./through";
 
@@ -53,6 +54,7 @@ export function useBlockLoads({
     [blocks, report, model, answers, drills, through],
   );
   const refresh = useContext(ReportRefreshView);
+  const reportId = useReportId();
   const overrides = queries.map(({ q }) =>
     q.kind === "ready" ? refresh?.blockState(q.specs) : undefined,
   );
@@ -60,6 +62,7 @@ export function useBlockLoads({
     modelId,
     queries.map(({ q }, i) => (q.kind === "ready" && !overrides[i] ? q.specs : null)),
     refresh?.scope,
+    reportId,
   );
   // A result that resolved a period to other dates than the view shows is held back while the
   // whole view is recalculated, so blocks never show different dates side by side.

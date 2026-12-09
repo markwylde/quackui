@@ -12,6 +12,7 @@ import { cleanupTokens } from "./auth/tokens.ts";
 import { DELIVER_QUEUE, DELIVERIES_RECONCILE_QUEUE } from "./delivery/outbox.ts";
 import type { DeliveryService } from "./delivery/service.ts";
 import { log } from "./log.ts";
+import { purgeQueryLog, sweepLostQueries } from "./query/monitor-routes.ts";
 import type { QueryService } from "./query/service.ts";
 import { purgeImages } from "./reports/images.ts";
 import type { ScheduleService } from "./runs/schedules.ts";
@@ -33,6 +34,8 @@ export const IMAGES_PURGE_QUEUE = "report-images.purge";
 export const AUDIT_PURGE_QUEUE = "audit.purge";
 export const USAGE_PURGE_QUEUE = "usage.purge";
 export const CACHE_PURGE_QUEUE = "query-cache.purge";
+export const QUERY_LOG_SWEEP_QUEUE = "query-log.sweep";
+export const QUERY_LOG_PURGE_QUEUE = "query-log.purge";
 
 export async function startJobs(
   sql: SQL,
@@ -80,6 +83,20 @@ export async function startJobs(
     if (out.expired || out.trimmed) log.info("query cache purged", out);
   });
   await boss.schedule(CACHE_PURGE_QUEUE, "*/15 * * * *");
+
+  // Query records: lost ones ended each minute, old ones deleted hourly (admin-slow-queries D8).
+  await boss.createQueue(QUERY_LOG_SWEEP_QUEUE, { policy: "stately" });
+  await boss.work(QUERY_LOG_SWEEP_QUEUE, async () => {
+    const n = await sweepLostQueries(sql, queries.config.timeoutMs);
+    if (n) log.warn("ended queries left running by a stopped instance", { n });
+  });
+  await boss.schedule(QUERY_LOG_SWEEP_QUEUE, "* * * * *");
+  await boss.createQueue(QUERY_LOG_PURGE_QUEUE, { policy: "stately" });
+  await boss.work(QUERY_LOG_PURGE_QUEUE, async () => {
+    const n = await purgeQueryLog(sql);
+    if (n) log.info("old query records purged", { n });
+  });
+  await boss.schedule(QUERY_LOG_PURGE_QUEUE, "37 * * * *");
 
   await boss.createQueue(IMAGES_PURGE_QUEUE, { policy: "stately" });
   await boss.work(IMAGES_PURGE_QUEUE, async () => {

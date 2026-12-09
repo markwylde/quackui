@@ -80,6 +80,7 @@ define(
         "embedding",
         "audit",
         "usage",
+        "queries",
       ].includes(input.page) &&
         shell.user.role !== "admin") ||
       (input.page === "new" && shell.user.role === "viewer")

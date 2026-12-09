@@ -6,6 +6,7 @@ import {
   Database,
   FileBarChart2,
   FilePlus2,
+  Gauge,
   History,
   House,
   Link2,
@@ -28,7 +29,7 @@ import { useWorkspaceState } from "./workspace";
 
 type Item = { page: FilePage; label: string; icon: LucideIcon };
 
-/** File menu items in groups, by role: New for editors and admins; Users, Groups, Attributes, Destinations, Share links and Audit log for admins only. */
+/** File menu items in groups, by role: New for editors and admins; Users, Groups, Attributes, Destinations, Share links, Audit log, Usage and Queries for admins only. */
 export function fileItems(role: "admin" | "editor" | "viewer"): Item[][] {
   const user = { role } as Parameters<typeof hasRole>[0];
   return [
@@ -53,6 +54,7 @@ export function fileItems(role: "admin" | "editor" | "viewer"): Item[][] {
             { page: "embedding" as const, label: "Embedding", icon: AppWindow },
             { page: "audit" as const, label: "Audit log", icon: ScrollText },
             { page: "usage" as const, label: "Usage", icon: Activity },
+            { page: "queries" as const, label: "Queries", icon: Gauge },
           ]
         : []),
       { page: "account", label: "Account", icon: UserRound },

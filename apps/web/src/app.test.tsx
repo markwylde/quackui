@@ -71,7 +71,7 @@ describe("navigation", () => {
       (a) => a.textContent,
     );
 
-  test("admins see New, Users, Groups, Attributes, Destinations, Share links, Audit log and Usage in the File menu", async () => {
+  test("admins see New, Users, Groups, Attributes, Destinations, Share links, Audit log, Usage and Queries in the File menu", async () => {
     mockApi({ "GET /api/auth/me": { body: { user: admin } }, "GET /api/health": healthReady });
     renderApp("/reports");
     await screen.findByRole("heading", { name: "Reports", level: 1 });
@@ -90,6 +90,7 @@ describe("navigation", () => {
       "Embedding",
       "Audit log",
       "Usage",
+      "Queries",
       "Account",
     ]);
   });
@@ -115,6 +116,7 @@ describe("navigation", () => {
     expect(fileLinks()).not.toContain("Embedding");
     expect(fileLinks()).not.toContain("Audit log");
     expect(fileLinks()).not.toContain("Usage");
+    expect(fileLinks()).not.toContain("Queries");
     expect(fileLinks()).toContain("New");
   });
 

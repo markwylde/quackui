@@ -24,6 +24,7 @@ import {
   type Problem,
   type QueryBatchOutcome,
   type QueryBatchRequest,
+  type QueryOrigin,
   type QueryResult,
   type QuerySpec,
   type ResolvedPeriod,
@@ -55,7 +56,18 @@ import {
   type SourceWithCatalogRow,
 } from "../sources/repo.ts";
 import type { SourcesService } from "../sources/service.ts";
+import { type QueryEnd, QueryRecorder } from "./recorder.ts";
 import type { QueryJob, QueryReply } from "./worker.ts";
+
+/** Where a query comes from and what it is for, for File › Queries (admin-slow-queries D4). */
+export type QueryContext = { origin: QueryOrigin; reportId?: string; runId?: string };
+const DEFAULT_CONTEXT: QueryContext = { origin: "app" };
+
+/** How often an instance looks for admin cancels of its queries made on other instances. */
+export const CANCEL_POLL_MS = 1000;
+
+export const adminCancelled = () =>
+  new HttpError(409, "query_cancelled", "An admin cancelled the query");
 
 export const CANCEL_GRACE_MS = 2000;
 /** With Postgres sources the server cancel needs a connection first (up to its connect timeout). */
@@ -112,14 +124,22 @@ export class Limiter {
     return this.waiting.length;
   }
 
-  /** Wait for a slot; gives up with 504 after `waitMs` and with 499 when `signal` aborts. */
-  async acquire(signal?: AbortSignal, waitMs = Number.POSITIVE_INFINITY): Promise<() => void> {
+  /**
+   * Wait for a slot; gives up with 504 after `waitMs` and with 499 when `signal` aborts. `onWait`
+   * is called, synchronously, only when the caller joins the waiting line.
+   */
+  async acquire(
+    signal?: AbortSignal,
+    waitMs = Number.POSITIVE_INFINITY,
+    onWait?: () => void,
+  ): Promise<() => void> {
     if (signal?.aborted) throw new HttpError(499, "cancelled", "The request was cancelled");
     if (this.active < this.slots) {
       this.active++;
       return this.releaser();
     }
     if (this.waiting.length >= this.queue) throw new Busy();
+    onWait?.();
     await new Promise<void>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const leave = (err: HttpError) => {
@@ -340,8 +360,10 @@ async function untilAborted<T>(operation: Promise<T>, signal: AbortSignal): Prom
  * because a batch or run deadline aborted its signal (reason "timeout") is a timeout, not a cancel.
  */
 export function queryOutcome(err: unknown, signal?: AbortSignal): QueryOutcome {
-  if (signal?.aborted && signal.reason === "timeout") return "timeout";
   const code = err instanceof HttpError ? err.code : null;
+  // An admin's cancel wins over a deadline that passed while the query was stopping.
+  if (code === "query_cancelled") return "cancelled";
+  if (signal?.aborted && signal.reason === "timeout") return "timeout";
   switch (code) {
     case "busy":
       return "busy";
@@ -362,13 +384,19 @@ export function queryOutcome(err: unknown, signal?: AbortSignal): QueryOutcome {
 
 export class QueryService {
   readonly limiter: Limiter;
+  readonly recorder: QueryRecorder;
+  /** This instance's waiting and running queries, by record id, with their admin cancel. */
+  private readonly active = new Map<string, AbortController>();
+  private poller: ReturnType<typeof setInterval> | null = null;
+  private polling = false;
 
   constructor(
     private readonly sql: SQL,
-    private readonly config: QueryConfig,
+    readonly config: QueryConfig,
     private readonly sources: SourcesService,
   ) {
     this.limiter = new Limiter(config.concurrency, config.queue);
+    this.recorder = new QueryRecorder(sql);
     const limiter = this.limiter;
     registerCollector("query-slots", () => [
       {
@@ -563,7 +591,12 @@ export class QueryService {
     actor: Actor,
     modelId: string,
     spec: QuerySpec,
-    opts: { cache?: "use" | "refresh"; signal?: AbortSignal; asOf?: Date } = {},
+    opts: {
+      cache?: "use" | "refresh";
+      signal?: AbortSignal;
+      asOf?: Date;
+      context?: QueryContext;
+    } = {},
   ): Promise<QueryResult> {
     await requireModel(this.sql, actor, modelId);
     const loaded = await this.load(actor, modelId);
@@ -599,7 +632,7 @@ export class QueryService {
         });
     }
 
-    const result = await this.execute(loaded, compiled, opts.signal);
+    const result = await this.execute(loaded, compiled, opts.signal, opts.context);
 
     if (caching) {
       const after = await this.fileState(loaded);
@@ -625,8 +658,9 @@ export class QueryService {
     request: QueryBatchRequest,
     client?: AbortSignal,
     asOf: Date = new Date(),
+    context?: QueryContext,
   ): Promise<string> {
-    return (await this.runBatchCounted(actor, modelId, request, client, asOf)).text;
+    return (await this.runBatchCounted(actor, modelId, request, client, asOf, context)).text;
   }
 
   /** As runBatch, also saying how many of its queries have a result (for usage counts). */
@@ -636,12 +670,13 @@ export class QueryService {
     request: QueryBatchRequest,
     client?: AbortSignal,
     asOf: Date = new Date(),
+    context?: QueryContext,
   ): Promise<{ text: string; results: number }> {
     await requireModel(this.sql, actor, modelId);
     const { parts, completedAt, results } = await this.batch(
       (signal) => this.load(actor, modelId, request.expectedModelVersion, signal),
       () => request.specs,
-      { client, asOf },
+      { client, asOf, ...(context ? { context } : {}) },
     );
     return {
       text: `{"outcomes":[${parts.join(",")}],"completedAt":${JSON.stringify(completedAt)}}`,
@@ -657,7 +692,7 @@ export class QueryService {
     actor: Actor,
     modelId: string,
     plan: (loaded: Loaded) => QuerySpec[],
-    opts: { client?: AbortSignal; asOf?: Date; timeoutMs?: number } = {},
+    opts: { client?: AbortSignal; asOf?: Date; timeoutMs?: number; context?: QueryContext } = {},
   ): Promise<{ loaded: Loaded; outcomes: QueryBatchOutcome[]; completedAt: string }> {
     await requireModel(this.sql, actor, modelId);
     const out = await this.batch((signal) => this.load(actor, modelId, undefined, signal), plan, {
@@ -670,7 +705,13 @@ export class QueryService {
   private async batch(
     load: (signal: AbortSignal) => Promise<Loaded>,
     plan: (loaded: Loaded) => QuerySpec[],
-    opts: { client?: AbortSignal; asOf?: Date; timeoutMs?: number; keepOutcomes?: boolean },
+    opts: {
+      client?: AbortSignal;
+      asOf?: Date;
+      timeoutMs?: number;
+      keepOutcomes?: boolean;
+      context?: QueryContext;
+    },
   ): Promise<{
     loaded: Loaded;
     parts: string[];
@@ -715,7 +756,7 @@ export class QueryService {
       const queries = specs.map((spec) => {
         checkDeadline();
         try {
-          return this.prepare(loaded, spec, asOf);
+          return this.prepare(loaded, spec, asOf, opts.context);
         } catch (error) {
           const outcome = blockQueryError(error);
           if (!outcome) throw error;
@@ -778,31 +819,154 @@ export class QueryService {
     }
   }
 
-  /** Executes a compiled query in a worker (no cache), under the limiter and the query timeout. */
-  async execute(loaded: Loaded, compiled: Compiled, signal?: AbortSignal): Promise<QueryResult> {
+  /**
+   * Executes a compiled query in a worker (no cache), under the limiter and the query timeout, and
+   * records it from the moment it waits for a slot (admin-slow-queries D3). An admin may cancel it
+   * while it waits or runs.
+   */
+  async execute(
+    loaded: Loaded,
+    compiled: Compiled,
+    signal?: AbortSignal,
+    context: QueryContext = DEFAULT_CONTEXT,
+  ): Promise<QueryResult> {
     const started = performance.now();
-    let release: () => void;
-    try {
-      release = await this.limiter.acquire(signal, this.config.timeoutMs);
-    } catch (err) {
-      queryExecutions.inc({ outcome: queryOutcome(err, signal) });
-      throw err;
-    }
-    const acquired = performance.now();
-    queryQueueWait.observe({}, (acquired - started) / 1000);
-    const done = (outcome: QueryOutcome) => {
-      queryExecutions.inc({ outcome });
-      queryDuration.observe({ outcome }, (performance.now() - acquired) / 1000);
+    const id = Bun.randomUUIDv7();
+    const admin = new AbortController();
+    const combined = signal ? AbortSignal.any([signal, admin.signal]) : admin.signal;
+    const base = {
+      id,
+      modelId: loaded.modelId,
+      ...(context.reportId ? { reportId: context.reportId } : {}),
+      ...(context.runId ? { runId: context.runId } : {}),
+      origin: context.origin,
+      queuedAt: started,
+      sql: compiled.shownSql,
     };
-    try {
-      return await this.executeIn(loaded, compiled, started, signal, release).then((r) => {
-        done("ok");
-        return r;
+    let recorded = false;
+    let startedAt: number | null = null;
+    let acquired: number | null = null;
+    const end = (e: Omit<QueryEnd, "endedAt" | "startedAt" | "waitMs" | "durationMs">) => {
+      if (!recorded) return;
+      const now = performance.now();
+      this.recorder.end(id, {
+        ...e,
+        endedAt: now,
+        startedAt,
+        waitMs: (acquired ?? now) - started,
+        durationMs: now - started,
       });
-    } catch (err) {
-      done(queryOutcome(err, signal));
-      throw err;
+    };
+    const failed = (err: unknown) => {
+      const e = admin.signal.aborted ? adminCancelled() : err;
+      const outcome = queryOutcome(e, signal);
+      const detail =
+        e instanceof HttpError
+          ? { errorCode: e.code, error: e.message }
+          : { errorCode: "internal", error: "The query failed" };
+      if (admin.signal.aborted) end({ status: "admin_cancelled", ...detail });
+      else if (outcome === "timeout")
+        end({
+          status: "timeout",
+          // A batch, run or export deadline stops it with a plain abort: say so.
+          ...(detail.errorCode === "query_timeout"
+            ? detail
+            : { errorCode: "query_timeout", error: "The query was stopped at its deadline" }),
+        });
+      else end({ status: outcome === "cancelled" ? "cancelled" : "failed", ...detail });
+      return e;
+    };
+
+    this.active.set(id, admin);
+    this.startPolling();
+    try {
+      let release: () => void;
+      try {
+        release = await this.limiter.acquire(combined, this.config.timeoutMs, () => {
+          recorded = this.recorder.start({ ...base, status: "waiting" });
+        });
+      } catch (err) {
+        const e = failed(err);
+        queryExecutions.inc({ outcome: queryOutcome(e, signal) });
+        throw e;
+      }
+      acquired = performance.now();
+      startedAt = acquired;
+      const waitMs = acquired - started;
+      if (recorded) this.recorder.running(id, startedAt, waitMs);
+      else recorded = this.recorder.start({ ...base, status: "running", startedAt, waitMs });
+      queryQueueWait.observe({}, (acquired - started) / 1000);
+      const done = (outcome: QueryOutcome) => {
+        queryExecutions.inc({ outcome });
+        queryDuration.observe({ outcome }, (performance.now() - (acquired as number)) / 1000);
+      };
+      try {
+        const result = await this.executeIn(loaded, compiled, started, combined, release);
+        done("ok");
+        end({ status: "ok", rowCount: result.rowCount });
+        return result;
+      } catch (err) {
+        const e = failed(err);
+        done(queryOutcome(e, signal));
+        throw e;
+      }
+    } finally {
+      this.active.delete(id);
     }
+  }
+
+  /** Stops one of this instance's queries for an admin; false when it isn't here (any more). */
+  cancelLocal(id: string): boolean {
+    const admin = this.active.get(id);
+    if (!admin) return false;
+    admin.abort("admin");
+    return true;
+  }
+
+  /** Whether the query runs, or waits, on this instance. */
+  isLocal(id: string): boolean {
+    return this.active.has(id);
+  }
+
+  /** Looks for admin cancels made on other instances while this one has queries (D6). */
+  private startPolling() {
+    if (this.poller) return;
+    this.poller = setInterval(() => void this.poll(), CANCEL_POLL_MS);
+    this.poller.unref?.();
+  }
+
+  private stopPolling() {
+    if (this.poller) clearInterval(this.poller);
+    this.poller = null;
+  }
+
+  /** One look for cancels; exposed for tests. */
+  async poll(): Promise<void> {
+    if (!this.active.size) {
+      this.stopPolling();
+      return;
+    }
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      const rows: { id: string }[] = await this.sql`
+        SELECT id FROM query_log
+        WHERE id IN ${this.sql([...this.active.keys()])} AND cancel_requested_at IS NOT NULL
+          AND ended_at IS NULL`;
+      for (const r of rows) this.cancelLocal(r.id);
+    } catch (err) {
+      log.warn("query cancel poll failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  /** Stops the cancel poll and writes pending records (shutdown and tests). */
+  async close(): Promise<void> {
+    this.stopPolling();
+    await this.recorder.flush();
   }
 
   private async executeIn(
@@ -873,6 +1037,7 @@ export class QueryService {
     loaded: Loaded,
     spec: QuerySpec,
     asOf: Date = new Date(),
+    context?: QueryContext,
   ): {
     sql: string;
     params: FilterValue[];
@@ -885,7 +1050,7 @@ export class QueryService {
       params: compiled.shownParams,
       resolvedPeriods,
       run: async (signal) => ({
-        ...(await this.execute(loaded, compiled, signal)),
+        ...(await this.execute(loaded, compiled, signal, context)),
         ...periodsOf(resolvedPeriods),
         ...scopeOf(loaded),
       }),

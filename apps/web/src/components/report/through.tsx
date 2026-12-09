@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
 import { reportKey } from "./hooks";
+import { useReportId } from "./report-id";
 import { describeError } from "./results";
 import { TableView } from "./TableView";
 
@@ -218,9 +219,14 @@ export function DetailRowsDialog({
 }) {
   const { rows, label, title } = open;
   const spec = rows.kind === "ready" ? rows.spec : null;
+  const reportId = useReportId();
   const q = useQuery({
     queryKey: ["detailRows", modelId, spec],
-    queryFn: ({ signal }) => api.runQuery(modelId, spec as NonNullable<typeof spec>, { signal }),
+    queryFn: ({ signal }) =>
+      api.runQuery(modelId, spec as NonNullable<typeof spec>, {
+        signal,
+        ...(reportId ? { reportId } : {}),
+      }),
     enabled: !!spec,
     retry: false,
   });

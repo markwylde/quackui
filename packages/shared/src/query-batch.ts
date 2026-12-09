@@ -8,6 +8,8 @@ export const MAX_QUERY_BATCH_SPECS = MAX_REPORT_BLOCKS * 4;
 
 export const QueryBatchRequestSchema = z.object({
   expectedModelVersion: z.number().int().positive(),
+  /** The report the batch is for: attributes it on File › Queries (admin-slow-queries). */
+  reportId: z.uuid().optional(),
   specs: z
     .array(QuerySpecSchema)
     .min(1)

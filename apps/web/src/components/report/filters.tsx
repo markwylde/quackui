@@ -32,6 +32,7 @@ import { useReportCalculations } from "./calculations-context";
 import { FieldPicker, readDrag, useFlash } from "./DropZone";
 import { type FieldRef, resolveField } from "./edit";
 import { PeriodInput } from "./periods";
+import { useReportId } from "./report-id";
 
 export const OP_LABEL: Record<FilterOp, string> = {
   eq: "is",
@@ -82,6 +83,7 @@ export function describeFilter(f: Filter, label: (id: string) => string): string
 /** Distinct values of a dimension, for checklists and pickers. */
 export function useDimensionValues(modelId: string, field: string, enabled: boolean) {
   const calculations = useReportCalculations();
+  const reportId = useReportId();
   // The spec carries the report calculations the field needs (design D5).
   const spec = withCalculations(
     { dimensions: [field], measures: [], filters: [], sort: [{ field, dir: "asc" }], limit: 500 },
@@ -101,7 +103,7 @@ export function useDimensionValues(modelId: string, field: string, enabled: bool
     enabled,
     staleTime: 5 * 60_000,
     queryFn: async ({ signal }) => {
-      const r = await api.runQuery(modelId, spec, { signal });
+      const r = await api.runQuery(modelId, spec, { signal, ...(reportId ? { reportId } : {}) });
       return {
         values: r.rows.map((row) => row[0] ?? null).filter((v): v is FilterValue => v !== null),
         more: r.truncated,

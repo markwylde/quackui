@@ -24,6 +24,7 @@ export * from "./numbers.ts";
 export * from "./periods.ts";
 export * from "./query.ts";
 export * from "./query-batch.ts";
+export * from "./query-monitor.ts";
 export * from "./reports.ts";
 export * from "./row-security.ts";
 export * from "./runs.ts";
