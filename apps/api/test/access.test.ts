@@ -1116,6 +1116,8 @@ describe.skipIf(!hasDb)("access control", () => {
       "POST /api/audit/export": { kind: "open" },
       "GET /api/audit/settings": { kind: "open" },
       "PUT /api/audit/settings": { kind: "open" },
+      "GET /api/usage/reports": { kind: "open" },
+      "GET /api/usage/models": { kind: "open" },
       "POST /api/users": { kind: "open" },
       "PATCH /api/users/:id": { kind: "item", role: "admin", body: { disabled: false } },
       "POST /api/users/:id/password": {
@@ -1197,6 +1199,7 @@ describe.skipIf(!hasDb)("access control", () => {
       "GET /api/reports": { kind: "open" },
       "POST /api/reports": { kind: "open" },
       "GET /api/reports/:id": { kind: "item", role: "viewer" },
+      "POST /api/reports/:id/views": { kind: "item", role: "viewer" },
       "PUT /api/reports/:id": {
         kind: "item",
         role: "editor",

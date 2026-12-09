@@ -638,6 +638,7 @@ export class ScheduleService {
     jobId: string,
     scheduleId: string,
   ): Promise<"started" | "skipped" | "ignored" | "owner_unavailable"> {
+    let started: string | null = null;
     try {
       const out = await this.sql.begin(async (tx) => {
         // Read the schedule under its lock, so a disable or edit that commits first wins.
@@ -726,8 +727,11 @@ export class ScheduleService {
           },
           tx,
         );
+        started = s.report_id;
         return "started" as const;
       });
+      // After commit: a turn that queued a run counts as a run of its report.
+      if (out === "started" && started) this.runs.usage.run(started);
       // Turns that end without starting a run (design D5 of add-prometheus-metrics).
       if (out === "skipped") recordRunEnd("schedule", "skipped");
       if (out === "owner_unavailable") recordRunEnd("schedule", "failed");

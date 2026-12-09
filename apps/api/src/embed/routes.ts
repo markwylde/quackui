@@ -220,7 +220,9 @@ async function view(ctx: Ctx, appId: string, token: string): Promise<ShareView> 
     });
     throw publicFailure(err);
   }
-  return release(ctx, seen, made.accessKey, made.view);
+  const shown = await release(ctx, seen, made.accessKey, made.view);
+  ctx.deps.runs.usage.view(seen.report.id);
+  return shown;
 }
 
 /** Why a view failed, without what the API tells people with an account. */

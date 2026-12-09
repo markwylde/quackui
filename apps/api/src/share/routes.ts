@@ -174,7 +174,9 @@ async function view(ctx: Ctx, secret: string, password: string | undefined): Pro
     });
     throw publicFailure(err);
   }
-  return release(ctx, link, made.accessKey, made.view);
+  const shown = await release(ctx, link, made.accessKey, made.view);
+  ctx.deps.runs.usage.view(link.report_id);
+  return shown;
 }
 
 /** Why a view failed, without what the API tells people with an account. */

@@ -554,13 +554,27 @@ export class QueryService {
     client?: AbortSignal,
     asOf: Date = new Date(),
   ): Promise<string> {
+    return (await this.runBatchCounted(actor, modelId, request, client, asOf)).text;
+  }
+
+  /** As runBatch, also saying how many of its queries have a result (for usage counts). */
+  async runBatchCounted(
+    actor: Actor,
+    modelId: string,
+    request: QueryBatchRequest,
+    client?: AbortSignal,
+    asOf: Date = new Date(),
+  ): Promise<{ text: string; results: number }> {
     await requireModel(this.sql, actor, modelId);
-    const { parts, completedAt } = await this.batch(
+    const { parts, completedAt, results } = await this.batch(
       (signal) => this.load(actor, modelId, request.expectedModelVersion, signal),
       () => request.specs,
       { client, asOf },
     );
-    return `{"outcomes":[${parts.join(",")}],"completedAt":${JSON.stringify(completedAt)}}`;
+    return {
+      text: `{"outcomes":[${parts.join(",")}],"completedAt":${JSON.stringify(completedAt)}}`,
+      results,
+    };
   }
 
   /**
@@ -590,6 +604,8 @@ export class QueryService {
     parts: string[];
     outcomes: QueryBatchOutcome[];
     completedAt: string;
+    /** How many queries have a result. */
+    results: number;
   }> {
     const { client } = opts;
     // One instant for every query of the batch, so periods agree across blocks.
@@ -679,7 +695,7 @@ export class QueryService {
       await assertStable();
       const completedAt = new Date().toISOString();
       checkDeadline();
-      return { loaded, parts, outcomes, completedAt };
+      return { loaded, parts, outcomes, completedAt, results: sizes.length };
     } catch (error) {
       checkDeadline();
       throw error;

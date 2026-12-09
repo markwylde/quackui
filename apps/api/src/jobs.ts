@@ -25,11 +25,13 @@ import {
 } from "./runs/service.ts";
 import { cleanupShareLinks } from "./share/links.ts";
 import type { SourcesService } from "./sources/service.ts";
+import { purgeUsage } from "./usage/routes.ts";
 
 export const CLEANUP_QUEUE = "auth.cleanup";
 export const SCAN_QUEUE = "sources.scan";
 export const IMAGES_PURGE_QUEUE = "report-images.purge";
 export const AUDIT_PURGE_QUEUE = "audit.purge";
+export const USAGE_PURGE_QUEUE = "usage.purge";
 export const CACHE_PURGE_QUEUE = "query-cache.purge";
 
 export async function startJobs(
@@ -92,6 +94,13 @@ export async function startJobs(
     if (n) log.info("old audit entries purged", { n });
   });
   await boss.schedule(AUDIT_PURGE_QUEUE, "41 * * * *");
+
+  await boss.createQueue(USAGE_PURGE_QUEUE, { policy: "stately" });
+  await boss.work(USAGE_PURGE_QUEUE, async () => {
+    const n = await purgeUsage(sql);
+    if (n) log.info("old usage counts purged", { n });
+  });
+  await boss.schedule(USAGE_PURGE_QUEUE, "53 * * * *");
 
   sources.enqueue = async () => {
     await boss.send(SCAN_QUEUE, {});

@@ -30,4 +30,5 @@ export * from "./runs.ts";
 export * from "./share.ts";
 export * from "./sources.ts";
 export * from "./tokens.ts";
+export * from "./usage.ts";
 export * from "./users.ts";
