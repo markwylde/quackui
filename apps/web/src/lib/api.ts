@@ -53,6 +53,7 @@ import {
   ModelDetailResponseSchema,
   ModelGrantsResponseSchema,
   ModelListResponseSchema,
+  ModelUsageResponseSchema,
   ModelVersionSchema,
   type OidcLinkRequest,
   OidcLinkResponseSchema,
@@ -79,6 +80,7 @@ import {
   ReportRevisionListSchema,
   ReportRevisionResponseSchema,
   ReportShareLinksResponseSchema,
+  ReportUsageResponseSchema,
   type ResetByLinkRequest,
   RowPreviewResponseSchema,
   RowSecurityResponseSchema,
@@ -116,6 +118,7 @@ import {
   type UpdateUserRequest,
   type UploadSourceResponse,
   UploadSourceResponseSchema,
+  type UsageWindow,
   type User,
   UserAttributesResponseSchema,
   type UserDeletionSummary,
@@ -579,6 +582,16 @@ export const api = {
   auditSettings: () => request("/api/audit/settings", AuditSettingsSchema),
   saveAuditSettings: (body: PutAuditSettingsRequest) =>
     request("/api/audit/settings", AuditSettingsSchema, { method: "PUT", body }),
+
+  /** Counts one view of a report, once its tab is first shown (report-usage-statistics). */
+  recordView: (id: string) =>
+    request(`/api/reports/${id}/views`, null, { method: "POST", silent401: true }),
+  /** Admins: every report's views, runs and last use in the window. */
+  reportUsage: (days: UsageWindow) =>
+    request(`/api/usage/reports?days=${days}`, ReportUsageResponseSchema),
+  /** Admins: every model's queries, its reports' use and last use in the window. */
+  modelUsage: (days: UsageWindow) =>
+    request(`/api/usage/models?days=${days}`, ModelUsageResponseSchema),
 
   /** Everything but secrets for admins; names, types and whether enabled for editors. */
   listDestinations: () => request("/api/destinations", DestinationListResponseSchema),

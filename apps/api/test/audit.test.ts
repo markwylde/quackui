@@ -192,6 +192,7 @@ const EXEMPT: Record<string, string> = {
   "POST /api/reports/:id/runs": "File › Runs lists who asked for each run",
   "POST /api/runs/:id/cancel": "File › Runs shows the run's end",
   "POST /api/schedules/preview": "computes times, stores nothing",
+  "POST /api/reports/:id/views": "an anonymous usage count, not a change",
 };
 
 test("every mutating route records or says why not", () => {

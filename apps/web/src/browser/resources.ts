@@ -13,6 +13,7 @@ import {
   CreateFolderRequestSchema,
   CreatePostgresSourceRequestSchema,
   CreateReportRequestSchema,
+  DEFAULT_USAGE_WINDOW,
   DeliverySchema,
   DestinationRequestSchema,
   DestinationSchema,
@@ -22,6 +23,7 @@ import {
   FolderSchema,
   GroupRequestSchema,
   ModelSummarySchema,
+  ModelUsageResponseSchema,
   PutAttributeValuesRequestSchema,
   PutColumnSecurityRequestSchema,
   PutFolderGrantsRequestSchema,
@@ -31,6 +33,7 @@ import {
   ReportDetailSchema,
   ReportRevisionListSchema,
   ReportSummarySchema,
+  ReportUsageResponseSchema,
   RowPreviewResponseSchema,
   RowSecurityResponseSchema,
   RunAnswersSchema,
@@ -49,6 +52,8 @@ import {
   UpdateAttributeRequestSchema,
   UpdateEmbedAppRequestSchema,
   UpdatePostgresSourceRequestSchema,
+  USAGE_WINDOWS,
+  type UsageWindow,
   UserAttributeSchema,
   UserAttributeValuesSchema,
 } from "@quackui/shared";
@@ -1327,6 +1332,52 @@ define(
     await qc.invalidateQueries({ queryKey: AUDIT_KEY });
     return { fileName: file.fileName, bytes: file.blob.size, contentType: file.blob.type };
   },
+  admin,
+);
+const usageWindow = z.strictObject({
+  days: z
+    .union(
+      USAGE_WINDOWS.map((w) => z.literal(w)) as [
+        z.ZodLiteral<UsageWindow>,
+        ...z.ZodLiteral<UsageWindow>[],
+      ],
+    )
+    .optional()
+    .describe("Days, today included (UTC): 7, 30, 90 or 365; 30 when omitted"),
+});
+define(
+  "usage.reports",
+  usageWindow,
+  "List report usage",
+  {
+    description:
+      "Every report's views, runs and last-used times in the window, and whether it is unused",
+    schema: ReportUsageResponseSchema,
+    notes: [
+      "Unused: no views or runs in the window, and created before it began.",
+      "Views and queries count from recordingSince; counts never say who.",
+    ],
+    relatedCommands: ["usage.models", "workspace.openFile"],
+  },
+  "Reads usage counts",
+  { days: 90 },
+  (_, input) => api.reportUsage(input.days ?? DEFAULT_USAGE_WINDOW),
+  admin,
+);
+define(
+  "usage.models",
+  usageWindow,
+  "List model usage",
+  {
+    description:
+      "Every model's queries, its reports' views and runs, last use, and whether it is unused",
+    schema: ModelUsageResponseSchema,
+    notes: ["Unused: no queries and no use of its reports in the window, and created before it."],
+    relatedCommands: ["usage.reports", "workspace.openFile"],
+  },
+  "Reads usage counts",
+  { days: 30 },
+  (_, input) => api.modelUsage(input.days ?? DEFAULT_USAGE_WINDOW),
   admin,
 );
 define(

@@ -27,12 +27,15 @@ export function queryRoutes(handler: Handler) {
   return {
     "/api/models/:id/query": {
       POST: handler({ access: "viewer", body: RunQueryRequestSchema }, (ctx, body) =>
-        withRetryAfter(ctx, () =>
-          ctx.deps.queries.run(ctx.user as Actor, modelId(ctx), body.spec, {
+        withRetryAfter(ctx, async () => {
+          const id = modelId(ctx);
+          const result = await ctx.deps.queries.run(ctx.user as Actor, id, body.spec, {
             cache: body.cache,
             signal: ctx.req.signal,
-          }),
-        ),
+          });
+          ctx.deps.runs.usage.queries(id);
+          return result;
+        }),
       ),
     },
     "/api/models/:id/query/sql": {
@@ -49,16 +52,17 @@ export function queryRoutes(handler: Handler) {
           idleTimeout: 0,
         },
         (ctx, body) =>
-          withRetryAfter(ctx, async () =>
-            jsonText(
-              await ctx.deps.queries.runBatch(
-                ctx.user as Actor,
-                modelId(ctx),
-                body,
-                ctx.req.signal,
-              ),
-            ),
-          ),
+          withRetryAfter(ctx, async () => {
+            const id = modelId(ctx);
+            const { text, results } = await ctx.deps.queries.runBatchCounted(
+              ctx.user as Actor,
+              id,
+              body,
+              ctx.req.signal,
+            );
+            ctx.deps.runs.usage.queries(id, results);
+            return jsonText(text);
+          }),
       ),
     },
   };

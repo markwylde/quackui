@@ -34,6 +34,7 @@ import { recordRunEnd } from "../metrics.ts";
 import type { Loaded } from "../query/service.ts";
 import { measureKinds, measureKindsOf } from "../reports/routes.ts";
 import { parseJson } from "../sources/repo.ts";
+import { UsageRecorder } from "../usage/recorder.ts";
 
 export const RUN_QUEUE = "reports.run";
 export const SCHEDULED_QUEUE = "reports.scheduled";
@@ -171,12 +172,17 @@ export class RunService {
   boss: Boss | null = null;
   /** Every run this process is executing, from before its claim until it is done. */
   private readonly active = new Map<string, AbortController>();
+  /** Counts queued runs (report-usage-statistics); shared with the routes and schedules. */
+  readonly usage: UsageRecorder;
 
   constructor(
     private readonly sql: SQL,
     readonly config: RunConfig,
     private readonly queries: QueryRunner,
-  ) {}
+    usage?: UsageRecorder,
+  ) {
+    this.usage = usage ?? new UsageRecorder(sql);
+  }
 
   private needBoss(): Boss {
     if (!this.boss) throw new HttpError(503, "jobs_unavailable", "Runs aren't available yet");
@@ -206,7 +212,10 @@ export class RunService {
     const def = ReportDefinitionSchema.parse(parseJson(r.definition));
     const problem = answerProblem(def, await currentModel(this.sql, r.model_id), answers);
     if (problem) throw new HttpError(400, problem.code, problem.message);
-    return this.enqueue(r, def, answers, trigger);
+    const id = await this.enqueue(r, def, answers, trigger);
+    // After commit, so a count that fails can't undo the run.
+    this.usage.run(r.id);
+    return id;
   }
 
   async enqueue(

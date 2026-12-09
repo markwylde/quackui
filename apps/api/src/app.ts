@@ -26,6 +26,7 @@ import { runRoutes } from "./runs/routes.ts";
 import { shareRoutes } from "./share/routes.ts";
 import { postgresSourceRoutes } from "./sources/postgres-routes.ts";
 import { sourceRoutes } from "./sources/routes.ts";
+import { usageRoutes } from "./usage/routes.ts";
 import { userRoutes } from "./users/routes.ts";
 
 export function createRoutes(input: AppDeps) {
@@ -58,6 +59,7 @@ export function createRoutes(input: AppDeps) {
     ...shareRoutes(handler),
     ...embedRoutes(handler),
     ...auditRoutes(handler),
+    ...usageRoutes(handler),
   };
   applyTokenScopes(routes);
   instrumentRoutes(routes);

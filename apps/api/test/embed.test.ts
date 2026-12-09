@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -448,6 +448,32 @@ describe.skipIf(!hasDb)("embedding", () => {
     expect(withValues.details).not.toContain("Ops");
     const [used] = await app.sql`SELECT last_used_at FROM embed_apps WHERE id = ${a.id}`;
     expect(used.last_used_at).not.toBeNull();
+  });
+
+  test("a shown embed counts a view of its report; a refused token doesn't", async () => {
+    const a = await newApp();
+    const views = async () => {
+      await app.runs.usage.flush();
+      const [r] = await app.sql`SELECT COALESCE(sum(views), 0)::int AS n FROM report_usage_days
+        WHERE report_id = ${report}`;
+      return r.n as number;
+    };
+    const before = await views();
+    expect((await view(a.id, "not-a-token")).status).toBe(401);
+    expect((await view(a.id, token(a, { iat: now() - 500, exp: now() - 120 }))).status).toBe(401);
+    expect(await views()).toBe(before);
+    expect((await view(a.id, token(a))).status).toBe(200);
+    expect(await views()).toBe(before + 1);
+    // A count that can't be stored doesn't stop the embed.
+    const spy = spyOn(app.runs.usage as Any, "write").mockImplementation(() =>
+      Promise.reject(new Error("database down")),
+    );
+    try {
+      expect((await view(a.id, token(a))).status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await views()).toBe(before + 1);
   });
 
   test("several views of one app at once all load", async () => {

@@ -67,6 +67,7 @@ test("an admin lands on File › Home with every File page", async ({ page }) =>
     "Share links",
     "Embedding",
     "Audit log",
+    "Usage",
     "Account",
   ]);
   // Small-scale samples finish within seconds; the indicator goes once they are ready.

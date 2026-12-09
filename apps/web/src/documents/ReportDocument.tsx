@@ -37,6 +37,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import { hasRole } from "@/auth";
 import { CommandError } from "@/browser/commands";
 import { askToDelete, useDecisions } from "@/browser/decisions";
@@ -100,6 +101,7 @@ import {
   useForgetWhenGone,
 } from "@/shell/DocFrame";
 import { DocRibbon, type ModeControl, type RibbonTab } from "@/shell/Ribbon";
+import { docUrl } from "@/shell/routes";
 import { Status } from "@/shell/Status";
 import { useDoc } from "@/shell/slots";
 import { useWorkspace, useWorkspaceState } from "@/shell/workspace";
@@ -136,6 +138,24 @@ export function readAnswers(
     }
   }
   return { answers, ignored };
+}
+
+/**
+ * Counts one view of the report the first time its tab is shown with the report on screen
+ * (report-usage-statistics): not for tabs restored in the background, not again on switching
+ * back. A count that fails is of no concern to the reader.
+ */
+function useCountView(reportId: string, mode: "read" | "edit", active: boolean) {
+  const counted = useRef<string | null>(null);
+  // The address must already be this tab's: while another document opens, a restored tab can
+  // briefly look active before the workspace switches to the new one.
+  const path = useLocation().pathname;
+  const shown = active && path === docUrl({ kind: "report", ref: reportId }, mode);
+  useEffect(() => {
+    if (!shown || counted.current === reportId) return;
+    counted.current = reportId;
+    api.recordView(reportId).catch(() => {});
+  }, [reportId, shown]);
 }
 
 /** A report: Reading lays out the saved page; Editing is the canvas. Both keep runs and schedules below. */
@@ -202,6 +222,11 @@ export function ReportDocument() {
   // Editing a report the user can only view: the address works, the editor doesn't open.
   const forbidden = doc.mode === "edit" && !!report.data && !canEdit;
   useDocumentReady(!!report.data && !!model.data, error ?? (forbidden ? CANT_EDIT : null));
+  useCountView(
+    doc.ref,
+    doc.mode,
+    doc.active && !!report.data && !!model.data && !error && !forbidden,
+  );
   if (error)
     return <DocError error={error} what="report" onClose={() => void shell.closeDoc(doc.id)} />;
   if (forbidden)

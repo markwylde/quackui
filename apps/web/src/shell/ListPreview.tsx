@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
@@ -80,7 +81,12 @@ export type Column<T> = {
   width: string;
   render: (row: T) => ReactNode;
   align?: "right";
+  /** Offers sorting by this column when the grid is given `sort` and `onSort`. */
+  sortable?: boolean;
 };
+
+/** The column a grid is sorted by, and which way. */
+export type GridSort = { key: string; dir: "asc" | "desc" };
 
 /**
  * A selectable list. Arrow keys move the selection, Enter or double-click opens the row. Rows are
@@ -100,6 +106,8 @@ export function DataGrid<T>({
   footer,
   rowAttrs,
   onRowKey,
+  sort,
+  onSort,
 }: {
   label: string;
   columns: Column<T>[];
@@ -116,6 +124,10 @@ export function DataGrid<T>({
   rowAttrs?: (row: T) => { level: number; expanded?: boolean };
   /** Handles a key on a row first; return true to skip the default Up/Down/Enter handling. */
   onRowKey?: (e: KeyboardEvent, row: T, focus: (id: string) => void) => boolean;
+  /** The current order, shown on sortable column headers; the page sorts the rows. */
+  sort?: GridSort;
+  /** Called with a sortable column's key when its header is chosen. */
+  onSort?: (key: string) => void;
 }) {
   const template = columns.map((c) => c.width).join(" ");
   const refs = useRef(new Map<string, HTMLTableRowElement>());
@@ -169,15 +181,48 @@ export function DataGrid<T>({
             className="grid gap-x-4 bg-chrome px-3.5 py-2 text-left text-xs font-semibold text-fg-2"
             style={{ gridTemplateColumns: template }}
           >
-            {columns.map((c) => (
-              <th
-                key={c.key}
-                scope="col"
-                className={cn("block truncate font-semibold", c.align === "right" && "text-right")}
-              >
-                {c.label}
-              </th>
-            ))}
+            {columns.map((c) => {
+              const sorted = sort?.key === c.key ? sort.dir : null;
+              return (
+                <th
+                  key={c.key}
+                  scope="col"
+                  aria-sort={
+                    c.sortable && onSort
+                      ? sorted === "asc"
+                        ? "ascending"
+                        : sorted === "desc"
+                          ? "descending"
+                          : "none"
+                      : undefined
+                  }
+                  className={cn(
+                    "block truncate font-semibold",
+                    c.align === "right" && "text-right",
+                  )}
+                >
+                  {c.sortable && onSort ? (
+                    <button
+                      type="button"
+                      onClick={() => onSort(c.key)}
+                      className={cn(
+                        "inline-flex max-w-full items-center gap-1 truncate font-semibold hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
+                        sorted && "text-fg",
+                      )}
+                    >
+                      <span className="truncate">{c.label}</span>
+                      {sorted === "asc" ? (
+                        <ArrowUp aria-hidden className="size-3 shrink-0" />
+                      ) : sorted === "desc" ? (
+                        <ArrowDown aria-hidden className="size-3 shrink-0" />
+                      ) : null}
+                    </button>
+                  ) : (
+                    c.label
+                  )}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody className="block">

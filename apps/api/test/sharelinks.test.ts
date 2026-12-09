@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import type { ModelDefinition } from "@quackui/shared";
 import { makeDb } from "../../../packages/query/test/fixtures.ts";
@@ -287,6 +287,36 @@ describe.skipIf(!hasDb)("share links", () => {
     const masked = await view((await link()).secret);
     expect(masked.body.columnsMasked).toBe(true);
     expect(JSON.stringify(masked.body)).not.toContain("111111");
+  });
+
+  test("a shown link counts a view of its report; a refused one doesn't", async () => {
+    const id = await newReport({
+      filters: [],
+      blocks: [{ id: "s", type: "table", columns: [team] }],
+    });
+    const views = async () => {
+      await app.runs.usage.flush();
+      const [r] = await app.sql`SELECT COALESCE(sum(views), 0)::int AS n FROM report_usage_days
+        WHERE report_id = ${id}`;
+      return r.n as number;
+    };
+    const made = await link({ password: "long-password" }, boss, id);
+    expect((await view(made.secret, "wrong-password")).status).toBe(403);
+    expect(await views()).toBe(0);
+    expect((await view(made.secret, "long-password")).status).toBe(200);
+    expect(await views()).toBe(1);
+    const [u] = await app.sql`SELECT last_viewed_at FROM report_usage WHERE report_id = ${id}`;
+    expect(u.last_viewed_at).not.toBeNull();
+    // A count that can't be stored doesn't stop the view.
+    const spy = spyOn(app.runs.usage as Any, "write").mockImplementation(() =>
+      Promise.reject(new Error("database down")),
+    );
+    try {
+      expect((await view(made.secret, "long-password")).status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await views()).toBe(1);
   });
 
   test("filters, unused labels and empty reports", async () => {
