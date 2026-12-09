@@ -109,6 +109,7 @@ async function main() {
     await boss.stop({ graceful: true, timeout: 5000 }).catch(() => {});
     // Counts already made are written before the pool closes.
     await runs.usage.flush();
+    await queries.close();
     await sql.close();
     process.exit(0);
   };

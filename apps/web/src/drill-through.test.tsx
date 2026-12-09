@@ -246,6 +246,10 @@ describe("drill-through in Reading", () => {
       detail: { measure: "m:qty" },
       filters: [{ field: "d:cat", op: "eq", values: ["Toys"] }],
     });
+    // Every query names the report, so File › Queries attributes it (admin-slow-queries).
+    const bodies = calls.filter((c) => c.path.endsWith("/query")).map((c) => c.body);
+    expect(bodies.length).toBeGreaterThan(1);
+    for (const b of bodies) expect(b).toMatchObject({ reportId: REPORT });
   });
 
   test("Open report navigates with the context in the address", async () => {

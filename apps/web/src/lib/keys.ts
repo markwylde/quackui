@@ -29,6 +29,10 @@ export const AUDIT_KEY = ["audit"] as const;
 export const AUDIT_SETTINGS_KEY = ["audit-settings"] as const;
 export const usageKey = (list: "reports" | "models", days: number) =>
   ["usage", list, days] as const;
+/** File › Queries (admin-slow-queries); the window is absent for status and active. */
+export const QUERIES_KEY = ["queries"] as const;
+export const queriesKey = (list: string, window?: string) =>
+  window ? (["queries", list, window] as const) : (["queries", list] as const);
 export const SHARE_LINKS_KEY = ["share-links"] as const;
 export const ALL_SHARE_LINKS_KEY = ["share-links", "all"] as const;
 export const shareLinksKey = (reportId: string) => ["share-links", reportId] as const;

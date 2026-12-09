@@ -18,6 +18,7 @@ import { type AppDeps, errorResponse, errors, makeHandler, type RouteHandler } f
 import { HTTP_METHODS, httpDuration, httpInFlight, httpRequests } from "./metrics.ts";
 import { metricsRoutes } from "./metrics-routes.ts";
 import { modelRoutes } from "./models/routes.ts";
+import { queryMonitorRoutes } from "./query/monitor-routes.ts";
 import { queryRoutes } from "./query/routes.ts";
 import { imageRoutes } from "./reports/images.ts";
 import { revisionRoutes } from "./reports/revisions.ts";
@@ -60,6 +61,7 @@ export function createRoutes(input: AppDeps) {
     ...embedRoutes(handler),
     ...auditRoutes(handler),
     ...usageRoutes(handler),
+    ...queryMonitorRoutes(handler),
   };
   applyTokenScopes(routes);
   instrumentRoutes(routes);

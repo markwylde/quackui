@@ -1118,6 +1118,14 @@ describe.skipIf(!hasDb)("access control", () => {
       "PUT /api/audit/settings": { kind: "open" },
       "GET /api/usage/reports": { kind: "open" },
       "GET /api/usage/models": { kind: "open" },
+      // Admin only; the roles are covered in query-monitor.test.ts.
+      "GET /api/queries/status": { kind: "open" },
+      "GET /api/queries/active": { kind: "open" },
+      "GET /api/queries/slowest": { kind: "open" },
+      "GET /api/queries/failing": { kind: "open" },
+      "GET /api/queries/reports": { kind: "open" },
+      "GET /api/queries/models": { kind: "open" },
+      "POST /api/queries/:id/cancel": { kind: "open" },
       "POST /api/users": { kind: "open" },
       "PATCH /api/users/:id": { kind: "item", role: "admin", body: { disabled: false } },
       "POST /api/users/:id/password": {

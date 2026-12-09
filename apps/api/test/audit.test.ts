@@ -177,6 +177,7 @@ const RECORDED = [
   "PATCH /api/embed/apps/:id",
   "DELETE /api/embed/apps/:id",
   "POST /api/embed/apps/:id/rotate",
+  "POST /api/queries/:id/cancel",
 ];
 
 /** Those that don't, and why. */

@@ -1605,6 +1605,44 @@ describe("Report viewer", () => {
     expect(queries(calls2)[0]?.spec.filters).toEqual([]);
   });
 
+  test("every query of an open report names it, for File › Queries", async () => {
+    const def: ReportDefinitionInput = {
+      filters: [
+        {
+          id: "p1",
+          field: "d:cat",
+          op: "in",
+          values: [],
+          prompt: { label: "Category", required: false },
+        },
+      ],
+      blocks: tableDef.blocks,
+    };
+    const calls = api(viewer, def);
+    renderApp(`/reports/${REPORT}`);
+    await screen.findByRole("button", { name: "2024" });
+    // The prompt's value picker lists categories with a query of its own.
+    await waitFor(() =>
+      expect(
+        queries(calls).some((q) => q.spec.dimensions[0] === "d:cat" && q.spec.limit === 500),
+      ).toBe(true),
+    );
+    fireEvent.click(refreshButton());
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    for (const q of queries(calls)) expect(q).toMatchObject({ reportId: REPORT });
+    expect(batches(calls)[0]).toMatchObject({ reportId: REPORT });
+  });
+
+  test("Editing names the report in its queries and refreshes too", async () => {
+    const calls = api(editor, tableDef);
+    renderApp(`/reports/${REPORT}/edit`);
+    await waitFor(() => expect(queries(calls).length).toBeGreaterThan(0));
+    fireEvent.click(await screen.findByRole("button", { name: /^Refresh Data$/ }));
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    for (const q of queries(calls)) expect(q).toMatchObject({ reportId: REPORT });
+    expect(batches(calls)[0]).toMatchObject({ reportId: REPORT });
+  });
+
   test("drill from year to quarter and back up", async () => {
     const calls = api(viewer, tableDef);
     const user = userEvent.setup();

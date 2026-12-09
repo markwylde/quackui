@@ -9,13 +9,23 @@ export { formatValue } from "@quackui/report";
 export type PreviewScope = { docId: string; generation: string; modelVersion: number };
 export const reportPreviewKey = (docId: string) => ["report-preview", docId] as const;
 
-export function previewOptions(modelId: string, spec: QuerySpec, scope?: PreviewScope) {
+/** `reportId` names the report the query is for; it doesn't change the result, so not the key. */
+export function previewOptions(
+  modelId: string,
+  spec: QuerySpec,
+  scope?: PreviewScope,
+  reportId?: string,
+) {
   return {
     queryKey: scope
       ? [...reportPreviewKey(scope.docId), scope.generation, modelId, scope.modelVersion, spec]
       : ["query", modelId, spec],
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      api.runQuery(modelId, spec, { cache: scope ? "refresh" : "use", signal }),
+      api.runQuery(modelId, spec, {
+        cache: scope ? "refresh" : "use",
+        signal,
+        ...(reportId ? { reportId } : {}),
+      }),
     staleTime: 5 * 60_000,
     retry: false as const,
   };
@@ -68,6 +78,7 @@ export function useBlocksResults(
   modelId: string,
   blocks: (BlockSpecs | null)[],
   scope?: PreviewScope,
+  reportId?: string,
 ): BlockResults[] {
   const lists = blocks.map((specs) => (specs ? queryParts(specs) : []));
   const at = new Map<string, number>();
@@ -80,7 +91,9 @@ export function useBlocksResults(
       return seen;
     }),
   );
-  const qs = useQueries({ queries: specs.map((spec) => previewOptions(modelId, spec, scope)) });
+  const qs = useQueries({
+    queries: specs.map((spec) => previewOptions(modelId, spec, scope, reportId)),
+  });
   return lists.map((entries, b) => {
     const own = (i: number) => qs[indexes[b]?.[i] ?? -1];
     return {

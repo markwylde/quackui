@@ -187,6 +187,7 @@ export async function startApp(
       server.stop(true);
       await boss?.stop({ graceful: false, timeout: 1000 }).catch(() => {});
       await sources.run().catch(() => {});
+      await queries.close();
       // A borrowed database belongs to the caller.
       if (!opts.db) await db.drop();
     },

@@ -22,6 +22,7 @@ export type FilePage =
   | "embedding"
   | "audit"
   | "usage"
+  | "queries"
   | "account";
 
 export type Route =
@@ -45,6 +46,7 @@ export const FILE_PATH: Record<FilePage, string> = {
   embedding: "/admin/embedding",
   audit: "/admin/audit",
   usage: "/admin/usage",
+  queries: "/admin/queries",
   account: "/account",
 };
 
@@ -58,6 +60,7 @@ const FILE_MIN_ROLE: Partial<Record<FilePage, Role>> = {
   embedding: "admin",
   audit: "admin",
   usage: "admin",
+  queries: "admin",
 };
 
 /** Who may switch a document of this kind to Editing. */

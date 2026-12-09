@@ -31,7 +31,7 @@ import { afterRun, type DeliveryPlan, lockScheduleOf } from "../delivery/outbox.
 import { errors, HttpError } from "../http.ts";
 import { log } from "../log.ts";
 import { recordRunEnd } from "../metrics.ts";
-import type { Loaded } from "../query/service.ts";
+import type { Loaded, QueryContext } from "../query/service.ts";
 import { measureKinds, measureKindsOf } from "../reports/routes.ts";
 import { parseJson } from "../sources/repo.ts";
 import { UsageRecorder } from "../usage/recorder.ts";
@@ -55,6 +55,7 @@ export type QueryRunner = {
     loaded: Loaded,
     spec: QuerySpec,
     asOf?: Date,
+    context?: QueryContext,
   ): {
     sql: string;
     params: FilterValue[];
@@ -350,6 +351,7 @@ export class RunService {
     runId: string,
     run: {
       run_as: string | null;
+      report_id: string;
       model_id: string;
       definition: unknown;
       answers: unknown;
@@ -465,6 +467,7 @@ export class RunService {
           stored,
           clock.asOf,
           record,
+          { origin: "run", reportId: run.report_id, runId },
         );
         stored += r.bytes;
         if (part === "main" && block.id === alert?.blockId) main = r.result;
@@ -511,6 +514,7 @@ export class RunService {
     stored: number,
     asOf: Date,
     record: (periods: ResolvedPeriod[]) => Promise<void>,
+    context: QueryContext,
   ): Promise<{
     status: "ok" | "error" | "cancelled";
     bytes: number;
@@ -520,7 +524,7 @@ export class RunService {
   }> {
     let prepared: ReturnType<QueryRunner["prepare"]>;
     try {
-      prepared = this.queries.prepare(loaded, spec, asOf);
+      prepared = this.queries.prepare(loaded, spec, asOf, context);
     } catch (err) {
       const e = err instanceof HttpError ? err : null;
       const message = e?.message ?? String(err);
