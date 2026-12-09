@@ -46,6 +46,7 @@ export const AUDIT_ACTIONS = {
     "report.restore",
     "report.duplicate",
     "report.move",
+    "report.tags",
     "report.delete",
     "folder.create",
     "folder.update",

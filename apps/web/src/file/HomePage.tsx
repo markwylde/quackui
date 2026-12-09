@@ -1,6 +1,14 @@
 import { isActiveRun } from "@quackui/shared";
 import { useQuery } from "@tanstack/react-query";
-import { Boxes, Database, FileBarChart2, FilePlus2, Loader2, TriangleAlert } from "lucide-react";
+import {
+  Boxes,
+  Database,
+  FileBarChart2,
+  FilePlus2,
+  Loader2,
+  Star,
+  TriangleAlert,
+} from "lucide-react";
 import { Link } from "react-router";
 import { hasRole } from "@/auth";
 import { RUN_STATUS_LABEL, RUN_STATUS_TONE, triggerText } from "@/components/runs/RunBits";
@@ -14,6 +22,8 @@ import { FilePage } from "@/shell/ListPreview";
 import { useWorkspace, useWorkspaceState } from "@/shell/workspace";
 import { Dot, Panel, PanelEmpty, PanelFoot, PanelRow, StartCard } from "./parts";
 
+/** How many favourite reports File › Home lists before linking to the rest. */
+const HOME_FAVOURITES = 8;
 const TONE_DOT = { green: "ok", amber: "warn", red: "bad", blue: "info" } as const;
 
 function greeting(now = new Date()) {
@@ -30,6 +40,9 @@ export function HomePage() {
   const last = openCount === 0 ? ws.lastSession() : null;
   const health = useQuery({ queryKey: ["health"], queryFn: api.health });
   const reports = useQuery({ queryKey: REPORTS_KEY, queryFn: api.listReports });
+  const favourites = (reports.data ?? [])
+    .filter((r) => r.favourite)
+    .sort((a, b) => a.name.localeCompare(b.name));
   const models = useQuery({ queryKey: MODELS_KEY, queryFn: api.listModels });
   const sources = useQuery({
     queryKey: SOURCES_KEY,
@@ -134,45 +147,73 @@ export function HomePage() {
       )}
 
       <div className="grid grid-cols-1 items-start gap-3.5 lg:grid-cols-3">
-        <Panel
-          title="Recent"
-          labelledBy="home-recent"
-          className="lg:col-span-2"
-          action={
-            last && (
-              <Button variant="outline" size="sm" onClick={reopen}>
-                Reopen last session ({last.docs.length}{" "}
-                {last.docs.length === 1 ? "document" : "documents"})
-              </Button>
-            )
-          }
-        >
-          {recent.length === 0 && (
-            <PanelEmpty>
-              {firstRun && !hasModel
-                ? "Nothing opened yet. Once a model exists you can start a report, or open the sample Sales overview."
-                : "Documents you open appear here."}
-            </PanelEmpty>
-          )}
-          {recent.slice(0, 6).map((r) => {
-            const Icon = DOCS[r.kind].icon;
-            return (
+        <div className="flex min-w-0 flex-col gap-3.5 lg:col-span-2">
+          <Panel
+            title="Recent"
+            labelledBy="home-recent"
+            action={
+              last && (
+                <Button variant="outline" size="sm" onClick={reopen}>
+                  Reopen last session ({last.docs.length}{" "}
+                  {last.docs.length === 1 ? "document" : "documents"})
+                </Button>
+              )
+            }
+          >
+            {recent.length === 0 && (
+              <PanelEmpty>
+                {firstRun && !hasModel
+                  ? "Nothing opened yet. Once a model exists you can start a report, or open the sample Sales overview."
+                  : "Documents you open appear here."}
+              </PanelEmpty>
+            )}
+            {recent.slice(0, 6).map((r) => {
+              const Icon = DOCS[r.kind].icon;
+              return (
+                <PanelRow
+                  key={`${r.kind}:${r.ref}`}
+                  onClick={() => shell.openDoc(r)}
+                  lead={<Icon aria-hidden className="size-[17px] text-fg-2" strokeWidth={1.6} />}
+                  main={<strong className="font-semibold">{r.title}</strong>}
+                  sub={DOCS[r.kind].noun}
+                  trail={when(r.at)}
+                />
+              );
+            })}
+            <PanelFoot>
+              <Link to="/reports" className="text-accent-deep hover:underline">
+                All reports →
+              </Link>
+            </PanelFoot>
+          </Panel>
+          <Panel title="Favourites" labelledBy="home-favourites">
+            {reports.isSuccess && favourites.length === 0 && (
+              <PanelEmpty>Star a report in File › Reports to keep it here.</PanelEmpty>
+            )}
+            {favourites.slice(0, HOME_FAVOURITES).map((r) => (
               <PanelRow
-                key={`${r.kind}:${r.ref}`}
-                onClick={() => shell.openDoc(r)}
-                lead={<Icon aria-hidden className="size-[17px] text-fg-2" strokeWidth={1.6} />}
-                main={<strong className="font-semibold">{r.title}</strong>}
-                sub={DOCS[r.kind].noun}
-                trail={when(r.at)}
+                key={r.id}
+                onClick={() => shell.openDoc({ kind: "report", ref: r.id }, "read")}
+                lead={
+                  <Star
+                    aria-hidden
+                    className="size-[17px] fill-current text-accent-deep"
+                    strokeWidth={1.6}
+                  />
+                }
+                main={<strong className="font-semibold">{r.name}</strong>}
+                sub={r.model.name}
               />
-            );
-          })}
-          <PanelFoot>
-            <Link to="/reports" className="text-accent-deep hover:underline">
-              All reports →
-            </Link>
-          </PanelFoot>
-        </Panel>
+            ))}
+            {favourites.length > HOME_FAVOURITES && (
+              <PanelFoot>
+                <Link to="/reports?favourites=1" className="text-accent-deep hover:underline">
+                  All favourites →
+                </Link>
+              </PanelFoot>
+            )}
+          </Panel>
+        </div>
 
         <div className="flex min-w-0 flex-col gap-3.5">
           <Panel title="Needs attention" labelledBy="home-attention">

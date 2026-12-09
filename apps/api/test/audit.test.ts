@@ -153,6 +153,7 @@ const RECORDED = [
   "DELETE /api/reports/:id",
   "POST /api/reports/:id/duplicate",
   "POST /api/reports/:id/move",
+  "PUT /api/reports/:id/tags",
   "POST /api/reports/:id/revisions/:revision/restore",
   "POST /api/reports/:id/export",
   "POST /api/runs/:id/export",
@@ -194,6 +195,8 @@ const EXEMPT: Record<string, string> = {
   "POST /api/runs/:id/cancel": "File › Runs shows the run's end",
   "POST /api/schedules/preview": "computes times, stores nothing",
   "POST /api/reports/:id/views": "an anonymous usage count, not a change",
+  "PUT /api/reports/:id/favourite": "a personal shortlist, not a change to the report",
+  "DELETE /api/reports/:id/favourite": "a personal shortlist, not a change to the report",
 };
 
 test("every mutating route records or says why not", () => {

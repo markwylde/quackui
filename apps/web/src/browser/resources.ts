@@ -23,6 +23,7 @@ import {
   FolderGrantsResponseSchema,
   FolderSchema,
   GroupRequestSchema,
+  MAX_REPORT_SEARCH,
   ModelSummarySchema,
   ModelUsageResponseSchema,
   PutAttributeValuesRequestSchema,
@@ -39,6 +40,7 @@ import {
   ReportDetailSchema,
   ReportRevisionListSchema,
   ReportSummarySchema,
+  ReportTagsSchema,
   ReportUsageResponseSchema,
   RowPreviewResponseSchema,
   RowSecurityResponseSchema,
@@ -66,6 +68,7 @@ import {
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { saveFile } from "@/components/export/exports";
+import { refreshReport } from "@/components/report/organise";
 import {
   hasUnsavedEdits,
   restoreRevision,
@@ -411,19 +414,32 @@ define(
 
 define(
   "reports.list",
-  z.strictObject({ folderId: id.optional().describe("Only reports directly in this folder") }),
+  z.strictObject({
+    folderId: id.optional().describe("Only reports directly in this folder"),
+    q: z
+      .string()
+      .max(MAX_REPORT_SEARCH)
+      .optional()
+      .describe("Only reports whose name, description, tags or contents hold every word"),
+  }),
   "List reports",
   {
     description: "Report summaries the caller can view, each with its folder and permission",
     schema: z.array(ReportSummarySchema),
-    relatedCommands: ["folders.list", "reports.move"],
+    relatedCommands: ["folders.list", "reports.move", "reports.setFavourite", "reports.setTags"],
     notes: [
       'permission is "edit" when you may change, move or delete the report; "view" when you may only open and run it.',
+      "tags are shared; favourite is the caller's own. With q, match names where each report matched.",
     ],
   },
   "Reads reports",
   {},
-  (_, { folderId }) => (folderId ? api.listFolderReports(folderId) : api.listReports()),
+  (_, { folderId, q }) =>
+    q?.trim()
+      ? api.searchReports(q, { folderId })
+      : folderId
+        ? api.listFolderReports(folderId)
+        : api.listReports(),
 );
 define(
   "reports.inspect",
@@ -509,6 +525,46 @@ define(
     await qc.invalidateQueries({ queryKey: REPORTS_KEY });
     await qc.invalidateQueries({ queryKey: FOLDERS_KEY });
     return moved;
+  },
+  editor,
+);
+define(
+  "reports.setFavourite",
+  report.extend({ favourite: z.boolean() }),
+  "Star or unstar a report",
+  {
+    description: "The report's favourite state for the person",
+    schema: z.object({ reportId: z.uuid(), favourite: z.boolean() }),
+    relatedCommands: ["reports.list", "workspace.filterList"],
+    notes: ["Favourites are personal. Needs view of the report."],
+  },
+  "Changes the person's favourites",
+  { reportId: exampleId, favourite: true },
+  async ({ qc }, { reportId, favourite }) => {
+    await api.setFavourite(reportId, favourite);
+    await refreshReport(qc, reportId);
+    return { reportId, favourite };
+  },
+);
+define(
+  "reports.setTags",
+  report.extend({ tags: ReportTagsSchema }),
+  "Replace a report's tags",
+  {
+    description: "The report's tags after the change",
+    schema: z.object({ reportId: z.uuid(), tags: z.array(z.string()) }),
+    relatedCommands: ["reports.list", "workspace.filterList"],
+    notes: [
+      "Needs edit on the report. At most 10 tags of 1–32 characters; repeats ignoring case are dropped. Tags don't change the revision.",
+    ],
+  },
+  "Changes the report's tags for everyone",
+  { reportId: exampleId, tags: ["Finance"] },
+  async ({ qc }, { reportId, tags }) => {
+    const saved = await api.setReportTags(reportId, tags);
+    qc.setQueryData(reportKey(reportId), saved);
+    await refreshReport(qc, reportId);
+    return { reportId, tags: saved.tags };
   },
   editor,
 );

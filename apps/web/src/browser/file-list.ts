@@ -10,6 +10,10 @@ type Filters = {
   modelId?: string;
   /** File › Reports: the selected folder, or "" for all reports. */
   folderId?: string;
+  /** File › Reports: only the person's favourites. */
+  favourites?: boolean;
+  /** File › Reports: reports with this tag, ignoring case, or "" for any. */
+  tag?: string;
   reportId?: string;
   status?: z.output<typeof RunStatusSchema> | "";
   /** File › Audit log: its kind, action, result, person and days. */
@@ -28,7 +32,20 @@ const list = commandBinding<{
   filters: Filters;
   setFilters: (filters: Filters) => void;
   more?: () => Promise<unknown>;
+  /** True while rows for the current filters are still being fetched. */
+  loading?: boolean;
 }>();
+
+const FILTER_WAIT_MS = 15_000;
+
+/** Waits until the bound list has rows for its current filters (or there is no list). */
+async function settled() {
+  const end = Date.now() + FILTER_WAIT_MS;
+  while (list.get()?.loading) {
+    if (Date.now() > end) throw new CommandError("timeout", "The list didn’t finish loading.");
+    await new Promise((r) => setTimeout(r, 16));
+  }
+}
 export const useFileListCommands = list.useBinding;
 export const getFileList = list.get;
 const define = commandsFor(list);
@@ -51,6 +68,12 @@ define(
       .or(z.literal(""))
       .optional()
       .describe('File › Reports: show one folder\'s reports, or "" for all'),
+    favourites: z.boolean().optional().describe("File › Reports: only the person's favourites"),
+    tag: z
+      .string()
+      .max(32)
+      .optional()
+      .describe('File › Reports: reports with this tag, ignoring case, or "" for any'),
     reportId: z.uuid().or(z.literal("")).optional(),
     status: RunStatusSchema.or(z.literal("")).optional(),
     kind: AuditKindSchema.or(z.literal("")).optional().describe("File › Audit log"),
@@ -64,10 +87,12 @@ define(
   "Current filter values",
   "Updates the list and its preview",
   { query: "sales" },
-  (context, patch) => {
+  async (context, patch) => {
     if (Object.keys(patch).some((key) => !(key in context.filters)))
       throw new CommandError("invalid_input", "Use filters supported by the current File list.");
     flushSync(() => context.setFilters(patch));
+    // A search or filter the server answers: return once its rows are showing.
+    await settled();
     return { ...context.filters, ...patch };
   },
 );

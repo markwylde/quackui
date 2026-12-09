@@ -31,6 +31,7 @@ export * from "./mask.ts";
 export * from "./parts.ts";
 export * from "./pivot.ts";
 export * from "./queries.ts";
+export * from "./search.ts";
 export * from "./sections.ts";
 export * from "./through.ts";
 export * from "./truncation.ts";

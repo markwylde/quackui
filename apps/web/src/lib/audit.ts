@@ -50,6 +50,7 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   "report.restore": "Restored report revision",
   "report.duplicate": "Duplicated report",
   "report.move": "Moved report",
+  "report.tags": "Changed report tags",
   "report.delete": "Deleted report",
   "folder.create": "Created folder",
   "folder.update": "Changed folder",
