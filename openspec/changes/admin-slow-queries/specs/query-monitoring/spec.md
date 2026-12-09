@@ -234,7 +234,7 @@ A signed-in caller or API token waiting on a cancelled query SHALL receive 409 `
 - **THEN** the visitor sees the share link's unavailable message
 
 ### Requirement: Queries page
-File › Queries at `/admin/queries` SHALL be admin only. It SHALL show the status, and switch between Active (the default), Slowest, Failing, Reports and Models. Slowest, Failing, Reports and Models SHALL offer the 24-hour, 7-day and 30-day windows. The list and window SHALL be kept in the address; an unknown list or window SHALL fall back to the default.
+File › Queries at `/admin/queries` SHALL be admin only. It SHALL show the status, and switch between Active (the default), Slowest, Failing, Reports and Models. Slowest, Failing, Reports and Models SHALL offer the 24-hour, 7-day and 30-day windows. The list and window SHALL be kept in the address, leaving out a default; an unknown list or window SHALL fall back to the default.
 
 #### Scenario: Find the heaviest report
 - **WHEN** an admin opens File › Queries, chooses Reports and 30 days

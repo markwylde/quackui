@@ -84,7 +84,7 @@ SQL is truncated to 8 KiB of UTF-8 without splitting a character, and NUL bytes 
 Each process keeps `Map<id, { controller, inserted }>` of its executions. Each execution's signal is `AbortSignal.any([callerSignal, controller.signal])`; `execute` decides "admin cancel" by `controller.signal.aborted`, not by the combined signal's reason.
 
 `POST /api/queries/:id/cancel` (non-UUID id → 404):
-1. If the id is in the local registry, await `recorder.inserted(id)` (bounded, a few seconds) so the row exists.
+1. Await the execution's writes queued so far on this instance, `recorder.settled(id)` (bounded, a few seconds; at once for an id it doesn't know), so a query started just now has its row and one that just ended has its ending.
 2. In one transaction: `SELECT … FOR UPDATE` the row — none → 404; `ended_at` set → 409 `query_finished`; `cancel_requested_at` already set → 204 with no change; otherwise set `cancel_requested_at = now()` and write the `query.cancel` audit entry with `ctx.audit(tx, …)` (D9).
 3. After commit, abort locally if the id is in the registry; otherwise the owner's poller does.
 4. Answer 204.

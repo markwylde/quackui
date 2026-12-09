@@ -206,7 +206,7 @@ async function status(ctx: Ctx): Promise<QueryStatusResponse> {
     FROM report_runs WHERE status IN ('queued', 'running')`;
   const [c]: { entries: number; bytes: string; hits: string; expired: number }[] = await sql`
     SELECT count(*)::int AS entries, COALESCE(sum(bytes), 0)::bigint AS bytes,
-      COALESCE(sum(hits), 0)::bigint AS hits,
+      COALESCE(sum(hits) FILTER (WHERE expires_at > now()), 0)::bigint AS hits,
       (count(*) FILTER (WHERE expires_at <= now()))::int AS expired
     FROM query_cache`;
   return {

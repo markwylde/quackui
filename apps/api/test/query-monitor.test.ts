@@ -472,6 +472,8 @@ describe.skipIf(!hasDb)("query monitoring", () => {
         origin: "app",
         status: "running",
       });
+      expect(entry.details.ranMs).toBeGreaterThanOrEqual(0);
+      expect(entry.details.ranMs).toBeLessThan(30_000);
       // Again: 409, and nothing more recorded.
       expect((await cancel(id)).status).toBe(409);
       const entries = await app.sql`SELECT 1 FROM audit_log WHERE target_id = ${id}`;
@@ -491,6 +493,7 @@ describe.skipIf(!hasDb)("query monitoring", () => {
         const [entry] = await app.sql`SELECT * FROM audit_log WHERE target_id = ${id}`;
         expect(entry.target_name).toBe("Retail / Sales overview");
         expect(entry.details.status).toBe("waiting");
+        expect(entry.details.ranMs).toBeGreaterThanOrEqual(0);
       } finally {
         for (const r of releases) r();
       }

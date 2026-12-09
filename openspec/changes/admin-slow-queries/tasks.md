@@ -29,7 +29,7 @@
 
 - [x] 5.1 Add the query monitoring API methods and query keys, and File › Queries at `/admin/queries` (route, File menu with `Gauge`, FileView) with the status strip, Active/Slowest/Failing/Reports/Models switch (Active default), window selector, 5-second refresh of status and of Active while chosen, detail panel, Cancel with confirmation (success and 409 both refresh; 409 message), address state with fallback and opening report/model rows (none for the no-report row); verify with component tests and update the admin menu lists in `apps/web/src/app.test.tsx` and `apps/web/src/shell/routes.test.ts`, including non-admin direct access
 - [x] 5.2 Add `queries.status`, `queries.list` and `queries.cancel` (pending decision) in `apps/web/src/browser/resources.ts`, the `queries` admin guard in `workspace.openFile`, and coverage JSON entries; verify `coverage.test.ts` and command tests for listing, a confirmed and a declined cancel, `query_finished`, and an editor's permission error
-- [ ] 5.3 Extend e2e coverage for the Queries page (status, slowest list after opening a report, SQL detail, report ranking) and capture light and dark screenshots; verify `scripts/e2e.sh` passes
+- [x] 5.3 Extend e2e coverage for the Queries page (status, slowest list after opening a report, SQL detail, report ranking) and capture light and dark screenshots; verify `scripts/e2e.sh` passes
 
 ## 6. Integration check
 

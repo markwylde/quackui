@@ -370,7 +370,6 @@ export function queryOutcome(err: unknown, signal?: AbortSignal): QueryOutcome {
     case "query_timeout":
       return "timeout";
     case "cancelled":
-    case "query_cancelled":
       return "cancelled";
     case "query_too_large":
       return "too_large";

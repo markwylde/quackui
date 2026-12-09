@@ -34,7 +34,8 @@ export function duration(ms: number | null): string {
   const total = Math.round(ms / 1000);
   if (total < 60) return `${total} s`;
   const m = Math.floor(total / 60);
-  return `${m} min ${total - m * 60} s`;
+  const rest = total - m * 60;
+  return rest ? `${m} min ${rest} s` : `${m} min`;
 }
 
 /**
