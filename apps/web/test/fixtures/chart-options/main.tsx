@@ -8,6 +8,7 @@ import { ChartPlot } from "../../../src/components/report/charts/ChartPlot";
 import "../../../src/styles.css";
 
 const chartData: ChartData = {
+  other: { categories: 0, series: 0 },
   categories: [
     { value: "North", label: "North" },
     { value: "South", label: "South" },

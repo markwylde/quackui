@@ -12,6 +12,7 @@ import {
 import { returnedRows } from "./alerts.ts";
 import { valueLabel } from "./chart.ts";
 import { blockFields } from "./fields.ts";
+import { remapFolds } from "./folds.ts";
 import { compareValues } from "./pivot.ts";
 
 /** The most sections a tab shows on screen and in a PDF. Data files include every one. */
@@ -72,26 +73,33 @@ function splitResult(
 ): (value: ResultValue) => QueryResult {
   const at = columnOf(result, field);
   const groups = new Map<string, ResultValue[][]>();
+  /** Each section's rows' indexes in the whole result, to carry "Other" rows over. */
+  const origins = new Map<string, number[]>();
   const without = (row: ResultValue[]) => row.filter((_, i) => i !== at);
   if (at >= 0)
-    for (const row of result.rows) {
+    result.rows.forEach((row, r) => {
       const key = sectionKey(valueAt(result, row, at));
       const list = groups.get(key) ?? [];
       list.push(keepColumn ? row : without(row));
       groups.set(key, list);
-    }
+      const from = origins.get(key) ?? [];
+      from.push(r);
+      origins.set(key, from);
+    });
   const columns = at < 0 || keepColumn ? result.columns : result.columns.filter((_, i) => i !== at);
   const limited = new Set(
     result.limitedPartitions?.map((v) => sectionKey(result.columns[at]?.masked ? MASK : v)),
   );
   return (value) => {
     const rows = groups.get(sectionKey(value)) ?? [];
+    const folds = remapFolds(result.folds, origins.get(sectionKey(value)) ?? []);
     return {
       ...result,
       columns,
       rows,
       rowCount: rows.length,
       limitedPartitions: limited.has(sectionKey(value)) ? [value] : [],
+      ...(folds ? { folds } : {}),
     };
   };
 }

@@ -6,9 +6,12 @@ import {
   cutByServer,
   formatValue,
   type Grid,
+  isOther,
   kpiValues,
   maskResults,
+  OTHER_LABEL,
   pivot,
+  remapFolds,
   resultFieldFormat,
   scaleRows,
   sectionKey,
@@ -151,7 +154,10 @@ function chartData(block: DataBlock, main: QueryResult, lead: string[] = []): Ex
       return { kind: rc.kind, role: rc.role, ...(format ? { format } : {}) };
     }),
     header: [idx.map((i) => (main.columns[i] as ResultColumn).label)],
-    rows: main.rows.map((row) => idx.map((i) => row[i] ?? null)),
+    // A folded field's "Other" rows read "Other", never an empty value (charts-cut-off-data).
+    rows: main.rows.map((row, r) =>
+      idx.map((i, j) => (isOther(main, r, ids[j]) ? OTHER_LABEL : (row[i] ?? null))),
+    ),
     rowHeaderColumns: 0,
   };
 }
@@ -220,11 +226,12 @@ function bySection(section: TabSection, main: QueryResult) {
   const at = main.columns.findIndex((c) => c.id === section.field);
   const values = sectionValues(section, [main]);
   const rank = new Map(values.map((v, i) => [sectionKey(v), i]));
-  const rows = [...main.rows].sort(
-    (a, b) =>
-      (rank.get(sectionKey(a[at] ?? null)) ?? 0) - (rank.get(sectionKey(b[at] ?? null)) ?? 0),
-  );
-  return { values, main: { ...main, rows } };
+  const order = main.rows.map((_, i) => i);
+  const rankOf = (i: number) => rank.get(sectionKey(main.rows[i]?.[at] ?? null)) ?? 0;
+  order.sort((a, b) => rankOf(a) - rankOf(b));
+  const rows = order.map((i) => main.rows[i] as ResultValue[]);
+  const folds = remapFolds(main.folds, order);
+  return { values, main: { ...main, rows, ...(folds ? { folds } : {}) } };
 }
 
 /**

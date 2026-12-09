@@ -49,6 +49,11 @@ export type Compiled = {
    * saying that the row's partition was cut by the per-partition limit.
    */
   partition?: { column: number; cutColumn: boolean };
+  /**
+   * Folded queries: one trailing column per fold, after the result's columns, holding how many
+   * values the row's "Other" combines, or empty when the row isn't "Other" for that field.
+   */
+  folds?: { field: string }[];
 };
 
 const isTimestamp = (type: string | null) => !!type && /^(TIMESTAMP|DATETIME)/i.test(type.trim());
@@ -420,7 +425,14 @@ function aggregate(m: QMeasure, arg: string): string {
   }
 }
 
-function renderPass(plan: Plan, pass: Pass, p: Params): string {
+/**
+ * How a pass folds (design D2): each folded dimension is kept only when its value (with the
+ * partition's) is in `top<k>`, otherwise empty, with `o<k>` saying it stands for "Other". With
+ * measure filters, only base rows of the unfolded result's groups count.
+ */
+type PassFold = { dims: Map<number, number>; partition: number | null; semiJoin: boolean };
+
+function renderPass(plan: Plan, pass: Pass, p: Params, fold?: PassFold): string {
   const alias = new Map(pass.tableKeys.map((k, i) => [k, `t${i}`]));
   const table = (r: { alias: string; schema: string; table: string }) =>
     `${ident(r.alias)}.${ident(r.schema)}.${ident(r.table)}`;
@@ -468,6 +480,20 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
       p,
     );
   const where = plan.resolved.dimFilters.map(({ dim, filter }) => dimFilter(dim, filter));
+  if (fold) {
+    const part = fold.partition === null ? null : plan.resolved.dims[fold.partition];
+    for (const [i, k] of fold.dims) {
+      const on = [`tk${k}.v IS NOT DISTINCT FROM ${dimExpr(plan.resolved.dims[i] as QDim)}`];
+      if (part) on.push(`tk${k}.pt IS NOT DISTINCT FROM ${dimExpr(part)}`);
+      from.push(`LEFT JOIN top${k} tk${k} ON ${on.join(" AND ")}`);
+    }
+    if (fold.semiJoin)
+      where.push(
+        `EXISTS (SELECT 1 FROM fullrows fr WHERE ${plan.resolved.dims
+          .map((d, i) => `fr.c${i} IS NOT DISTINCT FROM ${dimExpr(d)}`)
+          .join(" AND ")})`,
+      );
+  }
   // The row filter: one predicate per pass, before aggregation and latest-date choice (D4).
   if (plan.row.kind === "none") where.push("FALSE");
   else if (plan.row.kind === "anyOf") {
@@ -484,7 +510,14 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
     where.push(rules.length === 1 ? (rules[0] as string) : `(${rules.join(" OR ")})`);
   }
   const whereSql = where.length ? `\n  WHERE ${where.join("\n    AND ")}` : "";
-  const dims = plan.resolved.dims.map((d, i) => `${dimExpr(d)} AS d${i}`);
+  const dims = plan.resolved.dims.map((d, i) => {
+    const k = fold?.dims.get(i);
+    return k === undefined
+      ? `${dimExpr(d)} AS d${i}`
+      : `CASE WHEN tk${k}.kept THEN ${dimExpr(d)} END AS d${i}`;
+  });
+  const flagNames = fold ? [...fold.dims.values()].map((k) => `o${k}`) : [];
+  if (fold) for (const k of fold.dims.values()) dims.push(`(tk${k}.kept IS NULL) AS o${k}`);
   const groupBy = dims.length ? `\n  GROUP BY ${dims.map((_, i) => i + 1).join(", ")}` : "";
 
   if (plan.dimensionsOnly)
@@ -524,7 +557,7 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
   }
 
   // Latest period: keep rows at the latest known `over` value within each group.
-  const partition = plan.resolved.dims.map((_, i) => `d${i}`).join(", ");
+  const partition = [...plan.resolved.dims.map((_, i) => `d${i}`), ...flagNames].join(", ");
   const args = pass.measures
     .filter(({ measure }) => measure.column || measure.expr)
     .map(({ index, measure }) => `${argOf(measure)} AS a${index}`);
@@ -534,7 +567,7 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
     `  ${from.join("\n  ")}${whereSql}`,
   ].join("\n");
   const keep = "o IS NOT NULL AND o = lo";
-  const outerDims = plan.resolved.dims.map((_, i) => `d${i}`);
+  const outerDims = [...plan.resolved.dims.map((_, i) => `d${i}`), ...flagNames];
   const aggs = pass.measures.map(({ index, measure }) => {
     const agg = aggregate(measure, measure.column || measure.expr ? `a${index}` : "*");
     return `CASE WHEN count(*) FILTER (WHERE ${keep}) > 0 THEN ${agg} FILTER (WHERE ${keep}) END AS m${index}`;
@@ -543,34 +576,60 @@ function renderPass(plan: Plan, pass: Pass, p: Params): string {
   return `SELECT ${[...outerDims, ...aggs].join(", ")}\n  FROM (${windowed}) w${outerDims.length ? `\n  GROUP BY ${outerDims.join(", ")}` : ""}`;
 }
 
-/** Compile a plan to one SQL statement returning columns c0.. in the requested order. */
-export function render(plan: Plan): Compiled {
-  const p = new Params();
+/** The rows of a plan's passes, joined, filtered and with analytic outputs, before order. */
+type Assembly = {
+  rows: string[];
+  /** ORDER BY terms of the requested order and tie-breakers, without the partition. */
+  order: string[];
+  outputCount: number;
+  partCol: string | null;
+  fieldIndex: Map<string, number>;
+};
+
+/**
+ * Assembles the rows from passes `<prefix>0..`. Folded passes (`flags` = their `o<k>` columns)
+ * also group by the flags, carry them as columns, and skip measure filters (applied before
+ * folding, D2).
+ */
+function assemble(
+  plan: Plan,
+  p: Params,
+  ctes: string[],
+  prefix: "p" | "f",
+  flags: string[],
+): Assembly {
   const { dims, measures } = plan.resolved;
-  const ctes = plan.passes.map((pass, i) => `p${i} AS (\n  ${renderPass(plan, pass, p)}\n)`);
+  const folded = flags.length > 0;
   const passOf = new Map<number, number>();
   plan.passes.forEach((pass, i) => {
     for (const { index } of pass.measures) passOf.set(index, i);
   });
 
   const dimCols: string[] = [];
+  const flagCols: string[] = [];
   let body: string;
   if (plan.passes.length === 1) {
-    dimCols.push(...dims.map((_, i) => `p0.d${i}`));
-    body = "FROM p0";
+    dimCols.push(...dims.map((_, i) => `${prefix}0.d${i}`));
+    flagCols.push(...flags.map((o) => `${prefix}0.${o}`));
+    body = `FROM ${prefix}0`;
   } else if (dims.length === 0) {
-    body = `FROM ${plan.passes.map((_, i) => `p${i}`).join(" CROSS JOIN ")}`;
+    body = `FROM ${plan.passes.map((_, i) => `${prefix}${i}`).join(" CROSS JOIN ")}`;
   } else {
-    const keyCols = dims.map((_, i) => `d${i}`).join(", ");
+    const key = folded ? "fk" : "k";
+    const keyCols = [...dims.map((_, i) => `d${i}`), ...flags].join(", ");
     ctes.push(
-      `k AS (\n  ${plan.passes.map((_, i) => `SELECT ${keyCols} FROM p${i}`).join("\n  UNION\n  ")}\n)`,
+      `${key} AS (\n  ${plan.passes.map((_, i) => `SELECT ${keyCols} FROM ${prefix}${i}`).join("\n  UNION\n  ")}\n)`,
     );
-    dimCols.push(...dims.map((_, i) => `k.d${i}`));
+    dimCols.push(...dims.map((_, i) => `${key}.d${i}`));
+    flagCols.push(...flags.map((o) => `${key}.${o}`));
     body = [
-      "FROM k",
+      `FROM ${key}`,
       ...plan.passes.map(
         (_, i) =>
-          `LEFT JOIN p${i} ON ${dims.map((__, j) => `k.d${j} IS NOT DISTINCT FROM p${i}.d${j}`).join(" AND ")}`,
+          `LEFT JOIN ${prefix}${i} ON ${[
+            ...dims.map((__, j) => `${key}.d${j} IS NOT DISTINCT FROM ${prefix}${i}.d${j}`),
+            ...flags.map((o) => `${key}.${o} = ${prefix}${i}.${o}`),
+          ].join(" AND ")}`,
       ),
     ].join("\n  ");
   }
@@ -579,7 +638,7 @@ export function render(plan: Plan): Compiled {
   const partitionOnly = plan.spec.partitionAdded && dims.length === 1 && plan.passes.length > 1;
   const passCol = (k: number) => {
     const at = passOf.get(k) as number;
-    const sql = `p${at}.m${k}`;
+    const sql = `${prefix}${at}.m${k}`;
     const { aggregation: agg, masked } = measures[k] as QMeasure;
     return partitionOnly &&
       !masked &&
@@ -588,14 +647,16 @@ export function render(plan: Plan): Compiled {
       ? `coalesce(${sql}, 0)`
       : sql;
   };
-  const { partition, partitionLimit } = plan.spec;
+  const { partition } = plan.spec;
   const fieldIndex = new Map<string, number>([
     ...plan.spec.dimensions.map((id, i) => [id, i] as const),
     ...plan.spec.measures.map((id, k) => [id, dims.length + k] as const),
   ]);
   const partCol = partition === undefined ? null : `c${fieldIndex.get(partition)}`;
+  const foldCols = folded ? (plan.spec.folds ?? []).map((f) => `c${fieldIndex.get(f.field)}`) : [];
   // Analytic outputs are computed over the filtered rows (analytic-calculations D4): the rows
   // carry helper columns `h<n>` for the values they need, and an outer layer adds windows.
+  // Folded rows: "Other" is a value of its own, apart from the empty value (D2).
   const helpers: string[] = [];
   const helper = (sql: string) => {
     helpers.push(`${sql} AS h${helpers.length}`);
@@ -614,6 +675,10 @@ export function render(plan: Plan): Compiled {
         if (c === null) return NONE;
         if (!parts.includes(c)) parts.push(c);
       }
+      // A folded dimension's "Other" is apart from its empty value.
+      flags.forEach((o, k) => {
+        if (parts.includes(foldCols[k] as string)) parts.push(o);
+      });
       if (x.fn === "rank")
         return `(CASE WHEN ${h} IS NOT NULL THEN CAST(rank() OVER (PARTITION BY ${[...parts, `${h} IS NULL`].join(", ")} ORDER BY ${h} DESC) AS DOUBLE) END)`;
       return `(${h} / nullif(sum(${h}) OVER (${parts.length ? `PARTITION BY ${parts.join(", ")}` : ""}), 0))`;
@@ -621,9 +686,10 @@ export function render(plan: Plan): Compiled {
     const along = dimCol(x.dim);
     if (along === null) return NONE;
     // The section stays a partition even as the along dimension: each section is its own result.
-    const others = plan.spec.dimensions
-      .map((_, i) => `c${i}`)
-      .filter((c) => c !== along || c === partCol);
+    const others = [
+      ...plan.spec.dimensions.map((_, i) => `c${i}`).filter((c) => c !== along || c === partCol),
+      ...flags,
+    ];
     // Numbers as DOUBLE: a RANGE offset overflows on unsigned integer types.
     const key = x.dimKind === "number" ? `CAST(${along} AS DOUBLE)` : along;
     const over = `${others.length ? `PARTITION BY ${others.join(", ")} ` : ""}ORDER BY ${key} ASC NULLS LAST`;
@@ -661,13 +727,16 @@ export function render(plan: Plan): Compiled {
   const select = [
     ...dimCols.map((c, i) => `${c} AS c${i}`),
     ...outputSql.flatMap((sql, k) => (sql === null ? [] : [`${sql} AS c${dims.length + k}`])),
+    ...flagCols.map((c, i) => `${c} AS ${flags[i]}`),
     ...helpers,
   ];
   const outputCount = dims.length + outputSql.length;
 
-  const where = plan.resolved.measureFilters.map(({ index, kind, timestamp, type, filter }) =>
-    filterSql(`c${dims.length + index}`, kind, timestamp, type, filter, p),
-  );
+  const where = folded
+    ? []
+    : plan.resolved.measureFilters.map(({ index, kind, timestamp, type, filter }) =>
+        filterSql(`c${dims.length + index}`, kind, timestamp, type, filter, p),
+      );
   // No applicable rule: an ungrouped aggregate would still return one row (D3).
   if (plan.row.kind === "none") where.unshift("FALSE");
   const sort = plan.spec.sort.filter((s) => s.field !== partition);
@@ -694,20 +763,88 @@ export function render(plan: Plan): Compiled {
       return sql ? `${sql} AS c${i}` : `c${i}`;
     });
     rows = [
-      `SELECT ${outer.join(", ")} FROM (`,
+      `SELECT ${[...outer, ...flags].join(", ")} FROM (`,
       ...rows.map((r) => `  ${r.replaceAll("\n", "\n  ")}`),
       ") a",
     ];
   }
+  return { rows, order, outputCount, partCol, fieldIndex };
+}
+
+const indent = (lines: string[], by: string) =>
+  lines.map((r) => `${by}${r.replaceAll("\n", `\n${by}`)}`);
+
+/** Compile a plan to one SQL statement returning columns c0.. in the requested order. */
+export function render(plan: Plan): Compiled {
+  const p = new Params();
+  const { dims, measures } = plan.resolved;
+  const ctes = plan.passes.map((pass, i) => `p${i} AS (\n  ${renderPass(plan, pass, p)}\n)`);
+  const { rows, order, outputCount, partCol, fieldIndex } = assemble(plan, p, ctes, "p", []);
+  const { partition, partitionLimit } = plan.spec;
+  const folds = plan.spec.folds ?? [];
+
   let from = rows;
-  if (partCol !== null && partitionLimit !== undefined) {
+  if (folds.length) {
+    // Folding (D2): the unfolded rows rank each folded dimension's values, then the passes run
+    // again with the values past the first N combined.
+    ctes.push(
+      [
+        "fullrows AS (",
+        `  SELECT *, row_number() OVER (${order.length ? `ORDER BY ${order.join(", ")}` : ""}) AS rn FROM (`,
+        ...indent(rows, "    "),
+        "  ) z",
+        ")",
+      ].join("\n"),
+    );
+    folds.forEach((f, k) => {
+      const c = `c${fieldIndex.get(f.field)}`;
+      const pt = partCol === null ? [] : [`${partCol} AS pt`];
+      ctes.push(
+        `ranked${k} AS (\n  SELECT ${[`${c} AS v`, ...pt].join(", ")}, row_number() OVER (${partCol === null ? "" : `PARTITION BY ${partCol} `}ORDER BY min(rn)) AS r\n  FROM fullrows GROUP BY ${[c, ...(partCol === null ? [] : [partCol])].join(", ")}\n)`,
+        `top${k} AS (\n  SELECT ${["v", ...(partCol === null ? [] : ["pt"])].join(", ")}, TRUE AS kept FROM ranked${k} WHERE r <= ${f.count}\n)`,
+        `left${k} AS (\n  SELECT ${partCol === null ? "" : "pt, "}count(*) AS n FROM ranked${k} WHERE r > ${f.count}${partCol === null ? "" : " GROUP BY pt"}\n)`,
+      );
+    });
+    const fold: PassFold = {
+      dims: new Map(folds.map((f, k) => [fieldIndex.get(f.field) as number, k])),
+      partition: partition === undefined ? null : (fieldIndex.get(partition) as number),
+      semiJoin: plan.resolved.measureFilters.length > 0,
+    };
+    plan.passes.forEach((pass, i) => {
+      ctes.push(`f${i} AS (\n  ${renderPass(plan, pass, p, fold)}\n)`);
+    });
+    const flags = folds.map((_, k) => `o${k}`);
+    const folded = assemble(plan, p, ctes, "f", flags);
+    // Per fold, the values its "Other" row combines; empty on other rows.
+    const counts = folds.map((_, k) => `CASE WHEN a.o${k} THEN coalesce(l${k}.n, 0) END AS x${k}`);
+    const joins = folds.map(
+      (_, k) =>
+        `LEFT JOIN left${k} l${k} ON ${partCol === null ? "TRUE" : `l${k}.pt IS NOT DISTINCT FROM a.${partCol}`}`,
+    );
+    from = [
+      "SELECT * FROM (",
+      `  SELECT ${[...Array.from({ length: outputCount }, (_, i) => `a.c${i}`), ...counts].join(", ")} FROM (`,
+      ...indent(folded.rows, "    "),
+      "  ) a",
+      ...joins.map((j) => `  ${j}`),
+      ") w",
+    ];
+    // Named rows first, in the query's order; a folded second dimension never reorders the first.
+    order.splice(
+      0,
+      order.length,
+      "x0 IS NOT NULL",
+      ...folded.order,
+      ...flags.slice(1).map((_, k) => `x${k + 1} IS NOT NULL`),
+    );
+  } else if (partCol !== null && partitionLimit !== undefined) {
     // The limit applies within each partition, after measure filters. `cut` marks the partitions
     // it shortened, without keeping their extra rows.
     const inPartition = `PARTITION BY ${partCol}${order.length ? ` ORDER BY ${order.join(", ")}` : ""}`;
     from = [
       `SELECT ${Array.from({ length: outputCount }, (_, i) => `c${i}`).join(", ")}, n > ${partitionLimit} AS cut FROM (`,
       `  SELECT *, row_number() OVER (${inPartition}) AS rn, count(*) OVER (PARTITION BY ${partCol}) AS n FROM (`,
-      ...rows.map((r) => `    ${r.replaceAll("\n", "\n    ")}`),
+      ...indent(rows, "    "),
       "  ) f",
       `) q WHERE rn <= ${partitionLimit}`,
     ];
@@ -760,6 +897,7 @@ export function render(plan: Plan): Compiled {
     shownSql: p.shownSql(sql),
     columns,
     limit: plan.spec.limit,
+    ...(folds.length ? { folds: folds.map((f) => ({ field: f.field })) } : {}),
     ...(partition === undefined
       ? {}
       : {

@@ -14,6 +14,7 @@ const categories = Array.from({ length: sampled ? 5 : 100 }, (_, index) => ({
   label: `Category ${index + 1}`,
 }));
 const data: ChartData = {
+  other: { categories: 0, series: 0 },
   categories,
   series: Array.from({ length: 12 }, (_, index) => ({
     key: `series-${index + 1}`,

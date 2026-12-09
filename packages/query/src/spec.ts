@@ -58,6 +58,10 @@ export type NormalisedSpec = {
   calculations: Calculation[];
   /** Detail rows of the table this measure is aggregated from; absent for aggregate queries. */
   detail?: { measure: string };
+  /** Dimensions whose values past the first `count` combine into "Other"; absent when none. */
+  folds?: { field: string; count: number }[];
+  /** A folded query also asked for a limit (refused); set only with `folds`. */
+  limitSet?: true;
 };
 
 const stable = (v: unknown) => JSON.stringify(v);
@@ -114,6 +118,13 @@ export function normalise(spec: QuerySpec, maxRows: number): NormalisedSpec {
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     // Only when set, so aggregate queries keep their cache keys.
     ...(spec.detail ? { detail: { measure: spec.detail.measure } } : {}),
+    // Only when set, so unfolded queries keep their cache keys.
+    ...(spec.folds
+      ? {
+          folds: spec.folds.map((f) => ({ field: f.field, count: f.count })),
+          ...(spec.limit !== undefined ? { limitSet: true as const } : {}),
+        }
+      : {}),
   };
 }
 
@@ -654,6 +665,29 @@ export function resolve(
       "too_large",
       `This query's calculations are too large: over ${CALC_LIMITS.queryOps} operations`,
     );
+
+  const folded = new Set<string>();
+  for (const f of spec.folds ?? []) {
+    const label = labelOf(f.field);
+    if (folded.has(f.field)) add("duplicate_field", `"${label}" is folded twice`, f.field);
+    else if (f.field === spec.partition)
+      add(
+        "fold_field",
+        `"${label}" splits the result into sections, so it can't be folded`,
+        f.field,
+      );
+    else if (!spec.dimensions.includes(f.field))
+      add(
+        "fold_field",
+        `Only a dimension of the query can be folded; "${label}" isn't one`,
+        f.field,
+      );
+    folded.add(f.field);
+  }
+  if (spec.folds && spec.limitSet)
+    add("fold_limit", "A query that folds values into Other can't also set a limit");
+  if (spec.folds && spec.detail)
+    add("not_in_detail", "Detail rows can't be folded into Other", spec.folds[0]?.field);
 
   const sorted = new Set<string>();
   for (const s of spec.sort) {

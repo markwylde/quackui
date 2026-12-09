@@ -5,6 +5,9 @@ import {
   chartModelSeriesId,
   chartRoleFields,
   isCut,
+  OTHER_LABEL,
+  otherNotes,
+  otherRows,
   valueLabel,
 } from "@quackui/report";
 import type {
@@ -200,18 +203,23 @@ export function rangeTemplate(block: ChartBlock, result: QueryResult): TemplateP
   const labels: string[] = [];
   const data: number[][] = [];
   let invalid = 0;
+  const categoryField = chartRoleFields(block, "category")[0];
+  const other = otherRows(result, categoryField);
   for (const [index, row] of result.rows.slice(0, LIMIT).entries()) {
     const [category, low, high] = columns.map((column) => row[column]);
     const from = asChartNumber(low);
     const to = asChartNumber(high);
-    if (category == null || from === null || to === null || to < from) {
+    // "Other" has an empty category but is a range like any other.
+    const folded = other.has(index);
+    if ((category == null && !folded) || from === null || to === null || to < from) {
       invalid++;
       continue;
     }
     data.push([labels.length, from, to]);
-    labels.push(valueLabel(category));
+    labels.push(folded ? OTHER_LABEL : valueLabel(category ?? null));
     rows.push(index);
   }
+  const combined = Math.max(0, ...other.values());
   return {
     defaults: data.length
       ? {
@@ -233,9 +241,10 @@ export function rangeTemplate(block: ChartBlock, result: QueryResult): TemplateP
     rows,
     warnings: [
       ...(invalid ? [`${invalid} ranges have missing or reversed bounds.`] : []),
+      ...otherNotes({ categories: combined, series: 0 }),
       ...note(result, 0),
     ],
-    drillField: chartRoleFields(block, "category")[0],
+    drillField: categoryField,
   };
 }
 

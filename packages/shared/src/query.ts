@@ -76,6 +76,19 @@ export type ResolvedPeriodInfo = z.infer<typeof ResolvedPeriodSchema>;
 export const SortSchema = z.object({ field: FieldId, dir: z.enum(["asc", "desc"]) });
 export type Sort = z.infer<typeof SortSchema>;
 
+export const MAX_FOLDS = 2;
+export const MAX_FOLD_COUNT = 1000;
+
+/**
+ * Keep the first `count` values of a dimension in the result's sort order and combine every
+ * other value into one "Other" value, aggregated from the underlying rows.
+ */
+export const FoldSchema = z.strictObject({
+  field: FieldId,
+  count: z.number().int().min(1).max(MAX_FOLD_COUNT),
+});
+export type Fold = z.infer<typeof FoldSchema>;
+
 export const QuerySpecSchema = z
   .object({
     dimensions: z.array(FieldId).max(MAX_QUERY_FIELDS).default([]),
@@ -97,6 +110,8 @@ export const QuerySpecSchema = z
      * is aggregated from, with measures as each row's value.
      */
     detail: z.strictObject({ measure: FieldId }).optional(),
+    /** Dimensions whose values past the first `count` are combined into "Other" rows. */
+    folds: z.array(FoldSchema).min(1).max(MAX_FOLDS).optional(),
   })
   .refine((s) => s.dimensions.length + s.measures.length <= MAX_QUERY_FIELDS, {
     message: `A query can have at most ${MAX_QUERY_FIELDS} fields`,
@@ -130,6 +145,17 @@ export type ResultColumn = z.infer<typeof ResultColumnSchema>;
 export const RowScopeSchema = z.enum(["unrestricted", "limited", "none"]);
 export type RowScope = z.infer<typeof RowScopeSchema>;
 
+/**
+ * Per folded field, the rows (0-based) that are "Other" for it and how many distinct values of
+ * the field each combines within its partition. Present, possibly with no rows, whenever the
+ * spec folds; the folded column is empty on those rows.
+ */
+export const ResultFoldSchema = z.object({
+  field: z.string(),
+  rows: z.array(z.object({ row: z.number().int().min(0), values: z.number().int().min(0) })),
+});
+export type ResultFold = z.infer<typeof ResultFoldSchema>;
+
 export const QueryResultSchema = z.object({
   columns: z.array(ResultColumnSchema),
   rows: z.array(z.array(ResultValueSchema)),
@@ -137,6 +163,7 @@ export const QueryResultSchema = z.object({
   truncated: z.boolean(),
   /** Partition values whose rows the query limit cut; set only for partitioned queries. */
   limitedPartitions: z.array(ResultValueSchema).optional(),
+  folds: z.array(ResultFoldSchema).optional(),
   sql: z.string(),
   params: z.array(FilterValueSchema),
   durationMs: z.number(),

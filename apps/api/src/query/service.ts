@@ -27,6 +27,7 @@ import {
   type QueryResult,
   type QuerySpec,
   type ResolvedPeriod,
+  type ResultFold,
   type ResultValue,
   type SourceChange,
   type SqlPreview,
@@ -439,7 +440,7 @@ export class QueryService {
         notReady.push({ alias: b.alias, sourceId: b.source_id, status: "pending" });
         continue;
       }
-      if (!row || row.status !== "ready" || !catalog) {
+      if (row?.status !== "ready" || !catalog) {
         notReady.push({ alias: b.alias, sourceId: b.source_id, status: row?.status ?? "missing" });
         continue;
       }
@@ -849,12 +850,28 @@ export class QueryService {
       }
       limitedPartitions = [...cut.values()];
     }
+    let folds: ResultFold[] | undefined;
+    if (compiled.folds) {
+      // One trailing column per fold: the values the row's "Other" combines, else empty.
+      const width = compiled.columns.length;
+      folds = compiled.folds.map(({ field }, k) => ({
+        field,
+        rows: rows.flatMap((row, i) => {
+          const values = row[width + k];
+          return values === null || values === undefined
+            ? []
+            : [{ row: i, values: Number(values) }];
+        }),
+      }));
+      rows = rows.map((row) => row.slice(0, width));
+    }
     const result: QueryResult = {
       columns: compiled.columns.map((c, i) => ({ ...c, type: reply.types[i] ?? "VARCHAR" })),
       rows,
       rowCount: rows.length,
       truncated,
       ...(limitedPartitions ? { limitedPartitions } : {}),
+      ...(folds ? { folds } : {}),
       sql: compiled.shownSql,
       params: compiled.shownParams,
       durationMs: Math.round(performance.now() - started),

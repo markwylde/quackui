@@ -1,18 +1,24 @@
 import {
   asChartNumber,
   type ChartOptionObject,
+  categoryKey,
   chartColumn,
   chartData,
   chartDateUtc,
   chartModelSeriesId,
   chartRoleFields,
   chartRoleSlots,
+  foldedKey,
+  OTHER_KEY,
+  otherNotes,
   valueLabel,
 } from "@quackui/report";
 import type { ChartBlock, ChartJson, QueryResult, ResultValue } from "@quackui/shared";
 import type { TemplatePlot } from "./templateOptions";
 
 const LIMIT = 2_000;
+/** "Other" without a palette: a grey with 3:1 or more on the light and dark surfaces. */
+const OTHER_GREY = "#8a8580";
 
 function resultKey(value: ResultValue | undefined) {
   return JSON.stringify(value ?? null);
@@ -69,6 +75,7 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
     ...(shaped.totalSeries > shaped.series.length
       ? [`Showing ${shaped.series.length} of ${shaped.totalSeries} series.`]
       : []),
+    ...otherNotes(shaped.other),
     ...(shaped.dropped ? [`${shaped.dropped} negative values omitted.`] : []),
     ...(shaped.nonNumeric.length ? [`${shaped.nonNumeric.join(", ")} could not be plotted.`] : []),
   ];
@@ -76,7 +83,7 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
   const splitColumn = chartColumn(block, result, "split");
   const rowFor = new Map(
     result.rows.map((row, index) => [
-      JSON.stringify([row[categoryColumn] ?? null, row[splitColumn] ?? null]),
+      `${foldedKey(result, index, categoryField, row[categoryColumn])}|${foldedKey(result, index, splitField, splitColumn < 0 ? null : row[splitColumn])}`,
       index,
     ]),
   );
@@ -103,10 +110,17 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
       const index = indexes[point];
       const value = index === undefined ? null : shaped.series[0]?.points[index]?.value;
       if (value == null || (type === "pie" && value === 0)) return [];
-      const row = rowFor.get(JSON.stringify([category.value, null]));
+      const row = rowFor.get(`${categoryKey(category)}|null`);
       if (row !== undefined) rows.add(row);
       retainedRows.push(row);
-      return [{ id: resultKey(category.value), name: category.label, value }];
+      return [
+        {
+          id: category.other ? OTHER_KEY : resultKey(category.value),
+          name: category.label,
+          value,
+          ...(category.other ? { itemStyle: { color: OTHER_GREY } } : {}),
+        },
+      ];
     });
     markRows[id] = retainedRows;
     return {
@@ -130,7 +144,7 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
   const series = shaped.series.map((series, index) => {
     const id = seriesId(series.key);
     markRows[id] = categories.map((category) => {
-      const row = rowFor.get(JSON.stringify([category.value, series.value]));
+      const row = rowFor.get(`${categoryKey(category)}|${splitField ? series.key : "null"}`);
       if (row !== undefined) rows.add(row);
       return row;
     });
@@ -143,6 +157,7 @@ export function categoricalTemplate(block: ChartBlock, result: QueryResult): Tem
       ...(area ? { areaStyle: {} } : {}),
       ...(mixed && index > 0 ? { yAxisIndex: 1 } : {}),
       ...(type === "pictorialBar" ? { symbol: "roundRect" } : {}),
+      ...(series.other ? { itemStyle: { color: OTHER_GREY } } : {}),
       data: indexes.map((index) => series.points[index]?.value ?? null),
     };
   });

@@ -6,6 +6,7 @@ import {
   blockParts,
   blockQueries,
   calculationEdit,
+  chartRoleFields,
   chartRoleSlots,
   conditionalOf,
   conditionalProblems,
@@ -17,6 +18,8 @@ import {
   duplicateTabProblem,
   type FieldInfo,
   freeTabName,
+  isCategoryChart,
+  MAX_CHART_CATEGORIES,
   MAX_SECTIONS,
   type MeasureKinds,
   moveToIndex,
@@ -1270,7 +1273,15 @@ define(
   block.extend({
     properties: z.strictObject({
       title: z.string().max(200).optional(),
-      limit: z.number().int().positive().max(10000).optional(),
+      limit: z
+        .number()
+        .int()
+        .positive()
+        .max(10000)
+        .optional()
+        .describe(
+          "Tables and crosstabs: max rows. Category charts: max categories (1–100), the rest drawn as Other. Other charts have none",
+        ),
       pageSize: PageSizeSchema.optional(),
       totals: z
         .strictObject({ rows: z.boolean(), columns: z.boolean(), grand: z.boolean() })
@@ -1302,7 +1313,7 @@ define(
   }),
   "Configure block properties",
   { ...reportBlockResult, notes: [...fieldNotes, ...kpiNotes] },
-  'Updates title, max rows, rows per page (a number or "all"), totals, fixed headers, cross-filter settings, filters, or a KPI\'s target, comparison and better direction',
+  'Updates title, max rows (max categories on a category chart), rows per page (a number or "all"), totals, fixed headers, cross-filter settings, filters, or a KPI\'s target, comparison and better direction',
   { ...example, properties: { title: "Sales by region" } },
   (context, input) => {
     target(context, input.docId);
@@ -1312,6 +1323,17 @@ define(
       throw new CommandError("invalid_input", "Target, comparison and better are KPI settings.");
     if (original.type === "kpi" && input.properties.crossFilter)
       throw new CommandError("invalid_input", "A KPI has no values to click.");
+    const limit = input.properties.limit;
+    if (limit !== undefined && original.type === "chart") {
+      // The same rules as Properties: only a category chart without a split has Max categories.
+      if (!isCategoryChart(original) || chartRoleFields(original, "split").length)
+        throw new CommandError("invalid_input", "This chart has no max rows.");
+      if (limit > MAX_CHART_CATEGORIES)
+        throw new CommandError(
+          "invalid_input",
+          `A chart shows at most ${MAX_CHART_CATEGORIES} categories; the rest are combined into Other.`,
+        );
+    }
     const merged: Record<string, unknown> = { ...original, ...input.properties };
     for (const k of kpiKeys) if (merged[k] === null) delete merged[k];
     for (const k of ["crossFilter", "ignoreCrossFilters"] as const)

@@ -4,7 +4,10 @@ import {
   chartPrimaryDataset,
   chartRoleFields,
   chartRoleSlots,
+  isOtherRow,
   newBlock,
+  otherRows,
+  otherText,
   primaryChartDatasetId,
   type ResolvedChartMap,
   resolveChartMap,
@@ -19,6 +22,7 @@ import {
   type ChartOptionObject,
   isChartOptionObject,
   type QueryResult,
+  type ResultValue,
 } from "@quackui/shared";
 import type { ECElementEvent, EChartsCoreOption } from "echarts/core";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
@@ -66,14 +70,33 @@ function useMap(asset: ChartAsset | undefined) {
   return state?.asset === asset ? state : undefined;
 }
 
+/** Ends the text that stands in for an "Other" cell in the data view: no model value has it. */
+const OTHER_MARK = "\u2060";
+
+/** "Other" for a folded field of a row, with what it combines; undefined when the row isn't. */
+function otherCell(
+  block: ChartBlock,
+  result: QueryResult,
+  rowIndex: number,
+  field: string,
+): string | undefined {
+  const values = otherRows(result, field).get(rowIndex);
+  if (values === undefined) return;
+  const series = chartRoleFields(block, "split")[0] === field || block.series === field;
+  return otherText(values, series ? "series" : "categories");
+}
+
 /** A template chart's default tooltip: each column of the row, in its effective format. */
 export function rowTooltipText(
   block: ChartBlock,
   result: QueryResult,
   row: QueryResult["rows"][number],
 ): string {
+  const at = result.rows.indexOf(row);
   return result.columns
     .map(({ id, label, kind, role }, index) => {
+      const other = at >= 0 ? otherCell(block, result, at, id) : undefined;
+      if (other) return `${label}: ${other}`;
       const v = row[index] ?? null;
       const format = resultFieldFormat(block, result, id);
       return `${label}: ${format && v !== null ? formatValue(v, kind, role, format) : valueLabel(v)}`;
@@ -247,6 +270,8 @@ export function TemplateChart({
     if (!onMark && (!field || !drill || !canDrill)) return;
     const row = rowForMark(event) ?? modelDatasetRow(readOption(), event, result);
     if (!row) return;
+    // "Other" stands for many values: nothing to drill into, through or filter by.
+    if (isOtherRow(result, result.rows.indexOf(row))) return;
     const context = Object.fromEntries(
       result.columns.map(({ id }, index) => [id, row[index] ?? null]),
     );
@@ -291,14 +316,32 @@ export function TemplateChart({
     [block, result, rowForMark],
   );
   const failed = !!(geographic?.error || plot.error || resolution?.ok === false);
+  const shownRows =
+    failed || !resolution || !plot.rows.length
+      ? result.rows
+      : (plot.dataViewRows ??
+        plot.rows.flatMap((index) => (result.rows[index] ? [result.rows[index]] : [])));
+  const folded = !!result.folds?.some((fold) => fold.rows.length);
+  // The data view names "Other" with what it combines, and drills from no "Other" row.
   const plottedRows = {
     ...result,
-    rows:
-      failed || !resolution || !plot.rows.length
-        ? result.rows
-        : (plot.dataViewRows ??
-          plot.rows.flatMap((index) => (result.rows[index] ? [result.rows[index]] : []))),
+    rows: !folded
+      ? shownRows
+      : (() => {
+          const at = new Map(result.rows.map((row, index) => [row, index]));
+          return shownRows.map((row) => {
+            const index = at.get(row);
+            if (index === undefined || !isOtherRow(result, index)) return row;
+            return row.map((value, column): ResultValue => {
+              const id = result.columns[column]?.id;
+              const other = id ? otherCell(block, result, index, id) : undefined;
+              return other ? `${other}${OTHER_MARK}` : value;
+            });
+          });
+        })(),
   };
+  const allows = (row: Record<string, ResultValue>) =>
+    !Object.values(row).some((v) => typeof v === "string" && v.endsWith(OTHER_MARK));
   const options = resolution?.ok ? resolution.options : undefined;
 
   return (
@@ -372,6 +415,7 @@ export function TemplateChart({
                     ...drill,
                     can: (id) =>
                       (id === field || !!plot.drillFields?.includes(id)) && drill.can(id),
+                    allows,
                   }
                 : undefined
             }

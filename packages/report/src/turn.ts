@@ -16,6 +16,7 @@ import { chartRoleSlots, dropChartRole } from "./chart-edit.ts";
 import { chartRoleFields } from "./chart-roles.ts";
 import { formattedFields, withMeasureFormats } from "./conditional.ts";
 import { type FieldInfo, tableFields } from "./fields.ts";
+import { MAX_CHART_CATEGORIES } from "./folds.ts";
 import { blockFieldFormat } from "./format.ts";
 
 /** What a block can turn into: never a KPI (kpi-tiles). */
@@ -260,7 +261,7 @@ export function turnInto(
       next.type !== "chart" ||
       (CHART_TEMPLATES[next.chart].maxRows && !chartRoleFields(next, "split").length)
     )
-      next.limit = limit;
+      next.limit = next.type === "chart" ? Math.min(limit, MAX_CHART_CATEGORIES) : limit;
     else dropped.push(`top ${limit}`);
   } else if (block.type === "crosstab" && next.type === "table") {
     next.limit = DEFAULT_TABLE_LIMIT;

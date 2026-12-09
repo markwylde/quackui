@@ -280,6 +280,49 @@ describe("evaluation", () => {
     expect(run(chart, main([["d:category"], qty], many)).outcome).toBe("true");
   });
 
+  test("a chart's Other rows aren't checked and make the result incomplete", () => {
+    const chart: BlockLayoutInput = {
+      id: "b",
+      type: "chart",
+      chart: "column",
+      category: "d:category",
+      measures: ["m:qty"],
+    };
+    const folded = (rows: ResultValue[][]) => ({
+      ...main([["d:category"], qty], rows),
+      folds: [{ field: "d:category", rows: [{ row: rows.length - 1, values: 40 }] }],
+    });
+    // Only "Other" is over the line: not true, and unknown rather than false.
+    expect(
+      run(
+        chart,
+        folded([
+          ["UK", 1],
+          [null, 500],
+        ]),
+      ),
+    ).toMatchObject({
+      outcome: "not_evaluated",
+      reason: "incomplete",
+    });
+    expect(
+      run(
+        chart,
+        folded([
+          ["UK", 500],
+          [null, 1],
+        ]),
+      ).outcome,
+    ).toBe("true");
+    // Folded with nothing combined: a complete result.
+    expect(
+      run(chart, {
+        ...main([["d:category"], qty], [["UK", 1]]),
+        folds: [{ field: "d:category", rows: [] }],
+      }).outcome,
+    ).toBe("false");
+  });
+
   test("what isn't known is never false", () => {
     const d = def(table());
     const go = (input: AlertInput, problem: string | null = null) =>

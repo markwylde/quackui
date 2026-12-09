@@ -1,3 +1,4 @@
+import { chartModelSeriesId, OTHER_KEY } from "@quackui/report";
 import { type ChartJson, type ChartOptionObject, isChartOptionObject } from "@quackui/shared";
 import { type ChartVisualStyle, chartPattern, chartPointSymbol, chartSlot } from "./chartPalette";
 
@@ -9,6 +10,8 @@ function itemIdentity(item: ChartJson): string | undefined {
   if (typeof identity === "string" || typeof identity === "number")
     return `item:${JSON.stringify(identity)}`;
 }
+
+const OTHER_IDENTITY = `item:${JSON.stringify(OTHER_KEY)}`;
 
 export function templatePaletteIdentities(series: ChartOptionObject[]) {
   return series.flatMap((entry) => {
@@ -28,7 +31,11 @@ export function styleTemplateSeries(
 ): ChartOptionObject {
   const colors = palette.categorical;
   const slot = chartSlot(slots, String(entry.id));
-  const color = colors[slot % colors.length] ?? palette.boundary;
+  // "Other" is neutral, never a colour another series could take.
+  const color =
+    entry.id === chartModelSeriesId(OTHER_KEY)
+      ? palette.boundary
+      : (colors[slot % colors.length] ?? palette.boundary);
   const pattern = chartPattern(slot);
   if (entry.type === "line") {
     return { ...entry, symbol: pattern.symbol, lineStyle: { color, type: pattern.dash } };
@@ -57,7 +64,10 @@ export function styleTemplateSeries(
         const identity = itemIdentity(item);
         if (!identity || !isChartOptionObject(item)) return item;
         const index = chartSlot(slots, identity);
-        const fill = colors[index % colors.length] ?? palette.boundary;
+        const fill =
+          identity === OTHER_IDENTITY
+            ? palette.boundary
+            : (colors[index % colors.length] ?? palette.boundary);
         const cue = chartPattern(index);
         const line = type === "radar" || type === "parallel";
         return {

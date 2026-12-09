@@ -30,6 +30,8 @@ export type DrillHandler = {
   drill: (field: string, value: ResultValue, row: Record<string, ResultValue>) => void;
   /** Set when a click selects the value to filter other blocks instead of drilling. */
   selected?: (field: string, value: ResultValue) => boolean;
+  /** False for a row nothing can be drilled from, such as a chart's "Other". */
+  allows?: (row: Record<string, ResultValue>) => boolean;
 };
 
 export function RowPager({
@@ -105,7 +107,8 @@ export function DrillValue({
   /** The cell is conditionally formatted: the link takes its text colour. */
   styled?: boolean;
 }) {
-  if (!drill || value === null || !drill.can(field)) return <>{text}</>;
+  if (!drill || value === null || !drill.can(field) || drill.allows?.(row) === false)
+    return <>{text}</>;
   if (drill.selected) {
     const on = drill.selected(field, value);
     return (

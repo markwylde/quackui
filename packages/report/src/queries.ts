@@ -3,6 +3,7 @@ import {
   CHART_TEMPLATES,
   type DataBlock,
   type Filter,
+  type Fold,
   isLegacyChartType,
   MAX_QUERY_FILTERS,
   type ModelDefinition,
@@ -22,6 +23,7 @@ import {
   reportFieldIndex,
   tableFields,
 } from "./fields.ts";
+import { chartFolds } from "./folds.ts";
 import { reachableTables } from "./reach.ts";
 
 export type BlockContext = {
@@ -206,6 +208,7 @@ function buildBlockQueries(
     sort: Sort[],
     limit?: number,
     only: Filter[] = filters,
+    folds: Fold[] = [],
   ): QuerySpec =>
     withCalculations(
       {
@@ -214,6 +217,7 @@ function buildBlockQueries(
         filters: only,
         sort,
         ...(limit !== undefined ? { limit } : {}),
+        ...(folds.length ? { folds } : {}),
         ...(partition ? { partition } : {}),
         ...(timeZone ? { timeZone } : {}),
       },
@@ -246,10 +250,13 @@ function buildBlockQueries(
         const sort: Sort[] = block.sort.length
           ? block.sort
           : dimensions.map((field) => ({ field, dir: "asc" }));
+        // A chart never cuts its data: category charts fold past Max categories into "Other";
+        // the others draw everything (charts-cut-off-data).
+        const folds = chartFolds(block, partition).filter((f) => dimensions.includes(f.field));
         return {
           kind: "ready",
           block,
-          specs: { main: spec(dimensions, measures, sort, block.limit) },
+          specs: { main: spec(dimensions, measures, sort, undefined, filters, folds) },
         };
       }
       const category = block.category as string;
@@ -262,7 +269,9 @@ function buildBlockQueries(
       return {
         kind: "ready",
         block,
-        specs: { main: spec(dims, block.measures, sort, block.limit) },
+        specs: {
+          main: spec(dims, block.measures, sort, undefined, filters, chartFolds(block, partition)),
+        },
       };
     }
     case "crosstab": {

@@ -1,4 +1,10 @@
-import { axisValueText, type ChartData, chartModelSeriesId } from "@quackui/report";
+import {
+  axisValueText,
+  type ChartData,
+  categoryKey,
+  chartModelSeriesId,
+  OTHER_KEY,
+} from "@quackui/report";
 import type { ChartType } from "@quackui/shared";
 import type { BarSeriesOption, LineSeriesOption, PieSeriesOption } from "echarts/charts";
 import type { GridComponentOption, LegendComponentOption } from "echarts/components";
@@ -9,6 +15,7 @@ import {
   type ChartVisualStyle,
   chartPattern,
   chartSlot,
+  otherColor,
 } from "./chartPalette";
 import { formatCompactChartValue } from "./chartRuntime";
 
@@ -167,14 +174,16 @@ export function legacyOption(
           label: { show: false },
           emphasis,
           data: slices.map(({ category, value }) => {
-            const identity = JSON.stringify(data.categories[category]?.value);
+            const c = data.categories[category];
+            const identity = c ? categoryKey(c) : "null";
             const slot = style ? chartSlot(style.slots, identity) : category;
             return {
               id: identity,
-              name: data.categories[category]?.label,
+              name: c?.label,
               value,
               itemStyle: {
-                color: palette[slot % PALETTE.length],
+                color:
+                  identity === OTHER_KEY ? otherColor(surface) : palette[slot % PALETTE.length],
                 borderColor: style?.palette.background ?? chrome.gap,
                 borderWidth: 1.5,
                 ...(style ? { decal: chartPattern(slot).decal } : {}),
@@ -206,6 +215,7 @@ export function legacyOption(
     axisLine: { lineStyle: { color: style?.palette.boundary ?? chrome.axis } },
   };
   const axis = valueAxis(data, surface, style);
+  const otherAt = data.categories.findIndex((c) => c.other);
   return {
     ...shared,
     grid: {
@@ -220,15 +230,24 @@ export function legacyOption(
     series: data.series.map((series) => {
       const slot = style ? chartSlot(style.slots, series.key) : undefined;
       const pattern = slot === undefined ? undefined : chartPattern(slot);
-      const color =
-        slot === undefined ? undefined : style?.palette.categorical[slot % PALETTE.length];
+      // "Other" is neutral, never a palette colour that another series could take.
+      const color = series.other
+        ? otherColor(surface)
+        : slot === undefined
+          ? undefined
+          : style?.palette.categorical[slot % PALETTE.length];
       const item = {
         id: chartModelSeriesId(series.key),
         name: series.label,
         cursor: interactive ? "pointer" : "default",
         emphasis,
         ...(color ? { itemStyle: { color } } : {}),
-        data: series.points.map((point) => point.value),
+        // A lone series' "Other" bar is neutral too; on a line it stays the series' point.
+        data: series.points.map((point, i) =>
+          i === otherAt && !line && data.series.length === 1
+            ? { value: point.value, itemStyle: { color: otherColor(surface) } }
+            : point.value,
+        ),
       };
       return line
         ? {
@@ -243,7 +262,11 @@ export function legacyOption(
             ...item,
             type: "bar",
             barMinHeight: 0.5,
-            ...(pattern ? { itemStyle: { color, decal: pattern.decal } } : {}),
+            ...(pattern
+              ? { itemStyle: { color, decal: pattern.decal } }
+              : color
+                ? { itemStyle: { color } }
+                : {}),
           };
     }),
   };

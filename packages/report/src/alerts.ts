@@ -21,6 +21,7 @@ import {
 import { valueLabel } from "./chart.ts";
 import { compareNumbers } from "./conditional.ts";
 import { blockFields, type FieldIndex, type MeasureKinds, reportFieldIndex } from "./fields.ts";
+import { hasOther, isOtherRow } from "./folds.ts";
 import { sectionOf } from "./sections.ts";
 import { cutByMaxRows } from "./truncation.ts";
 
@@ -121,11 +122,15 @@ export function returnedRows(
   /** The dimension of the block's section: Max rows then applies within each of its values. */
   sectionField?: string,
 ): { rows: ResultValue[][]; incomplete: boolean } {
-  if (block.type !== "crosstab" || block.limit === undefined)
+  if (block.type !== "crosstab" || block.limit === undefined) {
+    // A chart's "Other" rows aren't categories: they aren't checked, and the values they combine
+    // weren't checked one by one, so the result is incomplete (charts-cut-off-data).
+    const other = hasOther(main);
     return {
-      rows: main.rows,
-      incomplete: main.truncated || cutByMaxRows(block, main),
+      rows: other ? main.rows.filter((_, i) => !isOtherRow(main, i)) : main.rows,
+      incomplete: main.truncated || cutByMaxRows(block, main) || other,
     };
+  }
   const si = sectionField ? main.columns.findIndex((c) => c.id === sectionField) : -1;
   const at = block.rows.map((id) => main.columns.findIndex((c) => c.id === id));
   const sections = new Map<string, Set<string>>();
