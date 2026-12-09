@@ -6,12 +6,17 @@ import {
   type CsvDialectSummary,
   type CsvSettings,
   CsvSettingsSchema,
+  type PostgresConnection,
+  type PostgresConnectionDetail,
+  PostgresConnectionSchema,
   type Source,
+  type SourceFormat,
+  type SourceLocation,
 } from "@quackui/shared";
 
 export type SourceRow = {
   id: string;
-  location: "data" | "uploads";
+  location: SourceLocation;
   relative_path: string;
   name: string;
   size_bytes: string | number | null;
@@ -35,14 +40,60 @@ export type SourceWithCatalogRow = SourceRow & {
   csv_dialect?: unknown;
 };
 
+/** A source's format: Postgres by its location, a file by its registered name. */
+export function formatOf(r: Pick<SourceRow, "location" | "relative_path">): SourceFormat | null {
+  return r.location === "postgres" ? "postgres" : formatOfName(r.relative_path);
+}
+
+export type PostgresConnectionRow = {
+  source_id: string;
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  ssl_mode: string;
+  schemas: string[];
+  password_sealed: string;
+  version: number;
+};
+
+/** Field name the password is sealed under, bound to its source by the sealing (design D3). */
+export const POSTGRES_PASSWORD_FIELD = "postgres.password";
+
+export function connectionOf(r: PostgresConnectionRow): PostgresConnection {
+  return PostgresConnectionSchema.parse({
+    host: r.host,
+    port: Number(r.port),
+    database: r.database,
+    username: r.username,
+    sslMode: r.ssl_mode,
+    schemas: r.schemas ?? [],
+  });
+}
+
+export function connectionDetail(r: PostgresConnectionRow): PostgresConnectionDetail {
+  return { ...connectionOf(r), passwordSet: Boolean(r.password_sealed) };
+}
+
 const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
+
+/**
+ * A source as a non-admin sees it: a Postgres source's error can name server settings
+ * (QUACKUI_SECRET_KEY), so they get a plain sentence instead.
+ */
+export function toSourceFor(r: SourceRow, admin: boolean): Source {
+  const s = toSource(r);
+  return !admin && s.location === "postgres" && s.error
+    ? { ...s, error: "The database can't be read right now" }
+    : s;
+}
 
 export function toSource(r: SourceRow): Source {
   return {
     id: r.id,
     name: r.name,
     location: r.location,
-    format: formatOfName(r.relative_path) ?? "duckdb",
+    format: formatOf(r) ?? "duckdb",
     relativePath: r.relative_path,
     sizeBytes: r.size_bytes === null ? null : Number(r.size_bytes),
     status: r.status,

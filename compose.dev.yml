@@ -7,9 +7,16 @@ services:
     build: !reset null
     working_dir: /w
     entrypoint: ["/w/docker/api-entrypoint.sh"]
-    command: ["bun", "--watch", "apps/api/src/main.ts"]
+    # Installs DuckDB's postgres extension into .duckdb-extensions/ first (once).
+    command:
+      [
+        "sh",
+        "-c",
+        "bun packages/catalog/scripts/install-extensions.ts && exec bun --watch apps/api/src/main.ts",
+      ]
     environment:
       HOME: /tmp
+      QUACKUI_DUCKDB_EXTENSION_DIR: /w/.duckdb-extensions
       QUACKUI_LOG_LEVEL: ${QUACKUI_LOG_LEVEL:-debug}
     volumes:
       - .:/w

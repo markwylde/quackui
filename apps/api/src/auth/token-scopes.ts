@@ -63,8 +63,13 @@ export const TOKEN_ROUTES: Record<string, RouteScope> = {
   "POST /api/sources/scan": "models:write",
   "POST /api/sources/upload": "models:write",
   "GET /api/sources/:id": "models:read",
-  "DELETE /api/sources/:id": "models:write",
+  // Uploads need models:write, Postgres sources admin:write (checked in the handler).
+  "DELETE /api/sources/:id": ["models:write", "admin:write"],
   "PUT /api/sources/:id/csv-settings": "models:write",
+  // Postgres sources hold credentials: managing them is administration.
+  "POST /api/sources/postgres": "admin:write",
+  "POST /api/sources/postgres/test": "admin:write",
+  "PUT /api/sources/:id/postgres": "admin:write",
 
   "GET /api/users": "admin:read",
   "GET /api/users/:id/attributes": "admin:read",

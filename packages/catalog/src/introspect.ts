@@ -13,15 +13,15 @@ import {
   tableKey,
 } from "@quackui/shared";
 import { hierarchyChains } from "./chains.ts";
-import type { SourceFormat } from "./discover.ts";
+import type { FileFormat, SourceFormat } from "./discover.ts";
 import {
   csvErrorMessage,
+  type FileSourceFile,
   fileTable,
   IntrospectError,
   ident,
   isCsvReadError,
   openSources,
-  type SourceFile,
 } from "./open.ts";
 import { isSupportedType, kindOfType } from "./types.ts";
 
@@ -36,7 +36,7 @@ export type IntrospectOptions = {
   /** Test hook: runs after the containment check, just before DuckDB opens the file. */
   beforeOpen?: () => void | Promise<void>;
   /** The format the registered name says; required for CSV. */
-  format?: SourceFormat;
+  format?: FileFormat;
   /** CSV read settings to detect the dialect with. */
   settings?: CsvSettings;
 };
@@ -48,7 +48,7 @@ export type IntrospectResult = {
   csvDialect?: CsvDialect;
 };
 
-const sourceOf = (path: string, opts: IntrospectOptions): SourceFile => ({
+const sourceOf = (path: string, opts: IntrospectOptions): FileSourceFile => ({
   alias: "src",
   path,
   roots: opts.roots,
@@ -256,11 +256,11 @@ async function readStructure(
   return tables;
 }
 
-function emptyToNull(v: unknown): string | null {
+export function emptyToNull(v: unknown): string | null {
   return typeof v === "string" && v.trim() !== "" ? v : null;
 }
 
-function sameList(a: string[], b: string[]) {
+export function sameList(a: string[], b: string[]) {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
@@ -277,7 +277,7 @@ function wireValue(type: string, v: unknown): number | string | boolean | null {
   return s.length > MAX_STAT_TEXT ? s.slice(0, MAX_STAT_TEXT) : s;
 }
 
-async function columnStats(
+export async function columnStats(
   all: (sql: string) => Promise<Row[]>,
   t: CatalogTable,
   from: string,
@@ -321,7 +321,7 @@ async function columnStats(
 const KEY_NAME = /(_id|_key)$/i;
 
 /** Exact uniqueness for single columns that could be the target of a join. */
-async function uniqueness(
+export async function uniqueness(
   all: (sql: string) => Promise<Row[]>,
   t: CatalogTable,
   from: string,
@@ -353,7 +353,7 @@ async function uniqueness(
 }
 
 /** Ancestor-qualified functional dependency checks for the known hierarchy chains. */
-async function dependencies(
+export async function dependencies(
   all: (sql: string) => Promise<Row[]>,
   t: CatalogTable,
   from: string,

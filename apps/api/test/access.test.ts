@@ -1160,6 +1160,14 @@ describe.skipIf(!hasDb)("access control", () => {
         role: "admin",
         body: { settings: {} },
       },
+      // Admin only; covered in postgres.test.ts.
+      "POST /api/sources/postgres": { kind: "open" },
+      "POST /api/sources/postgres/test": { kind: "open" },
+      "PUT /api/sources/:id/postgres": {
+        kind: "item",
+        role: "admin",
+        body: { name: "P", connection: { host: "db", database: "d", username: "u" } },
+      },
       "POST /api/models/draft": { kind: "open" },
       "POST /api/models/refresh": { kind: "open" },
       "GET /api/models": { kind: "open" },

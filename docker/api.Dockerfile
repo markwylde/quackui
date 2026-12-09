@@ -26,6 +26,10 @@ COPY packages/export packages/export
 COPY packages/seed packages/seed
 COPY apps/api apps/api
 COPY docker/api-entrypoint.sh /usr/local/bin/api-entrypoint
+# DuckDB's postgres extension for Postgres sources, installed now so nothing is downloaded at run
+# time; the query sandbox loads it from here (base image already carries ca-certificates).
+ENV QUACKUI_DUCKDB_EXTENSION_DIR=/opt/quackui/duckdb-extensions
+RUN HOME=/tmp bun packages/catalog/scripts/install-extensions.ts && chmod -R a+rX /opt/quackui
 # Host checkouts may be private (0700); the unprivileged runtime user must still read the app.
 RUN chmod 0755 /usr/local/bin/api-entrypoint && chmod -R a+rX /app
 

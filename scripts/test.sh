@@ -6,6 +6,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
 "$ROOT/scripts/bun.sh" install --frozen-lockfile >/dev/null
+# DuckDB's postgres extension, into the repo's .duckdb-extensions/ (skipped when present).
+"$ROOT/scripts/bun.sh" packages/catalog/scripts/install-extensions.ts >/dev/null
 status=0
 docker compose -f compose.test.yml run --rm test "$@" || status=$?
 docker compose -f compose.test.yml down -v --remove-orphans >/dev/null 2>&1 || true

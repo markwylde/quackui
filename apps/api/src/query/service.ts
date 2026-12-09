@@ -1,8 +1,11 @@
 import { realpath, stat } from "node:fs/promises";
 import {
-  formatOfName,
   isContained,
+  isPostgresSource,
+  type PostgresSourceFile,
+  type PostgresTarget,
   type SourceCatalogs,
+  type SourceFile,
   type SourceFormat,
   validate,
 } from "@quackui/catalog";
@@ -44,11 +47,19 @@ import {
   queryQueueWait,
   registerCollector,
 } from "../metrics.ts";
-import { catalogOf, csvDialectOf, parseJson, type SourceWithCatalogRow } from "../sources/repo.ts";
+import {
+  catalogOf,
+  csvDialectOf,
+  formatOf,
+  parseJson,
+  type SourceWithCatalogRow,
+} from "../sources/repo.ts";
 import type { SourcesService } from "../sources/service.ts";
 import type { QueryJob, QueryReply } from "./worker.ts";
 
 export const CANCEL_GRACE_MS = 2000;
+/** With Postgres sources the server cancel needs a connection first (up to its connect timeout). */
+const POSTGRES_CANCEL_GRACE_MS = 12_000;
 
 /** Workers that had to be terminated because they ignored a cancel (each may leak threads). */
 export const workerStats = { forcedTerminations: 0 };
@@ -72,6 +83,8 @@ export type Loaded = {
     format?: SourceFormat;
     /** CSV only: the validated dialect its catalog was read with. */
     dialect?: CsvDialect;
+    /** Postgres only: the connection version it was loaded with (no file: path and roots empty). */
+    postgres?: { version: number };
   }[];
   /** The acting user's row and column access, resolved once with the version so all parts agree (D8). */
   rows: RowAccess;
@@ -150,6 +163,21 @@ export class Limiter {
   }
 }
 
+/** Stop a run's statements on its Postgres servers; DuckDB's interrupt doesn't reach them. */
+function cancelOnServers(targets: PostgresSourceFile[]) {
+  const w = new Worker(new URL("./pg-cancel-worker.ts", import.meta.url).href);
+  const stop = setTimeout(() => w.terminate(), POSTGRES_CANCEL_GRACE_MS);
+  w.onmessage = () => {
+    clearTimeout(stop);
+    w.terminate();
+  };
+  w.onerror = () => {
+    clearTimeout(stop);
+    w.terminate();
+  };
+  w.postMessage(targets);
+}
+
 /** Run one job in a Worker: cancel on timeout/abort, terminate only if it won't stop. */
 export function runQueryWorker(
   job: QueryJob,
@@ -157,6 +185,14 @@ export function runQueryWorker(
 ): Promise<QueryReply | { ok: false; code: "timeout" | "aborted"; error: string }> {
   if (opts.signal?.aborted)
     return Promise.resolve({ ok: false, code: "aborted", error: "aborted" });
+  // Tag this run's Postgres sessions so a cancel can stop them on the server too.
+  const session = Bun.randomUUIDv7().replaceAll("-", "");
+  const postgres = job.attachments.filter(isPostgresSource).map((a) => ({ ...a, session }));
+  if (postgres.length)
+    job = {
+      ...job,
+      attachments: job.attachments.map((a) => (isPostgresSource(a) ? { ...a, session } : a)),
+    };
   return new Promise((resolve) => {
     const worker = new Worker(new URL("./worker.ts", import.meta.url).href);
     let settled = false;
@@ -176,12 +212,16 @@ export function runQueryWorker(
       if (reason) return;
       reason = why;
       worker.postMessage("cancel");
-      grace = setTimeout(() => {
-        workerStats.forcedTerminations++;
-        log.error("query worker did not stop after cancel; terminated (restart the API soon)");
-        worker.terminate();
-        finish({ ok: false, code: why, error: why });
-      }, CANCEL_GRACE_MS);
+      if (postgres.length) cancelOnServers(postgres);
+      grace = setTimeout(
+        () => {
+          workerStats.forcedTerminations++;
+          log.error("query worker did not stop after cancel; terminated (restart the API soon)");
+          worker.terminate();
+          finish({ ok: false, code: why, error: why });
+        },
+        CANCEL_GRACE_MS + (postgres.length ? POSTGRES_CANCEL_GRACE_MS : 0),
+      );
     };
     const onAbort = () => cancel("aborted");
     const timer = setTimeout(() => cancel("timeout"), opts.timeoutMs);
@@ -193,7 +233,13 @@ export function runQueryWorker(
     };
     worker.onerror = (ev) => {
       worker.terminate();
-      finish({ ok: false, code: "failed", error: ev.message });
+      // A crash's text could quote a Postgres connection string: report only that it failed.
+      const pg = job.attachments.some((a) => a.kind === "postgres");
+      finish({
+        ok: false,
+        code: "failed",
+        error: pg ? "The query worker stopped unexpectedly" : ev.message,
+      });
     };
     worker.postMessage(job);
   });
@@ -232,9 +278,14 @@ async function walState(
   }
 }
 
-async function batchSourceState(loaded: Loaded): Promise<string> {
+async function batchSourceState(sql: SQL, loaded: Loaded): Promise<string> {
   const state = await Promise.all(
-    loaded.sources.map(async ({ path, roots }) => {
+    loaded.sources.map(async ({ path, roots, postgres, row }) => {
+      // A Postgres source's data may change freely; an edit of its connection may not.
+      if (postgres) {
+        const [c] = await sql`SELECT version FROM postgres_connections WHERE source_id = ${row.id}`;
+        return ["postgres", row.id, c ? Number(c.version) : null];
+      }
       const main = await sourceIdentity(path, roots);
       const wal = await sourceIdentity(walPath(main[0]), roots).catch((error) => {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -375,7 +426,7 @@ export class QueryService {
     for (const b of bindings) {
       const row = rows.find((r) => r.id === b.source_id);
       const { catalog, stats } = row ? catalogOf(row) : { catalog: null, stats: null };
-      const format = row ? (formatOfName(row.relative_path) ?? undefined) : undefined;
+      const format = row ? (formatOf(row) ?? undefined) : undefined;
       // A CSV source is queried only with the dialect its catalog was read with (fail closed).
       const dialect =
         row && format === "csv" ? CsvDialectSchema.safeParse(csvDialectOf(row)) : undefined;
@@ -395,6 +446,19 @@ export class QueryService {
       if (row.fingerprint !== b.saved_fp)
         changes.push({ alias: b.alias, sourceId: b.source_id, reason: "schema_changed" });
       catalogs[b.alias] = { catalog, stats };
+      if (row.location === "postgres") {
+        const [c] = await this
+          .sql`SELECT version FROM postgres_connections WHERE source_id = ${row.id}`;
+        sources.push({
+          alias: b.alias,
+          row,
+          path: "",
+          roots: [],
+          format: "postgres",
+          postgres: { version: c ? Number(c.version) : 0 },
+        });
+        continue;
+      }
       sources.push({
         alias: b.alias,
         row,
@@ -469,6 +533,14 @@ export class QueryService {
   protected async fileState(loaded: Loaded) {
     return Promise.all(
       loaded.sources.map(async (s) => {
+        // Postgres: no file to watch. Its connection version keys the entry; data changes are only
+        // caught by the TTL (spec: Result cache).
+        if (s.postgres) {
+          // Read now, so a connection edited during the query changes the key and isn't cached.
+          const [c] = await this.sql`
+            SELECT version FROM postgres_connections WHERE source_id = ${s.row.id}`;
+          return [s.alias, s.row.id, s.row.fingerprint, "postgres", c ? Number(c.version) : null];
+        }
         // The WAL first: a checkpoint in between changes the main file, so it can't look like the
         // state before the commit.
         const wal = await walState(s.path);
@@ -611,12 +683,14 @@ export class QueryService {
       const loaded = await untilAborted(load(signal), signal);
       checkDeadline();
       const specs = plan(loaded);
-      const baseline = await untilAborted(batchSourceState(loaded), signal).catch(() => {
+      const baseline = await untilAborted(batchSourceState(this.sql, loaded), signal).catch(() => {
         throw new HttpError(409, "source_not_ready", "A connected source file can't be read");
       });
       const assertStable = async () => {
         checkDeadline();
-        const state = await untilAborted(batchSourceState(loaded), signal).catch(() => undefined);
+        const state = await untilAborted(batchSourceState(this.sql, loaded), signal).catch(
+          () => undefined,
+        );
         checkDeadline();
         if (state !== baseline) {
           throw new HttpError(409, "source_changed", "A connected source changed during refresh");
@@ -728,13 +802,7 @@ export class QueryService {
       if (remaining <= 0) throw new HttpError(504, "query_timeout", "The query took too long");
       reply = await runQueryWorker(
         {
-          attachments: loaded.sources.map((s) => ({
-            alias: s.alias,
-            path: s.path,
-            roots: s.roots,
-            ...(s.format ? { format: s.format } : {}),
-            ...(s.dialect ? { dialect: s.dialect } : {}),
-          })),
+          attachments: await this.attachmentsOf(loaded, remaining),
           sql: compiled.sql,
           params: compiled.params,
           readRows: compiled.limit + 1,
@@ -808,6 +876,51 @@ export class QueryService {
     };
   }
 
+  /**
+   * What the worker opens. Postgres passwords are opened only here, when a query really runs (not
+   * for previews or cache hits); the server stops statements by the time the query must end.
+   */
+  private async attachmentsOf(loaded: Loaded, timeoutMs: number): Promise<SourceFile[]> {
+    const out: SourceFile[] = [];
+    for (const s of loaded.sources) {
+      if (s.postgres) {
+        let target: PostgresTarget;
+        let version: number;
+        try {
+          ({ target, version } = await this.sources.postgresTarget(s.row.id, timeoutMs));
+        } catch (err) {
+          log.warn("a Postgres source's credentials can't be read", {
+            source: s.row.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          throw new HttpError(
+            502,
+            "source_unavailable",
+            `Source "${s.alias}" is unavailable: its credentials can't be read`,
+            { alias: s.alias, category: "credentials" },
+          );
+        }
+        // Edited since loading: the results would be cached under the old connection's key.
+        if (version !== s.postgres.version)
+          throw new HttpError(
+            409,
+            "source_changed",
+            `Source "${s.alias}" was edited while the query started; run it again`,
+          );
+        out.push({ kind: "postgres", alias: s.alias, ...target });
+        continue;
+      }
+      out.push({
+        alias: s.alias,
+        path: s.path,
+        roots: s.roots,
+        ...(s.format && s.format !== "postgres" ? { format: s.format } : {}),
+        ...(s.dialect ? { dialect: s.dialect } : {}),
+      });
+    }
+    return out;
+  }
+
   private mapFailure(
     reply: Exclude<QueryReply, { ok: true }> | { ok: false; code: string; error: string },
     loaded: Loaded,
@@ -846,6 +959,22 @@ export class QueryService {
           "source_not_ready",
           "A source file can't be read; it will be rescanned",
         );
+      case "source_unavailable": {
+        const { alias, category } = reply as { alias?: string; category?: string };
+        log.warn("a Postgres source could not be read", {
+          model: loaded.modelId,
+          ...(alias ? { alias } : {}),
+          category,
+        });
+        return new HttpError(
+          502,
+          "source_unavailable",
+          alias
+            ? `Source "${alias}" is unavailable: ${reply.error}`
+            : `A source is unavailable: ${reply.error}`,
+          { ...(alias ? { alias } : {}), ...(category ? { category } : {}) },
+        );
+      }
       case "source_changed":
         log.warn("a CSV source no longer fits its recorded format", {
           model: loaded.modelId,

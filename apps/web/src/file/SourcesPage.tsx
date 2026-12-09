@@ -14,6 +14,11 @@ import {
 import { hasRole } from "@/auth";
 import { askToDelete, useDecisions } from "@/browser/decisions";
 import { useFileListCommands } from "@/browser/file-list";
+import {
+  connectionLine,
+  PostgresSourceDialog,
+  SSL_MODE_LABEL,
+} from "@/components/sources/PostgresSourceDialog";
 import { plural, SOURCE_STATUS, SourceStatusBadge, sourceWhere, when } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -25,6 +30,7 @@ import { SOURCES_KEY, sourcesPollInterval } from "@/lib/keys";
 import {
   ancestorsOf,
   buildSourceTree,
+  POSTGRES_FOLDER,
   readCollapsed,
   type SourceFolderRow,
   type SourceTreeRow,
@@ -74,6 +80,7 @@ export function SourcesPage() {
   const intent = useRef<DraftIntent | null>(null);
   const [status, setStatus] = useState<DraftIntent["phase"] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   useLayoutEffect(() => {
     const cancel = () => {
       intent.current?.controller.abort();
@@ -301,7 +308,11 @@ export function SourcesPage() {
             </button>
             <Folder aria-hidden className="size-4 shrink-0 text-fg-3" strokeWidth={1.75} />
             <span className="flex min-w-0 flex-col gap-px pl-1">
-              <Cell strong main={`${r.name}/`} sub={plural(r.count, "file")} />
+              <Cell
+                strong
+                main={`${r.name}/`}
+                sub={plural(r.count, r.id === POSTGRES_FOLDER ? "database" : "file")}
+              />
             </span>
           </div>
         ) : (
@@ -386,12 +397,15 @@ export function SourcesPage() {
   return (
     <FilePage
       title="Sources"
-      sub="DuckDB, Parquet and CSV files in the data folder, plus uploads. Rescan to pick up new or changed files."
+      sub="DuckDB, Parquet and CSV files in the data folder, uploads and Postgres databases. Rescan to pick up new or changed files."
       actions={
         isAdmin && (
           <>
             <Button variant="outline" onClick={() => scan.mutate()} disabled={scanning}>
               {scanning ? "Scanning…" : "Rescan folder"}
+            </Button>
+            <Button variant="outline" onClick={() => setAdding(true)}>
+              Add Postgres…
             </Button>
             <Button onClick={() => fileInput.current?.click()} aria-busy={status === "uploading"}>
               {progress !== null ? `Uploading ${Math.round(progress * 100)}%` : "Upload…"}
@@ -435,6 +449,15 @@ export function SourcesPage() {
         )
       }
     >
+      {adding && (
+        <PostgresSourceDialog
+          onClose={() => setAdding(false)}
+          onSaved={(s, scanWarning) => {
+            select(s.id);
+            if (scanWarning) setError(scanWarning);
+          }}
+        />
+      )}
       {error && (
         <Alert>
           <p>{error}</p>
@@ -468,7 +491,7 @@ export function SourcesPage() {
         rowKey={(r) => r.id}
         rowLabel={(r) =>
           r.kind === "folder"
-            ? `${r.name}/, ${plural(r.count, "file")}`
+            ? `${r.name}/, ${plural(r.count, r.id === POSTGRES_FOLDER ? "database" : "file")}`
             : `${r.source.name}, ${SOURCE_STATUS[r.source.status].label}`
         }
         rowAttrs={(r) => ({
@@ -511,11 +534,14 @@ function FolderPreview({
   canToggle: boolean;
   onToggle: () => void;
 }) {
+  const pg = folder.id === POSTGRES_FOLDER;
   const meta = [
-    folder.id === UPLOADS_FOLDER ? "Uploads" : folder.path,
-    plural(folder.count, "file"),
-    formatBytes(folder.sizeBytes),
-  ].join(" · ");
+    folder.id === UPLOADS_FOLDER ? "Uploads" : pg ? "Postgres databases" : folder.path,
+    plural(folder.count, pg ? "database" : "file"),
+    pg ? null : formatBytes(folder.sizeBytes),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <>
       <PreviewHeader title={`${folder.name}/`} meta={meta} />
@@ -546,11 +572,14 @@ function SourcePreview({
   const shell = useShell();
   const qc = useQueryClient();
   const isAdmin = hasRole(shell.user, "admin");
+  const pg = source.location === "postgres";
   const detail = useQuery({
     queryKey: ["source", source.id],
     queryFn: () => api.getSource(source.id),
-    enabled: source.status === "ready" || source.format === "csv",
+    enabled: source.status === "ready" || source.format === "csv" || (pg && isAdmin),
   });
+  const [editing, setEditing] = useState(false);
+  const [scanWarning, setScanWarning] = useState<string | null>(null);
   const scan = useMutation({
     mutationFn: api.scanSources,
     onSuccess: () => qc.invalidateQueries({ queryKey: SOURCES_KEY }),
@@ -566,8 +595,8 @@ function SourcePreview({
   const tables = detail.data?.catalog?.tables ?? [];
   const ready = source.status === "ready";
   const meta = [
-    source.location === "data" ? `data/${source.relativePath}` : "Uploaded",
-    formatBytes(source.sizeBytes),
+    source.location === "data" ? `data/${source.relativePath}` : pg ? "Postgres" : "Uploaded",
+    pg ? null : formatBytes(source.sizeBytes),
     source.tableCount !== null ? plural(source.tableCount, "table") : null,
     source.lastScannedAt ? `scanned ${timeAgo(source.lastScannedAt)}` : null,
   ]
@@ -580,7 +609,9 @@ function SourcePreview({
       decisions.ask,
       `source:${source.id}`,
       `Delete ${source.name}?`,
-      "The uploaded file is removed. Models that use it will need review.",
+      pg
+        ? "Its connection and stored password are removed; the database itself is untouched."
+        : "The uploaded file is removed. Models that use it will need review.",
       "Delete source",
       () => del.mutateAsync(),
     ).catch(() => {});
@@ -594,7 +625,11 @@ function SourcePreview({
         </Alert>
       )}
       {source.status === "error" && (
-        <Alert title="QuackUI couldn’t read this file">{source.error ?? "Unknown error."}</Alert>
+        <Alert
+          title={pg ? "QuackUI couldn’t read this database" : "QuackUI couldn’t read this file"}
+        >
+          {source.error ?? "Unknown error."}
+        </Alert>
       )}
       <PreviewActions>
         {isAdmin && ready && (
@@ -619,12 +654,31 @@ function SourcePreview({
             {source.status === "pending" || source.status === "error" ? "Retry scan" : "Rescan"}
           </Button>
         )}
-        {isAdmin && source.location === "uploads" && (
+        {isAdmin && pg && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!detail.data?.postgres}
+            onClick={() => setEditing(true)}
+          >
+            Edit
+          </Button>
+        )}
+        {isAdmin && (source.location === "uploads" || pg) && (
           <Button size="sm" variant="outline" className="text-bad" onClick={askDelete}>
             Delete
           </Button>
         )}
       </PreviewActions>
+      {editing && detail.data?.postgres && (
+        <PostgresSourceDialog
+          source={source}
+          connection={detail.data.postgres}
+          onClose={() => setEditing(false)}
+          onSaved={(_, warning) => setScanWarning(warning ?? null)}
+        />
+      )}
+      {scanWarning && <Alert>{scanWarning}</Alert>}
       {scan.error && <Alert>{message(scan.error)}</Alert>}
       <PreviewRow
         k="Format"
@@ -634,6 +688,19 @@ function SourcePreview({
             : FORMAT_LABEL[source.format]
         }
       />
+      {detail.data?.postgres && (
+        <>
+          <PreviewRow k="Connection" mono v={connectionLine(detail.data.postgres)} />
+          <PreviewRow k="TLS" v={SSL_MODE_LABEL[detail.data.postgres.sslMode]} />
+          <PreviewRow
+            k="Schemas"
+            v={
+              detail.data.postgres.schemas.length ? detail.data.postgres.schemas.join(", ") : "All"
+            }
+          />
+          <PreviewRow k="Password" v={detail.data.postgres.passwordSet ? "Set" : "Not set"} />
+        </>
+      )}
       {ready && (
         <PreviewSection title="Tables" empty={detail.isPending ? "Loading…" : "No tables."}>
           {tables.length

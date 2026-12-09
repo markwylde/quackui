@@ -1,13 +1,13 @@
 import type { Source } from "@quackui/shared";
 import { matches } from "@/shell/Palette";
 
-/** One directory of the data folder, or the uploads folder. */
+/** One directory of the data folder, the uploads folder or the Postgres folder. */
 export type SourceFolderRow = {
   kind: "folder";
   id: string;
   /** The last path segment, e.g. `country=BE`. */
   name: string;
-  /** Where it lives, e.g. `data/silver/dnb/` or `uploads/`. */
+  /** Where it lives, e.g. `data/silver/dnb/`, `uploads/` or `postgres/`. */
   path: string;
   depth: number;
   parentId: string | null;
@@ -40,6 +40,7 @@ export type SourceTree = {
 };
 
 export const UPLOADS_FOLDER = "folder:uploads";
+export const POSTGRES_FOLDER = "folder:postgres";
 const dataFolderId = (path: string) => `folder:data/${path}`;
 
 type Node = {
@@ -64,7 +65,7 @@ const node = (id: string, name: string, path: string): Node => ({
 
 /**
  * Groups sources into folders: the directories of each data source's relative path, plus one
- * top-level `uploads/` folder for every upload. With a query, only matching sources (by name and
+ * top-level `uploads/` folder for every upload and, after it, `postgres/` for Postgres sources. With a query, only matching sources (by name and
  * relative path) and their folders are kept, every folder shows expanded and totals cover matches.
  */
 export function buildSourceTree(
@@ -74,10 +75,15 @@ export function buildSourceTree(
   const filtering = query.trim() !== "";
   const root = node("", "", "");
   const uploads = node(UPLOADS_FOLDER, "uploads", "uploads/");
+  const postgres = node(POSTGRES_FOLDER, "postgres", "postgres/");
   for (const s of sources) {
     if (filtering && !matches(query, `${s.name} ${s.relativePath}`)) continue;
     if (s.location === "uploads") {
       uploads.files.push(s);
+      continue;
+    }
+    if (s.location === "postgres") {
+      postgres.files.push(s);
       continue;
     }
     const dirs = s.relativePath.split("/").filter(Boolean).slice(0, -1);
@@ -148,9 +154,10 @@ export function buildSourceTree(
   };
 
   walk(root, 0, null, true);
-  if (uploads.files.length) {
+  for (const special of [uploads, postgres]) {
+    if (!special.files.length) continue;
     const top = node("", "", "");
-    top.folders.set("uploads", uploads);
+    top.folders.set(special.name, special);
     walk(top, 0, null, true);
   }
   return { rows, sourceIds, parents, folders };
@@ -195,7 +202,7 @@ export function writeCollapsed(userId: string | undefined, collapsed: ReadonlySe
 /**
  * Sources grouped by the directory that holds them, in File › Sources order: one group per
  * folder labelled with its path (`data/silver/dnb/`), `data/` for top-level files, `uploads/`
- * for uploads. For flat lists such as a native select's option groups.
+ * for uploads and `postgres/` for Postgres sources. For flat lists such as a native select's option groups.
  */
 export function sourceGroups(sources: Source[]): { label: string; sources: Source[] }[] {
   const tree = buildSourceTree(sources, { collapsed: new Set() });

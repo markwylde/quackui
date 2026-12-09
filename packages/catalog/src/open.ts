@@ -7,12 +7,22 @@ import {
   type CsvSettings,
   CsvSettingsSchema,
   defaultAlias,
+  type PostgresConnection,
 } from "@quackui/shared";
-import { detectFormat, formatOfName, isContained, type SourceFormat } from "./discover.ts";
+import {
+  detectFormat,
+  type FileFormat,
+  formatOfName,
+  isContained,
+  type SourceFormat,
+} from "./discover.ts";
+import { loadPostgres, postgresDsn, postgresError } from "./postgres.ts";
 
 export class IntrospectError extends Error {}
 
-export type SourceFile = {
+/** A source that is a file on disk (DuckDB, Parquet or CSV). */
+export type FileSourceFile = {
+  kind?: "file";
   alias: string;
   path: string;
   /** The resolved file must stay inside one of these directories when it is opened. */
@@ -21,12 +31,28 @@ export type SourceFile = {
    * The format the registered name says. CSV has no marker in its contents, so a CSV source must
    * say so; left out, the format is read from the contents (or, failing that, the path's name).
    */
-  format?: SourceFormat;
+  format?: FileFormat;
   /** CSV: detect the dialect, honouring these settings (introspection, structure checks, probes). */
   settings?: CsvSettings;
   /** CSV: read with exactly this recorded dialect (queries). Wins over `settings`. */
   dialect?: CsvDialect;
 };
+
+/** A Postgres database, attached read-only over the network. */
+export type PostgresSourceFile = {
+  kind: "postgres";
+  alias: string;
+  connection: PostgresConnection;
+  password: string;
+  /** Server-side statement timeout: no longer than the operation's own timeout. */
+  timeoutMs: number;
+  /** Tags the server sessions (`application_name`) so a cancel can find and stop them. */
+  session?: string;
+};
+
+export type SourceFile = FileSourceFile | PostgresSourceFile;
+
+export const isPostgresSource = (s: SourceFile): s is PostgresSourceFile => s.kind === "postgres";
 
 export type OpenedSource = { format: SourceFormat; dialect?: CsvDialect };
 
@@ -36,7 +62,7 @@ const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 /** `read_parquet` and `read_csv` treat these as patterns and offers no escape that `allowed_paths` accepts. */
 const GLOB = /[*?[]/;
 
-type Resolved = Omit<SourceFile, "format"> & { real: string; format: SourceFormat };
+type Resolved = Omit<FileSourceFile, "format"> & { real: string; format: FileFormat };
 
 /**
  * Expose source files read-only under their aliases, then seal the instance: no external access
@@ -47,6 +73,9 @@ type Resolved = Omit<SourceFile, "format"> & { real: string; format: SourceForma
  *
  * `allowed_paths` would also let a COPY write to those files, so callers that run SQL
  * they did not write themselves must only run SELECT statements.
+ *
+ * Postgres sources are attached READ_ONLY before the seal, with the Postgres extension loaded
+ * from QuackUI's own folder; once sealed, no other database can be attached.
  */
 export async function openSources(
   con: DuckDBConnection,
@@ -64,11 +93,23 @@ export async function openSources(
     }
   };
   const resolved: Resolved[] = [];
-  for (const s of sources) resolved.push(await each(s, () => resolve(s)));
+  const postgres: PostgresSourceFile[] = [];
+  for (const s of sources) {
+    if (isPostgresSource(s)) postgres.push(s);
+    else resolved.push(await each(s, () => resolve(s)));
+  }
   await beforeOpen?.();
   for (const s of resolved) {
     if (s.format === "duckdb") await each(s, () => attachContained(con, s.real, s.roots, s.alias));
     else await con.run(`ATTACH ':memory:' AS ${ident(s.alias)}`);
+  }
+  if (postgres.length) {
+    try {
+      await loadPostgres(con);
+    } catch (e) {
+      throw postgresError(e);
+    }
+    for (const s of postgres) await attachPostgres(con, s);
   }
   const files = resolved.filter((s) => s.format !== "duckdb");
   if (files.length) await allowOnly(con, [...new Set(files.map((s) => s.real))]);
@@ -83,16 +124,31 @@ export async function openSources(
       await createCsvView(con, s, dialect);
     });
   await con.run("SET lock_configuration = true");
-  return resolved.map((s) => {
-    const dialect = dialects.get(s);
-    return dialect ? { format: s.format, dialect } : { format: s.format };
+  // In the order given: file sources were resolved into copies, so match them by position.
+  let file = 0;
+  return sources.map((s) => {
+    if (isPostgresSource(s)) return { format: "postgres" };
+    const r = resolved[file++] as Resolved;
+    const dialect = dialects.get(r);
+    return dialect ? { format: r.format, dialect } : { format: r.format };
   });
 }
 
-function resolve(s: SourceFile): Resolved {
+/** Attach a Postgres database read-only. Errors are reduced to a category: the raw text echoes the
+ * connection string, password included. */
+async function attachPostgres(con: DuckDBConnection, s: PostgresSourceFile) {
+  const dsn = postgresDsn(s.connection, s.password, s.timeoutMs, s.session);
+  try {
+    await con.run(`ATTACH ${lit(dsn)} AS ${ident(s.alias)} (TYPE postgres, READ_ONLY)`);
+  } catch (e) {
+    throw postgresError(e);
+  }
+}
+
+function resolve(s: FileSourceFile): Resolved {
   const real = resolveContained(s.path, s.roots);
   const contents = detectFormat(real);
-  let format: SourceFormat | null = contents;
+  let format: FileFormat | null = contents;
   if (s.format === "csv" || (!s.format && !contents && formatOfName(s.path) === "csv")) {
     // A CSV source whose file now holds DuckDB or Parquet is not read as text.
     if (contents) throw new IntrospectError("Not a CSV file");

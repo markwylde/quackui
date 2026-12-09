@@ -12,6 +12,8 @@ import { join, relative, sep } from "node:path";
 import type { SourceFormat } from "@quackui/shared";
 
 export type { SourceFormat };
+/** The formats a file can have; a Postgres source is not a file. */
+export type FileFormat = Exclude<SourceFormat, "postgres">;
 
 /** File extensions of each format; the first is the one appended to names that have none. */
 export const SOURCE_EXTENSIONS = {
@@ -31,7 +33,7 @@ export type Candidate = {
  * What a file's contents say it is. DuckDB files carry "DUCK" at bytes 8..11 (after an 8-byte
  * checksum); Parquet files start and end with "PAR1", so one still being written doesn't count.
  */
-export function detectFormat(path: string): Exclude<SourceFormat, "csv"> | null {
+export function detectFormat(path: string): Exclude<FileFormat, "csv"> | null {
   let fd: number | undefined;
   try {
     fd = openSync(path, "r");
@@ -56,7 +58,7 @@ export function detectFormat(path: string): Exclude<SourceFormat, "csv"> | null 
 }
 
 /** The format a file name claims, by extension. */
-export function formatOfName(name: string): SourceFormat | null {
+export function formatOfName(name: string): FileFormat | null {
   const lower = name.toLowerCase();
   for (const format of ["duckdb", "parquet", "csv"] as const)
     if (SOURCE_EXTENSIONS[format].some((e) => lower.endsWith(e))) return format;
@@ -67,7 +69,7 @@ export function formatOfName(name: string): SourceFormat | null {
  * What a file is: DuckDB or Parquet by its contents, otherwise CSV when `name` says so. CSV has no
  * marker, so a file named `.csv` that holds Parquet is Parquet, not CSV.
  */
-export function fileFormat(path: string, name: string): SourceFormat | null {
+export function fileFormat(path: string, name: string): FileFormat | null {
   return detectFormat(path) ?? (formatOfName(name) === "csv" ? "csv" : null);
 }
 

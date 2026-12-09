@@ -3,6 +3,7 @@ export {
   type Candidate,
   detectFormat,
   discover,
+  type FileFormat,
   fileFormat,
   formatOfName,
   isContained,
@@ -23,14 +24,40 @@ export {
 } from "./introspect.ts";
 export {
   csvErrorMessage,
+  type FileSourceFile,
   fileTable,
   isCsvReadError,
+  isPostgresSource,
   type OpenedSource,
   openSources,
+  type PostgresSourceFile,
   readCsvSql,
   type SourceFile,
   sniffCsv,
 } from "./open.ts";
+export {
+  CONNECT_TIMEOUT_S,
+  cancelPostgresSessions,
+  extensionDir,
+  hasPostgresExtension,
+  installPostgresExtension,
+  POSTGRES_ERROR_CATEGORIES,
+  PostgresError,
+  type PostgresErrorCategory,
+  postgresCategory,
+  postgresDsn,
+  postgresError,
+  postgresErrorSentence,
+  scrub,
+} from "./postgres.ts";
+export {
+  EXACT_COUNT_MAX_ROWS,
+  introspectPostgres,
+  type PostgresTarget,
+  postgresStructure,
+  probePostgres,
+  UnknownSchemas,
+} from "./postgres-introspect.ts";
 export {
   initialDraft,
   type PublishedDefinition,

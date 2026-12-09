@@ -37,6 +37,26 @@ delimiter, header and column types; an admin can override them in the source's C
 parsed again for every query, so convert large files to Parquet for speed. Subfolders of `./data` show as folders in File › Sources,
 and uploads sit in an `uploads/` folder. Settings are in [`.env.example`](.env.example).
 
+### Postgres sources
+
+An admin can add a PostgreSQL database as a live source (File › Sources › Add Postgres source):
+host, port, database, username, password, TLS mode and, optionally, the schemas to read. Queries
+read the database directly, so results are current; QuackUI attaches it read-only, every session is
+read-only with a statement time limit, and row and column security, row limits and timeouts apply as
+for files. Adding one needs `QUACKUI_SECRET_KEY`, which encrypts the password; it is never shown
+again or written to the audit log. Errors name what went wrong (wrong password, host not found,
+timed out) and never quote the server.
+
+- Connect as a role that can only read what reports need: `CREATE ROLE quackui_reader LOGIN
+  PASSWORD '…'; GRANT CONNECT ON DATABASE shop TO quackui_reader; GRANT USAGE ON SCHEMA public TO
+  quackui_reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO quackui_reader;`. Tables the role
+  can't read are left out.
+- Prefer `verify-full` TLS for a database across a network, and a replica for heavy reporting.
+- Changing the host, port, database or username, or weakening TLS, needs the password again.
+- QuackUI re-reads the structure on every scan; a changed table asks for model review as with files.
+  Cached results last `QUACKUI_QUERY_CACHE_TTL_MIN`; **Refresh** reads the database again.
+- QuackUI's own database can't be added as a source.
+
 The web service sends a Content Security Policy, `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: same-origin` with every response it serves or proxies. Scripts come only from
 QuackUI itself, and no site, including your own, can show QuackUI in a frame.
