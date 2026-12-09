@@ -360,8 +360,10 @@ async function untilAborted<T>(operation: Promise<T>, signal: AbortSignal): Prom
  * because a batch or run deadline aborted its signal (reason "timeout") is a timeout, not a cancel.
  */
 export function queryOutcome(err: unknown, signal?: AbortSignal): QueryOutcome {
-  if (signal?.aborted && signal.reason === "timeout") return "timeout";
   const code = err instanceof HttpError ? err.code : null;
+  // An admin's cancel wins over a deadline that passed while the query was stopping.
+  if (code === "query_cancelled") return "cancelled";
+  if (signal?.aborted && signal.reason === "timeout") return "timeout";
   switch (code) {
     case "busy":
       return "busy";
@@ -839,18 +841,18 @@ export class QueryService {
       ...(context.reportId ? { reportId: context.reportId } : {}),
       ...(context.runId ? { runId: context.runId } : {}),
       origin: context.origin,
-      queuedAt: new Date(),
+      queuedAt: started,
       sql: compiled.shownSql,
     };
     let recorded = false;
-    let startedAt: Date | null = null;
+    let startedAt: number | null = null;
     let acquired: number | null = null;
     const end = (e: Omit<QueryEnd, "endedAt" | "startedAt" | "waitMs" | "durationMs">) => {
       if (!recorded) return;
       const now = performance.now();
       this.recorder.end(id, {
         ...e,
-        endedAt: new Date(),
+        endedAt: now,
         startedAt,
         waitMs: (acquired ?? now) - started,
         durationMs: now - started,
@@ -859,14 +861,20 @@ export class QueryService {
     const failed = (err: unknown) => {
       const e = admin.signal.aborted ? adminCancelled() : err;
       const outcome = queryOutcome(e, signal);
-      if (admin.signal.aborted) end({ status: "admin_cancelled", errorCode: "query_cancelled" });
-      else if (outcome === "timeout" || outcome === "cancelled") end({ status: outcome });
-      else
+      const detail =
+        e instanceof HttpError
+          ? { errorCode: e.code, error: e.message }
+          : { errorCode: "internal", error: "The query failed" };
+      if (admin.signal.aborted) end({ status: "admin_cancelled", ...detail });
+      else if (outcome === "timeout")
         end({
-          status: "failed",
-          errorCode: e instanceof HttpError ? e.code : "internal",
-          error: e instanceof HttpError ? e.message : "The query failed",
+          status: "timeout",
+          // A batch, run or export deadline stops it with a plain abort: say so.
+          ...(detail.errorCode === "query_timeout"
+            ? detail
+            : { errorCode: "query_timeout", error: "The query was stopped at its deadline" }),
         });
+      else end({ status: outcome === "cancelled" ? "cancelled" : "failed", ...detail });
       return e;
     };
 
@@ -884,9 +892,10 @@ export class QueryService {
         throw e;
       }
       acquired = performance.now();
-      startedAt = new Date();
-      if (recorded) this.recorder.running(id, startedAt, acquired - started);
-      else recorded = this.recorder.start({ ...base, status: "running", startedAt });
+      startedAt = acquired;
+      const waitMs = acquired - started;
+      if (recorded) this.recorder.running(id, startedAt, waitMs);
+      else recorded = this.recorder.start({ ...base, status: "running", startedAt, waitMs });
       queryQueueWait.observe({}, (acquired - started) / 1000);
       const done = (outcome: QueryOutcome) => {
         queryExecutions.inc({ outcome });

@@ -29,10 +29,12 @@ export const queryTarget = (q: Pick<QueryRecord, "modelName" | "reportName">) =>
 export function duration(ms: number | null): string {
   if (ms === null) return "—";
   if (ms < 1000) return `${ms} ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0)} s`;
-  const m = Math.floor(s / 60);
-  return `${m} min ${Math.round(s - m * 60)} s`;
+  if (ms < 9950) return `${(ms / 1000).toFixed(1)} s`;
+  // Whole seconds first, so rounding carries into the minutes.
+  const total = Math.round(ms / 1000);
+  if (total < 60) return `${total} s`;
+  const m = Math.floor(total / 60);
+  return `${m} min ${total - m * 60} s`;
 }
 
 /**
@@ -41,12 +43,15 @@ export function duration(ms: number | null): string {
  */
 export function askToCancelQuery(
   prompt: Prompt,
-  q: Pick<QueryRecord, "id" | "modelName" | "reportName">,
+  q: Pick<QueryRecord, "id" | "reportName"> & { modelName: string | null },
   perform?: () => Promise<unknown>,
 ) {
   return prompt({
     target: `query:${q.id}`,
-    title: `Cancel this query of ${queryTarget(q)}?`,
+    // Unnamed when it isn't in the active list (the list is capped).
+    title: q.modelName
+      ? `Cancel this query of ${queryTarget({ ...q, modelName: q.modelName })}?`
+      : `Cancel query ${q.id}?`,
     detail:
       "It stops within a few seconds and whoever is waiting for it sees that an admin cancelled it.",
     perform,

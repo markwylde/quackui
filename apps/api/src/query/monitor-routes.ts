@@ -88,8 +88,8 @@ export async function activeQueries(sql: SQL, lostAfterS: number): Promise<Query
   // Times so far come from the database's clock, like queued_at.
   const rows: Row[] = await sql`
     SELECT ${columns(sql)},
-      COALESCE(q.wait_ms, (extract(epoch FROM now() - q.queued_at) * 1000)::int) AS wait_ms,
-      (extract(epoch FROM now() - q.queued_at) * 1000)::int AS duration_ms
+      COALESCE(q.wait_ms, GREATEST(0, extract(epoch FROM now() - q.queued_at) * 1000)::int) AS wait_ms,
+      GREATEST(0, extract(epoch FROM now() - q.queued_at) * 1000)::int AS duration_ms
     FROM query_log q
     JOIN models m ON m.id = q.model_id
     LEFT JOIN reports r ON r.id = q.report_id
@@ -243,9 +243,9 @@ async function cancel(ctx: Ctx): Promise<void> {
   if (!UUID_RE.test(raw)) throw errors.notFound("Query not found");
   const id = raw.toLowerCase();
   const { sql, queries } = ctx.deps;
-  // A query started just now on this instance may not have its row yet.
-  if (queries.isLocal(id))
-    await Promise.race([queries.recorder.inserted(id), Bun.sleep(INSERT_WAIT_MS)]);
+  // Writes for a query on this instance may still be on their way: one started just now may have
+  // no row yet, and one that just ended may not have its ending written.
+  await Promise.race([queries.recorder.settled(id), Bun.sleep(INSERT_WAIT_MS)]);
   await sql.begin(async (tx) => {
     const [q]: {
       model_id: string;
@@ -260,7 +260,7 @@ async function cancel(ctx: Ctx): Promise<void> {
     }[] = await tx`
       SELECT q.model_id, m.name::text AS model_name, q.report_id, r.name::text AS report_name,
         q.origin, q.status, q.ended_at, q.cancel_requested_at,
-        (extract(epoch FROM now() - q.queued_at) * 1000)::int AS ran_ms
+        GREATEST(0, extract(epoch FROM now() - q.queued_at) * 1000)::int AS ran_ms
       FROM query_log q
       JOIN models m ON m.id = q.model_id
       LEFT JOIN reports r ON r.id = q.report_id

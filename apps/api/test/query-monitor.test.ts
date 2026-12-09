@@ -182,8 +182,8 @@ describe.skipIf(!hasDb)("query monitoring", () => {
           modelId,
           origin: "app",
           status: "running",
-          queuedAt: new Date(),
-          startedAt: new Date(),
+          queuedAt: performance.now(),
+          startedAt: performance.now(),
           sql: "SELECT 1",
         });
         expect(ok).toBe(true);
@@ -192,6 +192,34 @@ describe.skipIf(!hasDb)("query monitoring", () => {
       } finally {
         spy.mockRestore();
       }
+    });
+
+    test("a record whose report went is kept with no report, on the database clock", async () => {
+      const rec = new QueryRecorder(app.sql);
+      const id = crypto.randomUUID();
+      const t = performance.now();
+      rec.start({
+        id,
+        modelId,
+        reportId: crypto.randomUUID(),
+        origin: "export",
+        status: "running",
+        queuedAt: t - 5000,
+        startedAt: t,
+        waitMs: 5000,
+        sql: "SELECT 1",
+      });
+      await rec.flush();
+      const [r] = await app.sql`
+        SELECT report_id, wait_ms,
+          extract(epoch FROM now() - queued_at) AS queued_ago,
+          extract(epoch FROM started_at - queued_at) AS waited
+        FROM query_log WHERE id = ${id}`;
+      expect(r.report_id).toBeNull();
+      expect(r.wait_ms).toBe(5000);
+      expect(Number(r.queued_ago)).toBeGreaterThan(4.5);
+      expect(Number(r.waited)).toBeCloseTo(5, 0);
+      await app.sql`DELETE FROM query_log WHERE id = ${id}`;
     });
 
     test("the limiter tells only callers that join the waiting line", async () => {
@@ -340,7 +368,13 @@ describe.skipIf(!hasDb)("query monitoring", () => {
         "timeout",
         "timeout",
       ]);
-      expect(rows[0].error_code).toBe("query_failed");
+      expect(rows.map((r: Any) => r.error_code)).toEqual([
+        "query_failed",
+        "cancelled",
+        null,
+        "query_timeout",
+        "query_timeout",
+      ]);
       expect(rows[2].wait_ms).toBeGreaterThanOrEqual(40);
       expect(rows[3].started_at).toBeNull();
     }, 30_000);
@@ -402,9 +436,14 @@ describe.skipIf(!hasDb)("query monitoring", () => {
         spy.mockRestore();
       }
       await app.queries.recorder.flush();
-      const [e] =
-        await app.sql`SELECT origin, status FROM query_log ORDER BY queued_at DESC LIMIT 1`;
-      expect(e).toMatchObject({ origin: "export", status: "timeout" });
+      const [e] = await app.sql`SELECT origin, status, error_code, error FROM query_log
+        ORDER BY queued_at DESC LIMIT 1`;
+      expect(e).toMatchObject({
+        origin: "export",
+        status: "timeout",
+        error_code: "query_timeout",
+        error: "The query was stopped at its deadline",
+      });
     }, 20_000);
   });
 
@@ -418,7 +457,11 @@ describe.skipIf(!hasDb)("query monitoring", () => {
       expect(await running).toBe("query_cancelled");
       expect(app.queries.limiter.running).toBe(0);
       const [rec] = await records({ id });
-      expect(rec.status).toBe("admin_cancelled");
+      expect(rec).toMatchObject({
+        status: "admin_cancelled",
+        error_code: "query_cancelled",
+        error: "An admin cancelled the query",
+      });
       expect(queryExecutions.get({ outcome: "cancelled" })).toBe(before + 1);
       const [entry] = await app.sql`SELECT * FROM audit_log WHERE action = 'query.cancel'
         AND target_id = ${id}`;
@@ -474,6 +517,18 @@ describe.skipIf(!hasDb)("query monitoring", () => {
       await svc.close();
       expect((await records({ id }))[0].status).toBe("admin_cancelled");
     }, 20_000);
+
+    test("a cancel just after the query ended finds it finished", async () => {
+      const svc = app.queries;
+      const loaded = await svc.load(SYSTEM, modelId);
+      const { compiled } = svc.compile(loaded, S());
+      await svc.execute(loaded, compiled);
+      // Its ending is still being written when the cancel arrives.
+      const [row] = await app.sql`SELECT id FROM query_log ORDER BY queued_at DESC LIMIT 1`;
+      const r = await cancel(row.id);
+      expect(r.status).toBe(409);
+      expect((await readJson(r)).error.code).toBe("query_finished");
+    });
 
     test("unknown, non-UUID ids and refused callers", async () => {
       expect((await cancel(crypto.randomUUID())).status).toBe(404);
@@ -561,6 +616,12 @@ describe.skipIf(!hasDb)("query monitoring", () => {
         expect(run.status).toBe("partial");
         const rs = await records({ runId });
         expect(rs.map((x: Any) => x.status).sort()).toEqual(["admin_cancelled", "ok", "ok"]);
+        const [failed] = await app.sql`SELECT status, error_code, error FROM run_queries
+          WHERE run_id = ${runId} AND status = 'error'`;
+        expect(failed).toMatchObject({
+          error_code: "query_cancelled",
+          error: "An admin cancelled the query",
+        });
       } finally {
         spy.mockRestore();
       }

@@ -444,4 +444,7 @@ test("durations read in ms, seconds and minutes", () => {
   expect(duration(1500)).toBe("1.5 s");
   expect(duration(42000)).toBe("42 s");
   expect(duration(65000)).toBe("1 min 5 s");
+  expect(duration(9960)).toBe("10 s");
+  expect(duration(59_600)).toBe("1 min 0 s");
+  expect(duration(119_600)).toBe("2 min 0 s");
 });

@@ -12,23 +12,34 @@ export type QueryStart = {
   runId?: string;
   origin: QueryOrigin;
   status: "waiting" | "running";
-  queuedAt: Date;
-  /** Set when it starts running at once. */
-  startedAt?: Date;
+  /** `performance.now()` when it was asked for; written on the database clock. */
+  queuedAt: number;
+  /** Set when it is recorded already running. */
+  startedAt?: number;
+  /** Time waited for the slot, when recorded already running. */
+  waitMs?: number;
   sql: string;
 };
 
 export type QueryEnd = {
   status: Exclude<QueryStatus, "waiting" | "running" | "lost">;
-  endedAt: Date;
+  /** `performance.now()` when it ended. */
+  endedAt: number;
   /** Null when it never got a slot. */
-  startedAt: Date | null;
+  startedAt: number | null;
   waitMs: number;
   durationMs: number;
   rowCount?: number;
   errorCode?: string;
   error?: string;
 };
+
+/**
+ * Seconds since a `performance.now()` instant. Times are written as the database's
+ * `clock_timestamp()` minus this age, so every stored time is on the database clock, which the
+ * active list, the cancel and the lost sweep measure against, whatever the API host's clock says.
+ */
+const ago = (t: number) => Math.max(0, performance.now() - t) / 1000;
 
 /** The first `max` bytes of `s` as UTF-8 without splitting a character, and without NUL bytes. */
 export function truncateUtf8(s: string, max = QUERY_SQL_MAX_BYTES): string {
@@ -64,13 +75,19 @@ export class QueryRecorder {
       log.warn("query records dropped", { dropped: this.dropped });
       this.dropped = 0;
     }
-    const inserted = this.run("insert", () => this.insert(q));
+    const inserted = this.run("insert", () =>
+      this.insert(q).catch((err) => {
+        // The report went since it was checked: keep the record, with no report.
+        if (q.reportId && isForeignKey(err)) return this.insert({ ...q, reportId: undefined });
+        throw err;
+      }),
+    );
     this.entries.set(q.id, { chain: inserted, inserted });
     return true;
   }
 
   /** The query got its slot after waiting. */
-  running(id: string, startedAt: Date, waitMs: number) {
+  running(id: string, startedAt: number, waitMs: number) {
     this.enqueue(id, "running", () => this.writeRunning(id, startedAt, waitMs));
   }
 
@@ -85,6 +102,11 @@ export class QueryRecorder {
   /** Resolves once the execution's row has been written (or given up); at once if unknown. */
   inserted(id: string): Promise<void> {
     return this.entries.get(id)?.inserted ?? Promise.resolve();
+  }
+
+  /** Resolves once the execution's writes queued so far are done; at once if unknown. */
+  settled(id: string): Promise<void> {
+    return this.entries.get(id)?.chain ?? Promise.resolve();
   }
 
   /** Resolves once every write made so far is done or given up (for tests and shutdown). */
@@ -111,8 +133,7 @@ export class QueryRecorder {
       await write();
     } catch (err) {
       // The model or report went meanwhile: nothing to record.
-      const e = err as { errno?: string; code?: string } | null;
-      if ((e?.errno ?? e?.code) === "23503") return;
+      if (isForeignKey(err)) return;
       log.warn("query record not written", {
         what,
         error: err instanceof Error ? err.message : String(err),
@@ -126,13 +147,15 @@ export class QueryRecorder {
       INSERT INTO query_log (id, model_id, report_id, run_id, origin, status, queued_at,
         started_at, wait_ms, sql)
       VALUES (${q.id}, ${q.modelId}, ${q.reportId ?? null}, ${q.runId ?? null}, ${q.origin},
-        ${q.status}, ${q.queuedAt}, ${q.startedAt ?? null}, ${q.startedAt ? 0 : null},
-        ${truncateUtf8(q.sql)})`;
+        ${q.status}, clock_timestamp() - make_interval(secs => ${ago(q.queuedAt)}::float8),
+        clock_timestamp() - make_interval(secs => ${q.startedAt === undefined ? null : ago(q.startedAt)}::float8),
+        ${q.startedAt === undefined ? null : Math.round(q.waitMs ?? 0)}, ${truncateUtf8(q.sql)})`;
   }
 
-  protected writeRunning(id: string, startedAt: Date, waitMs: number): Promise<unknown> {
+  protected writeRunning(id: string, startedAt: number, waitMs: number): Promise<unknown> {
     return this.sql`
-      UPDATE query_log SET status = 'running', started_at = ${startedAt},
+      UPDATE query_log SET status = 'running',
+        started_at = clock_timestamp() - make_interval(secs => ${ago(startedAt)}::float8),
         wait_ms = ${Math.round(waitMs)}
       WHERE id = ${id} AND ended_at IS NULL`;
   }
@@ -140,10 +163,18 @@ export class QueryRecorder {
   protected writeEnd(id: string, e: QueryEnd): Promise<unknown> {
     // A row a sweep already ended as lost keeps that ending.
     return this.sql`
-      UPDATE query_log SET status = ${e.status}, ended_at = ${e.endedAt},
-        started_at = COALESCE(started_at, ${e.startedAt}), wait_ms = ${Math.round(e.waitMs)},
+      UPDATE query_log SET status = ${e.status},
+        ended_at = clock_timestamp() - make_interval(secs => ${ago(e.endedAt)}::float8),
+        started_at = COALESCE(started_at,
+          clock_timestamp() - make_interval(secs => ${e.startedAt === null ? null : ago(e.startedAt)}::float8)),
+        wait_ms = ${Math.round(e.waitMs)},
         duration_ms = ${Math.round(e.durationMs)}, row_count = ${e.rowCount ?? null},
         error_code = ${e.errorCode ?? null}, error = ${e.error ? truncateUtf8(e.error, 2000) : null}
       WHERE id = ${id} AND ended_at IS NULL`;
   }
+}
+
+function isForeignKey(err: unknown): boolean {
+  const e = err as { errno?: string; code?: string } | null;
+  return (e?.errno ?? e?.code) === "23503";
 }

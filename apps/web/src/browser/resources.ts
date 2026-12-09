@@ -1458,9 +1458,9 @@ define(
   async ({ qc }, { id: queryId }) => {
     // Names it when it is listed; the server alone decides whether it has ended (the list is capped).
     const active = await api.activeQueries();
-    const q = active.queries.find((x) => x.id === queryId) ?? {
+    const q = active.queries.find((x) => x.id === queryId.toLowerCase()) ?? {
       id: queryId,
-      modelName: `query ${queryId}`,
+      modelName: null,
       reportName: null,
     };
     const { decisions } = requireWorkspace();

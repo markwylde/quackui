@@ -100,13 +100,14 @@ export function QueriesPage() {
     enabled: list === "active",
     refetchInterval: list === "active" ? QUERIES_REFRESH_MS : false,
   });
+  // Records and rankings never share a cache entry, even for the same list.
   const records = useQuery({
-    queryKey: queriesKey(list, window),
+    queryKey: [...queriesKey(list, window), "records"],
     queryFn: () => api.queryRecords(list as "slowest" | "failing", window),
     enabled: list === "slowest" || list === "failing",
   });
   const ranking = useQuery({
-    queryKey: queriesKey(list, window),
+    queryKey: [...queriesKey(list, window), "ranking"],
     queryFn: () => api.queryRanking(list as "reports" | "models", window),
     enabled: list === "reports" || list === "models",
   });
@@ -119,7 +120,8 @@ export function QueriesPage() {
   const [selected, select] = useSelected(ids);
   useFileListCommands({ ids, selected, select, filters: {}, setFilters() {} });
 
-  const set = (key: string, value: string) =>
+  const set = (key: string, value: string) => {
+    setNotice(null);
     setParams(
       (p) => {
         const n = new URLSearchParams(p);
@@ -130,6 +132,7 @@ export function QueriesPage() {
       },
       { replace: true },
     );
+  };
 
   const refreshLive = () =>
     Promise.all([
@@ -460,11 +463,13 @@ function QueryPreview({ q, onCancel }: { q: QueryRecord; onCancel?: (q: QueryRec
         <PreviewRow k={q.endedAt ? "Duration" : "So far"} v={duration(q.durationMs)} />
         {q.rowCount !== null && <PreviewRow k="Rows" v={q.rowCount.toLocaleString()} />}
       </PreviewSection>
-      {q.error && (
+      {(q.error || q.errorCode) && (
         <PreviewSection title="Error">
           <p className="text-[12.5px] text-fg-2">
             {q.error}
-            {q.errorCode && <span className="text-fg-3"> ({q.errorCode})</span>}
+            {q.errorCode && (
+              <span className="text-fg-3">{q.error ? ` (${q.errorCode})` : q.errorCode}</span>
+            )}
           </p>
         </PreviewSection>
       )}
