@@ -11,6 +11,7 @@ import {
   ColumnSecurityResponseSchema,
   CreateAttributeRequestSchema,
   CreateFolderRequestSchema,
+  CreatePostgresSourceRequestSchema,
   CreateReportRequestSchema,
   DEFAULT_USAGE_WINDOW,
   DeliverySchema,
@@ -42,11 +43,15 @@ import {
   SendRunRequestSchema,
   ShareLinkSchema,
   ShareSettingsSchema,
+  SourceSchema,
   shortensRetention,
   TestDestinationRequestSchema,
   TestDestinationResponseSchema,
+  TestPostgresConnectionRequestSchema,
+  TestPostgresConnectionResponseSchema,
   UpdateAttributeRequestSchema,
   UpdateEmbedAppRequestSchema,
+  UpdatePostgresSourceRequestSchema,
   USAGE_WINDOWS,
   type UsageWindow,
   UserAttributeSchema,
@@ -204,18 +209,118 @@ define(
   },
   admin,
 );
+/** A refusal never repeats the password, even if the server quoted it. */
+async function keepingPassword<T>(password: string | undefined, action: () => Promise<T>) {
+  try {
+    return await action();
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    const leaks = !!password && error.message.includes(password);
+    throw new CommandError(
+      error.code,
+      leaks ? "The Postgres source could not be saved." : error.message,
+      // Details carry the failure's category; never when the message gave the password away.
+      leaks ? undefined : error.details,
+    );
+  }
+}
+const postgresNotes = [
+  "Connects first: details that don't connect are refused with a category (auth_failed, host_not_found, timeout, …).",
+  "Needs QUACKUI_SECRET_KEY. The password is encrypted and never returned.",
+  "On update, leave password out to keep the stored one, unless the host, port, database or username changes or TLS is weakened.",
+];
+define(
+  "sources.postgres.create",
+  CreatePostgresSourceRequestSchema,
+  "Add a Postgres database as a live source",
+  {
+    description: "New source (pending until read) and any scan warning",
+    schema: SourceSchema,
+    relatedCommands: ["sources.postgres.test", "sources.inspect", "models.draft"],
+    notes: postgresNotes,
+  },
+  "Connects, saves the source with its password encrypted and starts introspection",
+  {
+    name: "Shop",
+    connection: { host: "db.example.com", database: "shop", username: "reader" },
+    password: "example-password",
+  },
+  ({ qc }, input) =>
+    keepingPassword(input.password, async () => {
+      const { source, scanWarning } = await changed(
+        qc,
+        SOURCES_KEY,
+        api.createPostgresSource(input),
+      );
+      return { ...source, ...(scanWarning ? { scanWarning } : {}) };
+    }),
+  admin,
+);
+define(
+  "sources.postgres.update",
+  source.extend(UpdatePostgresSourceRequestSchema.shape),
+  "Change a Postgres source's name, connection or schemas",
+  {
+    description: "Source, pending until read again",
+    schema: SourceSchema,
+    relatedCommands: ["sources.postgres.test", "sources.inspect"],
+    notes: postgresNotes,
+  },
+  "Connects, saves the new details and reads the database again",
+  {
+    sourceId: exampleId,
+    name: "Shop",
+    connection: {
+      host: "db.example.com",
+      database: "shop",
+      username: "reader",
+      schemas: ["sales"],
+    },
+  },
+  ({ qc }, { sourceId, ...body }) =>
+    keepingPassword(body.password, async () => {
+      const { source: s, scanWarning } = await changed(
+        qc,
+        SOURCES_KEY,
+        api.updatePostgresSource(sourceId, body),
+      );
+      await qc.invalidateQueries({ queryKey: ["source", sourceId] });
+      return { ...s, ...(scanWarning ? { scanWarning } : {}) };
+    }),
+  admin,
+);
+define(
+  "sources.postgres.test",
+  TestPostgresConnectionRequestSchema,
+  "Test Postgres connection details",
+  {
+    description: "Tables the role can read, or a failure category",
+    schema: TestPostgresConnectionResponseSchema,
+    relatedCommands: ["sources.postgres.create", "sources.postgres.update"],
+    notes: [
+      "Give sourceId and leave password out to test with a saved source's stored password (same re-entry rules as update).",
+    ],
+  },
+  "Connects and lists readable tables; saves nothing",
+  {
+    connection: { host: "db.example.com", database: "shop", username: "reader" },
+    password: "example-password",
+  },
+  (_, input) => keepingPassword(input.password, () => api.testPostgresConnection(input)),
+  admin,
+);
 define(
   "sources.delete",
   source,
-  "Delete an uploaded source",
+  "Delete an uploaded or Postgres source",
   "Pending decision",
-  "Deletes the source after confirmation",
+  "Deletes the source after confirmation: an upload's file, or a Postgres source's connection and stored password (the database is untouched)",
   { sourceId: exampleId },
   ({ qc }, { sourceId }) =>
     confirmDeletion(
       `source:${sourceId}`,
       "Delete source?",
-      "The uploaded file will be removed.",
+      "The uploaded file, or the Postgres connection and its stored password, will be removed.",
       async () => {
         await changed(qc, SOURCES_KEY, api.deleteSource(sourceId));
         requireWorkspace().shell.dropDoc({ kind: "source", ref: sourceId });

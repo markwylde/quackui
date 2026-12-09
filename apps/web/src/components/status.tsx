@@ -23,6 +23,7 @@ export function SourceStatusBadge({ source }: { source: Pick<Source, "status" | 
 export function sourceWhere(s: Pick<Source, "location" | "relativePath" | "status" | "error">) {
   if (s.status === "missing") return "No longer in the data folder";
   if (s.status === "error") return s.error ?? "Couldn’t be read";
+  if (s.location === "postgres") return `postgres/${s.relativePath}`;
   return s.location === "data" ? `data/${s.relativePath}` : "Uploaded";
 }
 

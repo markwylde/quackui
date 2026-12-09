@@ -60,6 +60,9 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   "source.upload": "Uploaded source",
   "source.delete": "Deleted source",
   "source.csv_settings": "Changed CSV read settings",
+  "source.postgres.create": "Added Postgres source",
+  "source.postgres.update": "Changed Postgres source",
+  "source.postgres.test": "Tested Postgres connection",
   "schedule.create": "Created schedule",
   "schedule.update": "Changed schedule",
   "schedule.delete": "Deleted schedule",
@@ -86,6 +89,7 @@ const FAILED_LABEL: Partial<Record<AuditAction, string>> = {
   "share.view": "Share link password refused",
   "delivery.result": "Delivery failed",
   "destination.test": "Destination test failed",
+  "source.postgres.test": "Postgres connection test failed",
 };
 
 export function actionLabel(e: Pick<AuditEntry, "action" | "outcome">): string {

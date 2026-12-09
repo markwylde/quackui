@@ -62,6 +62,9 @@
     "sources.upload",
     "sources.scan",
     "sources.delete",
+    "sources.postgres.create",
+    "sources.postgres.update",
+    "sources.postgres.test",
     "sources.selectTable",
     "workspace.openFile"
   ],

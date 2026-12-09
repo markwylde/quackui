@@ -4,10 +4,10 @@ export const SOURCE_STATUSES = ["pending", "ready", "missing", "error"] as const
 export const SourceStatusSchema = z.enum(SOURCE_STATUSES);
 export type SourceStatus = z.infer<typeof SourceStatusSchema>;
 
-export const SourceLocationSchema = z.enum(["data", "uploads"]);
+export const SourceLocationSchema = z.enum(["data", "uploads", "postgres"]);
 export type SourceLocation = z.infer<typeof SourceLocationSchema>;
 
-export const SOURCE_FORMATS = ["duckdb", "parquet", "csv"] as const;
+export const SOURCE_FORMATS = ["duckdb", "parquet", "csv", "postgres"] as const;
 export const SourceFormatSchema = z.enum(SOURCE_FORMATS);
 export type SourceFormat = z.infer<typeof SourceFormatSchema>;
 
@@ -198,6 +198,102 @@ export const WireCatalogTableSchema = CatalogTableSchema.extend({
 export type WireCatalogTable = z.infer<typeof WireCatalogTableSchema>;
 export const WireCatalogSchema = z.object({ tables: z.array(WireCatalogTableSchema) });
 
+export const POSTGRES_SSL_MODES = ["disable", "prefer", "require", "verify-full"] as const;
+export const PostgresSslModeSchema = z.enum(POSTGRES_SSL_MODES);
+export type PostgresSslMode = z.infer<typeof PostgresSslModeSchema>;
+
+/** Strength order of TLS modes: a lower rank is weaker. */
+export const sslModeRank = (m: PostgresSslMode) => POSTGRES_SSL_MODES.indexOf(m);
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+const pgName = (what: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, `Enter the ${what}`)
+    .max(63, `The ${what} can be at most 63 characters`)
+    .refine((v) => !CONTROL.test(v), `The ${what} can't contain control characters`);
+
+/** One host name or IP address: no socket paths, host lists, spaces or control characters. */
+export const PostgresHostSchema = z
+  .string()
+  .trim()
+  .min(1, "Enter the host")
+  .max(255, "The host can be at most 255 characters")
+  .refine(
+    (h) => !h.includes("/") && !h.startsWith("@"),
+    "Socket paths can't be used; enter a host name or IP address",
+  )
+  .refine((h) => !h.includes(","), "Enter a single host")
+  .refine((h) => !/\s/.test(h) && !CONTROL.test(h), "The host can't contain spaces");
+
+/** Connection details of a Postgres source, without its password. */
+export const PostgresConnectionSchema = z.strictObject({
+  host: PostgresHostSchema,
+  port: z.number().int().min(1).max(65535).default(5432),
+  database: pgName("database"),
+  username: pgName("username"),
+  sslMode: PostgresSslModeSchema.default("prefer"),
+  /** Schemas to include; empty means every non-system schema. */
+  schemas: z.array(pgName("schema name")).max(50).default([]),
+});
+export type PostgresConnection = z.infer<typeof PostgresConnectionSchema>;
+
+export const PostgresSourceNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Enter a name")
+  .max(100, "The name can be at most 100 characters")
+  .refine((n) => !n.includes("/") && !/[\r\n]/.test(n), "The name can't contain / or line breaks");
+
+export const PostgresPasswordSchema = z
+  .string()
+  .min(1, "Enter the password")
+  .max(1024, "The password can be at most 1024 characters");
+
+export const CreatePostgresSourceRequestSchema = z.strictObject({
+  name: PostgresSourceNameSchema,
+  connection: PostgresConnectionSchema,
+  password: PostgresPasswordSchema,
+});
+export type CreatePostgresSourceRequest = z.infer<typeof CreatePostgresSourceRequestSchema>;
+
+/** Editing: leave the password out to keep the stored one (when nothing requires it). */
+export const UpdatePostgresSourceRequestSchema = z.strictObject({
+  name: PostgresSourceNameSchema,
+  connection: PostgresConnectionSchema,
+  password: PostgresPasswordSchema.optional(),
+});
+export type UpdatePostgresSourceRequest = z.infer<typeof UpdatePostgresSourceRequestSchema>;
+
+/** Test details; with `sourceId` and no password, the saved source's password is used. */
+export const TestPostgresConnectionRequestSchema = z.strictObject({
+  connection: PostgresConnectionSchema,
+  password: PostgresPasswordSchema.optional(),
+  sourceId: z.uuid().optional(),
+});
+export type TestPostgresConnectionRequest = z.infer<typeof TestPostgresConnectionRequestSchema>;
+
+export const TestPostgresConnectionResponseSchema = z.union([
+  z.object({ ok: z.literal(true), tables: z.number().int().nonnegative() }),
+  z.object({ ok: z.literal(false), category: z.string(), message: z.string() }),
+]);
+export type TestPostgresConnectionResponse = z.infer<typeof TestPostgresConnectionResponseSchema>;
+
+/** What an admin sees of a saved Postgres source's connection. */
+export const PostgresConnectionDetailSchema = z.object({
+  host: z.string(),
+  port: z.number().int(),
+  database: z.string(),
+  username: z.string(),
+  sslMode: PostgresSslModeSchema,
+  schemas: z.array(z.string()),
+  passwordSet: z.boolean(),
+});
+export type PostgresConnectionDetail = z.infer<typeof PostgresConnectionDetailSchema>;
+
 export const SourceDetailResponseSchema = z.object({
   source: SourceSchema,
   catalog: WireCatalogSchema.nullable(),
@@ -209,6 +305,8 @@ export const SourceDetailResponseSchema = z.object({
     .object({ settings: CsvSettingsSchema, dialect: CsvDialectSummarySchema.nullable() })
     .nullable()
     .optional(),
+  /** Postgres sources only, admins only: the connection without its password. */
+  postgres: PostgresConnectionDetailSchema.nullable().optional(),
 });
 export type SourceDetailResponse = z.infer<typeof SourceDetailResponseSchema>;
 

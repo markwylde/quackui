@@ -1,7 +1,12 @@
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { detectFormat, formatOfName, SOURCE_EXTENSIONS, type SourceFormat } from "@quackui/catalog";
-import { tableKey, UPLOAD_NAME_MAX, UpdateCsvSettingsRequestSchema } from "@quackui/shared";
+import { detectFormat, type FileFormat, formatOfName, SOURCE_EXTENSIONS } from "@quackui/catalog";
+import {
+  scopeAllows,
+  tableKey,
+  UPLOAD_NAME_MAX,
+  UpdateCsvSettingsRequestSchema,
+} from "@quackui/shared";
 import { withheldColumns } from "../access/columns.ts";
 import { type Actor, isAdmin, requireSource, usableSources } from "../access/index.ts";
 import { securedTablesOf } from "../access/rows.ts";
@@ -10,19 +15,23 @@ import { errors, type Handler, json } from "../http.ts";
 import { log } from "../log.ts";
 import {
   catalogOf,
+  connectionDetail,
   csvDialectOf,
   csvSettingsOf,
   dialectSummary,
+  formatOf,
+  type PostgresConnectionRow,
   type SourceRow,
   type SourceWithCatalogRow,
   toSource,
+  toSourceFor,
   UUID_RE,
 } from "./repo.ts";
 import { runCatalogWorker } from "./service.ts";
 
 const PROBE_TIMEOUT_MS = 60_000;
 
-const FORMAT_NOUN: Record<SourceFormat, string> = {
+const FORMAT_NOUN: Record<FileFormat, string> = {
   duckdb: "a DuckDB database",
   parquet: "a Parquet file",
   csv: "a CSV file",
@@ -30,7 +39,7 @@ const FORMAT_NOUN: Record<SourceFormat, string> = {
 
 /** The CSV settings and detected dialect of a CSV source, for the detail response. */
 const csvOf = (row: SourceWithCatalogRow) =>
-  formatOfName(row.relative_path) === "csv"
+  formatOf(row) === "csv"
     ? { settings: csvSettingsOf(row), dialect: dialectSummary(csvDialectOf(row)) }
     : null;
 
@@ -45,7 +54,7 @@ function sourceId(params: Record<string, string>): string {
  * `../../etc/x.csv` -> `x.csv.duckdb`; keeps letters, digits, dot, dash, underscore and space, and
  * makes the extension match the format the contents were found to be.
  */
-export function sanitizeUploadName(raw: string, format: SourceFormat): string {
+export function sanitizeUploadName(raw: string, format: FileFormat): string {
   const last = raw.split(/[\\/]/).pop() ?? "";
   let name = last
     .replace(/[^A-Za-z0-9._ -]/g, "_")
@@ -71,7 +80,11 @@ export function sourceRoutes(handler: Handler) {
         const rows: SourceRow[] = await sql`
           SELECT * FROM sources WHERE id IN (${usableSources(sql, ctx.user as Actor)})
           ORDER BY location, relative_path`;
-        return { sources: rows.map(toSource), scanning: await ctx.deps.sources.isScanning() };
+        const admin = isAdmin(ctx.user as Actor);
+        return {
+          sources: rows.map((r) => toSourceFor(r, admin)),
+          scanning: await ctx.deps.sources.isScanning(),
+        };
       }),
     },
 
@@ -112,7 +125,7 @@ export function sourceRoutes(handler: Handler) {
             throw errors.badRequest("Upload transfer was interrupted");
           const rawName = new URL(ctx.req.url).searchParams.get("name") ?? "";
           // DuckDB and Parquet by contents; CSV, which has no marker, only by name.
-          const format: SourceFormat | null =
+          const format: FileFormat | null =
             detectFormat(tmp) ?? (formatOfName(rawName) === "csv" ? "csv" : null);
           if (!format)
             throw errors.badRequest(
@@ -174,7 +187,7 @@ export function sourceRoutes(handler: Handler) {
         const row = await sql.begin(async (tx) => {
           const [r]: SourceRow[] = await tx`SELECT * FROM sources WHERE id = ${id} FOR UPDATE`;
           if (!r) throw errors.notFound("Source not found");
-          if (formatOfName(r.relative_path) !== "csv")
+          if (formatOf(r) !== "csv")
             throw errors.conflict("Read settings apply to CSV sources only");
           const [u]: SourceRow[] = await tx`
               UPDATE sources SET csv_settings = ${body.settings}::jsonb,
@@ -212,14 +225,27 @@ export function sourceRoutes(handler: Handler) {
         const { catalog, stats } = catalogOf(row);
         const user = ctx.user as Actor;
         const csv = csvOf(row);
-        if (isAdmin(user) || !catalog) return { source: toSource(row), catalog, stats, csv };
+        // Connection details: admins only, and a token also needs admin:read.
+        let postgres = null;
+        if (
+          row.location === "postgres" &&
+          isAdmin(user) &&
+          scopeAllows(ctx.tokenScopes, "admin:read")
+        ) {
+          const [c]: PostgresConnectionRow[] = await ctx.deps.sql`
+            SELECT * FROM postgres_connections WHERE source_id = ${id}`;
+          postgres = c ? connectionDetail(c) : null;
+        }
+        if (isAdmin(user) || !catalog)
+          return { source: toSourceFor(row, isAdmin(user)), catalog, stats, csv, postgres };
         // Statistics of tables a row-secured model reads are withheld from non-admins (D10).
         const secured = await securedTablesOf(ctx.deps.sql, id);
         const shown = await withheldColumns(ctx.deps.sql, user, id, catalog, stats);
-        if (!secured.size || !shown.catalog) return { source: toSource(row), ...shown, csv };
+        if (!secured.size || !shown.catalog)
+          return { source: toSourceFor(row, isAdmin(user)), ...shown, csv };
         const keyOf = (t: { schema: string; name: string }) => tableKey(t.schema, t.name);
         return {
-          source: toSource(row),
+          source: toSourceFor(row, isAdmin(user)),
           catalog: {
             tables: shown.catalog.tables.map((t) => {
               if (!secured.has(keyOf(t))) return t;
@@ -241,11 +267,19 @@ export function sourceRoutes(handler: Handler) {
       DELETE: handler({ access: "admin" }, async (ctx) => {
         const id = sourceId(ctx.params);
         const { sql, config } = ctx.deps;
-        await sql.begin(async (tx) => {
+        const location = await sql.begin(async (tx) => {
           await tx`SELECT pg_advisory_xact_lock(${LOCKS.source}, hashtext(${id}))`;
           const [row]: SourceRow[] = await tx`SELECT * FROM sources WHERE id = ${id} FOR UPDATE`;
           if (!row) throw errors.notFound("Source not found");
-          if (row.location !== "uploads")
+          // Postgres sources hold credentials: a token needs admin:write to remove one.
+          if (
+            !scopeAllows(
+              ctx.tokenScopes,
+              row.location === "postgres" ? "admin:write" : "models:write",
+            )
+          )
+            throw errors.forbidden("This token's scopes don't allow that");
+          if (row.location === "data")
             throw errors.conflict(
               "Sources in the data folder can't be deleted here; remove the file from the data folder instead",
             );
@@ -260,10 +294,13 @@ export function sourceRoutes(handler: Handler) {
           await ctx.audit(tx, {
             action: "source.delete",
             target: { type: "source", id, name: row.name },
+            ...(row.location === "postgres" ? { details: { kind: "postgres" } } : {}),
           });
+          return row.location;
         });
         // The upload directory is named after the source id (checked to be a uuid above).
-        rmSync(join(config.uploadsDir, id), { recursive: true, force: true });
+        if (location === "uploads")
+          rmSync(join(config.uploadsDir, id), { recursive: true, force: true });
       }),
     },
   };

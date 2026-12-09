@@ -1,3 +1,4 @@
+import { extensionDir } from "@quackui/catalog";
 import { DEFAULT_QUERY_BATCH_TIMEOUT_S } from "@quackui/shared";
 import { z } from "zod";
 
@@ -53,6 +54,8 @@ const ConfigSchema = z.object({
   QUACKUI_RENDERER_TOKEN: z.string().min(16).optional(),
   QUACKUI_RENDERER_TOKEN_FILE: z.string().min(1).default("/run/quackui-renderer/token"),
   QUACKUI_SECRET_KEY: z.string().optional(),
+  /** DuckDB's postgres extension (Postgres sources); unset: the repo's .duckdb-extensions/. */
+  QUACKUI_DUCKDB_EXTENSION_DIR: z.string().trim().min(1).optional(),
   QUACKUI_DELIVERY_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   QUACKUI_DELIVERY_TIMEOUT_S: z.coerce.number().int().min(1).max(600).default(30),
   QUACKUI_DELIVERY_MAX_ATTACHMENT_MB: z.coerce.number().int().min(1).max(100).default(10),
@@ -147,6 +150,8 @@ export type Config = {
   adminPassword: string;
   dataDir: string;
   uploadsDir: string;
+  /** Where the query and catalog workers load DuckDB's postgres extension from. */
+  duckdbExtensionDir: string;
   samplesEnabled: boolean;
   sampleScale: "small" | "medium" | "large";
   logLevel: "debug" | "info" | "warn" | "error";
@@ -192,6 +197,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     adminEmail: c.QUACKUI_ADMIN_EMAIL.trim().toLowerCase(),
     adminPassword: c.QUACKUI_ADMIN_PASSWORD,
     dataDir: c.QUACKUI_DATA_DIR,
+    duckdbExtensionDir: c.QUACKUI_DUCKDB_EXTENSION_DIR ?? extensionDir({}),
     uploadsDir: c.QUACKUI_UPLOADS_DIR,
     samplesEnabled: c.QUACKUI_SAMPLES,
     sampleScale: c.QUACKUI_SAMPLE_SCALE,

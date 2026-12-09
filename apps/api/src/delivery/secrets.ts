@@ -3,11 +3,12 @@ import { HttpError } from "../http.ts";
 const VERSION = "v1:";
 const NONCE_BYTES = 12;
 
-export const secretKeyMissing = () =>
+/** What can't be done without the key, for its error: "destinations" by default. */
+export const secretKeyMissing = (what = "destinations") =>
   new HttpError(
     409,
     "secret_key_missing",
-    "QUACKUI_SECRET_KEY isn't configured, so destinations can't be saved or used",
+    `QUACKUI_SECRET_KEY isn't configured, so ${what} can't be saved or used`,
   );
 
 export const secretKeyWrong = () =>
@@ -24,14 +25,18 @@ export const secretKeyWrong = () =>
 export class SecretBox {
   private key: Promise<CryptoKey> | null = null;
 
-  constructor(private readonly raw: Uint8Array | null) {}
+  constructor(
+    private readonly raw: Uint8Array | null,
+    /** Named in the missing-key error. */
+    private readonly what = "destinations",
+  ) {}
 
   get available(): boolean {
     return this.raw !== null;
   }
 
   private async load(): Promise<CryptoKey> {
-    if (!this.raw) throw secretKeyMissing();
+    if (!this.raw) throw secretKeyMissing(this.what);
     this.key ??= crypto.subtle.importKey(
       "raw",
       new Uint8Array(this.raw),

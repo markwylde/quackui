@@ -110,7 +110,12 @@ export function Palette({
         key: `source:${s.id}`,
         group: "Sources",
         label: s.name,
-        hint: s.location === "data" ? (s.relativePath ?? "") : "Uploaded",
+        hint:
+          s.location === "data"
+            ? (s.relativePath ?? "")
+            : s.location === "postgres"
+              ? "Postgres"
+              : "Uploaded",
         icon: Database,
         run: done(() => shell.openDoc({ kind: "source", ref: s.id }, "read")),
       });

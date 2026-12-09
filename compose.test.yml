@@ -31,6 +31,8 @@ services:
       HOME: /tmp
       TEST_DATABASE_URL: postgres://quackui:quackui@test-db:5432/quackui
       TEST_SMTP_HOST: test-smtp
+      # Installed by scripts/test.sh; tests use a separate database on test-db as Postgres sources.
+      QUACKUI_DUCKDB_EXTENSION_DIR: /w/.duckdb-extensions
     volumes:
       - .:/w
     depends_on:

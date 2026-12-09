@@ -3,11 +3,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Boxes, KeyRound, Link2, PanelLeft, RefreshCw, Table2 } from "lucide-react";
 import { useState } from "react";
 import { hasRole } from "@/auth";
+import { askToDelete, useDecisions } from "@/browser/decisions";
 import { useSourceCommands } from "@/browser/source";
 import { CsvSettingsPanel } from "@/components/sources/CsvSettingsPanel";
+import {
+  connectionLine,
+  PostgresSourceDialog,
+  SSL_MODE_LABEL,
+} from "@/components/sources/PostgresSourceDialog";
 import { plural, SOURCE_STATUS, SourceStatusBadge, sourceWhere } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { FORMAT_LABEL } from "@/lib/csv-settings";
 import { formatBytes, formatCount, timeAgo } from "@/lib/format";
@@ -48,6 +55,27 @@ export function SourceDocument() {
   });
   const leftHidden = useWorkspaceState((s) => s.panes.left.hidden);
   const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [scanWarning, setScanWarning] = useState<string | null>(null);
+  const decisions = useDecisions();
+  const del = useMutation({
+    mutationFn: () => api.deleteSource(doc.ref),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: SOURCES_KEY });
+      shell.dropDoc({ kind: "source", ref: doc.ref });
+    },
+  });
+  const askDelete = (name: string) => {
+    del.reset();
+    void askToDelete(
+      decisions.ask,
+      `source:${doc.ref}`,
+      `Delete ${name}?`,
+      "Its connection and stored password are removed; the database itself is untouched.",
+      "Delete source",
+      () => del.mutateAsync(),
+    ).catch(() => {});
+  };
   useDocTitle(q.data?.source.name);
 
   const source = q.data?.source;
@@ -123,8 +151,62 @@ export function SourceDocument() {
         <DocHeader
           title={source.name}
           badge={<SourceStatusBadge source={source} />}
-          meta={`${FORMAT_LABEL[source.format]} · ${sourceWhere(source)} · ${formatBytes(source.sizeBytes)} · read ${timeAgo(source.introspectedAt)}`}
+          meta={[
+            FORMAT_LABEL[source.format],
+            sourceWhere(source),
+            source.location === "postgres" ? null : formatBytes(source.sizeBytes),
+            `read ${timeAgo(source.introspectedAt)}`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         />
+        {q.data?.postgres && (
+          <DocPanel
+            title="Connection"
+            action={
+              isAdmin && (
+                <span className="flex gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-bad"
+                    onClick={() => askDelete(source.name)}
+                  >
+                    Delete
+                  </Button>
+                </span>
+              )
+            }
+          >
+            <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
+              <dt className="text-fg-3">Server</dt>
+              <dd className="font-mono text-xs">{connectionLine(q.data.postgres)}</dd>
+              <dt className="text-fg-3">TLS</dt>
+              <dd>{SSL_MODE_LABEL[q.data.postgres.sslMode]}</dd>
+              <dt className="text-fg-3">Schemas</dt>
+              <dd>{q.data.postgres.schemas.length ? q.data.postgres.schemas.join(", ") : "All"}</dd>
+              <dt className="text-fg-3">Password</dt>
+              <dd>{q.data.postgres.passwordSet ? "Set" : "Not set"}</dd>
+            </dl>
+          </DocPanel>
+        )}
+        {editing && q.data?.postgres && (
+          <PostgresSourceDialog
+            source={source}
+            connection={q.data.postgres}
+            onClose={() => setEditing(false)}
+            onSaved={(_, warning) => setScanWarning(warning ?? null)}
+          />
+        )}
+        {scanWarning && <Alert>{scanWarning}</Alert>}
+        {del.error && (
+          <Alert>
+            {del.error instanceof ApiError ? del.error.message : "Couldn’t delete the source"}
+          </Alert>
+        )}
         {source.error && <Alert>{source.error}</Alert>}
         {scan.error && (
           <Alert>{scan.error instanceof ApiError ? scan.error.message : "Rescan failed"}</Alert>
@@ -135,7 +217,11 @@ export function SourceDocument() {
           </p>
         )}
         {!q.data?.catalog && !source.error && (
-          <p className="text-fg-3">This file hasn’t been read yet.</p>
+          <p className="text-fg-3">
+            {source.location === "postgres"
+              ? "This database hasn’t been read yet."
+              : "This file hasn’t been read yet."}
+          </p>
         )}
         {q.data?.csv && (
           <CsvSettingsPanel
@@ -280,7 +366,9 @@ export function SourceDocument() {
                   tone: ready ? "ok" : source.status === "pending" ? "busy" : "bad",
                 },
                 { text: plural(tables.length, "table") },
-                { text: formatBytes(source.sizeBytes) },
+                ...(source.location === "postgres"
+                  ? []
+                  : [{ text: formatBytes(source.sizeBytes) }]),
               ]
             : []
         }

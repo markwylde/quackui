@@ -17,6 +17,7 @@ import {
   type CreateEmbedAppRequest,
   type CreateFolderRequest,
   type CreateModelRequest,
+  type CreatePostgresSourceRequest,
   type CreateReportRequest,
   type CreateShareLinkRequest,
   CreateShareLinkResponseSchema,
@@ -105,11 +106,14 @@ import {
   SqlPreviewSchema,
   type TestDestinationRequest,
   TestDestinationResponseSchema,
+  type TestPostgresConnectionRequest,
+  TestPostgresConnectionResponseSchema,
   TokenListResponseSchema,
   type UpdateAttributeRequest,
   type UpdateEmbedAppRequest,
   type UpdateFolderRequest,
   type UpdateModelRequest,
+  type UpdatePostgresSourceRequest,
   type UpdateReportRequest,
   type UpdateUserRequest,
   type UploadSourceResponse,
@@ -320,6 +324,12 @@ export const api = {
       body: { settings },
     }),
   uploadSource,
+  createPostgresSource: (body: CreatePostgresSourceRequest) =>
+    request("/api/sources/postgres", UploadSourceResponseSchema, { body }),
+  updatePostgresSource: (id: string, body: UpdatePostgresSourceRequest) =>
+    request(`/api/sources/${id}/postgres`, UploadSourceResponseSchema, { method: "PUT", body }),
+  testPostgresConnection: (body: TestPostgresConnectionRequest) =>
+    request("/api/sources/postgres/test", TestPostgresConnectionResponseSchema, { body }),
 
   draftModel: (body: DraftRequest) => request("/api/models/draft", DraftResponseSchema, { body }),
   refreshModel: (body: RefreshModelRequest) =>

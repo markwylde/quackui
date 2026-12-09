@@ -25,6 +25,23 @@ services:
       timeout: 5s
       retries: 30
 
+  # A database to add as a Postgres source, with a read-only role (e2e/fixtures/postgres).
+  shopdb:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: shopowner
+      POSTGRES_PASSWORD: shop-owner-pass
+      POSTGRES_DB: shop
+    volumes:
+      - ./e2e/fixtures/postgres:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shopowner -d shop"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
   mail:
     image: axllent/mailpit:v1.27
     command: ["--disable-version-check", "--smtp-disable-rdns"]
