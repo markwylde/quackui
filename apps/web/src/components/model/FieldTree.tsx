@@ -111,10 +111,11 @@ export type DirNode = {
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-/** Where a source file lives: its data-folder directories, or `uploads`. */
+/** Where a source lives: its data-folder directories, `uploads` or `postgres`. */
 function dirsOf(source: VersionSource | undefined): string[] | null {
   if (!source?.sourceLocation || source.sourcePath === undefined) return null;
   if (source.sourceLocation === "uploads") return ["uploads"];
+  if (source.sourceLocation === "postgres") return ["postgres"];
   return source.sourcePath.split("/").filter(Boolean).slice(0, -1);
 }
 

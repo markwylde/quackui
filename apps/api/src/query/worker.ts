@@ -5,7 +5,15 @@ import {
   type DuckDBPreparedStatement,
   StatementType,
 } from "@duckdb/node-api";
-import { csvErrorMessage, openSources, type SourceFile } from "@quackui/catalog";
+import {
+  csvErrorMessage,
+  isPostgresSource,
+  openSources,
+  PostgresError,
+  postgresCategory,
+  type SourceFile,
+  scrub,
+} from "@quackui/catalog";
 import { convert, type JsonValue, sizeOf } from "./convert.ts";
 
 declare const self: Worker;
@@ -31,8 +39,13 @@ export type QueryReply =
         | "out_of_memory"
         | "containment"
         | "source_changed"
+        | "source_unavailable"
+        | "timeout"
         | "failed";
       error: string;
+      /** source_unavailable: the failure's category, and the Postgres source when known. */
+      category?: string;
+      alias?: string;
     };
 
 let con: DuckDBConnection | null = null;
@@ -46,6 +59,40 @@ function bind(stmt: DuckDBPreparedStatement, params: QueryJob["params"]) {
       Number.isSafeInteger(p) ? stmt.bindBigInt(n, BigInt(p)) : stmt.bindDouble(n, p);
     else stmt.bindVarchar(n, p);
   });
+}
+
+/**
+ * A failure involving a Postgres source, reduced to a category (raw text can quote the connection
+ * string). Null when the error isn't about Postgres.
+ */
+function postgresFailure(job: QueryJob, e: unknown): QueryReply | null {
+  const pg = job.attachments.filter(isPostgresSource);
+  if (!pg.length) return null;
+  const msg = (e as Error)?.message ?? String(e);
+  const category = postgresCategory(e);
+  if (category === "statement_timeout")
+    return { ok: false, code: "timeout", error: "The query took too long" };
+  // Only errors from the Postgres scanner or server: a DuckDB error quoting a value such as "SSL"
+  // or "timed out" stays the query's own failure.
+  if (
+    !(e instanceof PostgresError) &&
+    (/^(Conversion|Binder|Parser|Catalog|Invalid Input|Out of Range|Constraint) Error/.test(msg) ||
+      !(/postgres|libpq/i.test(msg) || /\bERROR:\s/.test(msg)))
+  )
+    return null;
+  return {
+    ok: false,
+    code: "source_unavailable",
+    error: new PostgresError(category).message,
+    category,
+    ...(pg.length === 1 ? { alias: (pg[0] as SourceFile).alias } : {}),
+  };
+}
+
+/** Error text that leaves the worker: never a password or connection string. */
+function safeText(job: QueryJob, text: string): string {
+  const passwords = job.attachments.filter(isPostgresSource).map((a) => a.password);
+  return passwords.length ? scrub(text, passwords) : text;
 }
 
 async function run(job: QueryJob): Promise<QueryReply> {
@@ -63,12 +110,13 @@ async function run(job: QueryJob): Promise<QueryReply> {
   try {
     await c.run("SET TimeZone = 'UTC'");
     // A CSV file is read only with the dialect recorded at introspection, never detected again.
-    if (job.attachments.some((a) => a.format === "csv" && !a.dialect))
+    if (job.attachments.some((a) => !isPostgresSource(a) && a.format === "csv" && !a.dialect))
       return { ok: false, code: "containment", error: "A CSV source has no recorded format" };
     try {
       await openSources(c, job.attachments);
     } catch (e) {
-      return { ok: false, code: "containment", error: (e as Error).message };
+      if (e instanceof PostgresError) return postgresFailure(job, e) as QueryReply;
+      return { ok: false, code: "containment", error: safeText(job, (e as Error).message) };
     }
     if (cancelled) return { ok: false, code: "cancelled", error: "cancelled" };
     const stmt = await c.prepare(job.sql);
@@ -103,18 +151,22 @@ async function run(job: QueryJob): Promise<QueryReply> {
     }
     return { ok: true, types, rows, durationMs: Math.round(performance.now() - started) };
   } catch (e) {
-    const msg = (e as Error).message ?? String(e);
+    // Classify on the raw text; only what leaves the worker is scrubbed of the password.
+    const raw = (e as Error).message ?? String(e);
+    const msg = safeText(job, raw);
     if (cancelled) return { ok: false, code: "cancelled", error: msg };
     // A CSV file that no longer fits the dialect it was introspected with. Before the interrupt
     // test: DuckDB quotes the offending row, which may contain any word.
     if (
-      job.attachments.some((a) => a.format === "csv") &&
-      /^(Conversion|Invalid Input) Error: CSV Error on Line/.test(msg)
+      job.attachments.some((a) => !isPostgresSource(a) && a.format === "csv") &&
+      /^(Conversion|Invalid Input) Error: CSV Error on Line/.test(raw)
     )
-      return { ok: false, code: "source_changed", error: csvErrorMessage(e) };
-    if (/interrupt/i.test(msg)) return { ok: false, code: "cancelled", error: msg };
+      return { ok: false, code: "source_changed", error: safeText(job, csvErrorMessage(e)) };
     // The prefix only: other errors can quote these words from the data.
-    if (/^Out of Memory Error:/.test(msg)) return { ok: false, code: "out_of_memory", error: msg };
+    if (/^Out of Memory Error:/.test(raw)) return { ok: false, code: "out_of_memory", error: msg };
+    const pg = postgresFailure(job, e);
+    if (pg) return pg;
+    if (/interrupt/i.test(raw)) return { ok: false, code: "cancelled", error: msg };
     return { ok: false, code: "failed", error: msg };
   } finally {
     con = null;

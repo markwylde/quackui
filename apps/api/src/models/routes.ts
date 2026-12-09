@@ -262,7 +262,7 @@ type BindingRow = {
   source_id: string;
   saved_fp: string;
   source_name: string;
-  source_location: "data" | "uploads";
+  source_location: "data" | "uploads" | "postgres";
   source_path: string;
   source_status: string;
   current_fp: string | null;

@@ -4,6 +4,7 @@ export const FORMAT_LABEL: Record<SourceFormat, string> = {
   duckdb: "DuckDB",
   parquet: "Parquet",
   csv: "CSV",
+  postgres: "Postgres",
 };
 
 /** How a separator or quote character reads in the UI. */

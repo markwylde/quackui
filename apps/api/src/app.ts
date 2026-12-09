@@ -24,6 +24,7 @@ import { revisionRoutes } from "./reports/revisions.ts";
 import { reportRoutes } from "./reports/routes.ts";
 import { runRoutes } from "./runs/routes.ts";
 import { shareRoutes } from "./share/routes.ts";
+import { postgresSourceRoutes } from "./sources/postgres-routes.ts";
 import { sourceRoutes } from "./sources/routes.ts";
 import { userRoutes } from "./users/routes.ts";
 
@@ -41,6 +42,7 @@ export function createRoutes(input: AppDeps) {
     ...tokenRoutes(handler),
     ...userRoutes(handler),
     ...sourceRoutes(handler),
+    ...postgresSourceRoutes(handler),
     ...modelRoutes(handler),
     ...queryRoutes(handler),
     ...reportRoutes(handler),

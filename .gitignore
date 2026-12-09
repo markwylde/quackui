@@ -22,3 +22,4 @@ e2e/.shots/
 
 # Impeccable hook state
 /.impeccable/hook.cache.json
+.duckdb-extensions/

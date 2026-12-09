@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { hasPostgresExtension } from "@quackui/catalog";
 import { reconcileAttributeValues } from "./access/attributes.ts";
 import { createRoutes, notFound } from "./app.ts";
 import { ensureBootstrapAdmin } from "./auth/bootstrap.ts";
@@ -52,6 +53,12 @@ async function main() {
   mkdirSync(config.uploadsDir, { recursive: true });
   const swept = sweepIncoming(config.uploadsDir);
   if (swept) log.info("removed abandoned uploads", { swept });
+  // Workers read the directory from the environment; keep them on the configured one.
+  process.env.QUACKUI_DUCKDB_EXTENSION_DIR = config.duckdbExtensionDir;
+  if (!hasPostgresExtension(config.duckdbExtensionDir))
+    log.warn("DuckDB's postgres extension is missing: Postgres sources can't be read", {
+      dir: config.duckdbExtensionDir,
+    });
   const sources = new SourcesService(sql, config);
   const queries = new QueryService(sql, config.query, sources);
   const runs = new RunService(sql, config.runs, queries);
