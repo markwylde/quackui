@@ -492,7 +492,7 @@ test("a top-N chart folds the rest into Other instead of cutting data", async ({
   await max.fill("5");
   await max.press("Enter");
   await expect(block.locator('[data-chart-renderer="canvas"] canvas')).toBeVisible();
-  await expect(block).toContainText(/Other combines \d+ categor/);
+  await expect(block).toContainText(/Other combines \d+ more categor/);
   await expect(page.getByText("Data incomplete")).toHaveCount(0);
   await qat(page).getByRole("button", { name: "Save" }).click();
   await expect(statusBar(page)).toContainText("Saved");
@@ -506,10 +506,10 @@ test("a top-N chart folds the rest into Other instead of cutting data", async ({
   await shot(page, "charts-other-bar-dark");
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
 
-  // The data view lists 5 brands and one Other row, which can't be drilled into.
+  // The data view lists 5 brands and one Other row that names how many brands it combines.
   await chart.getByRole("button", { name: "Show chart data" }).click();
-  await expect(chart.getByRole("cell", { name: /^Other/ })).toBeVisible();
+  await expect(chart.getByRole("rowheader", { name: /^Other \(\d+ categories\)$/ })).toBeVisible();
+  await expect(chart.getByRole("rowheader")).toHaveCount(6);
   await expect(chart.getByRole("button", { name: /^Drill into Other/ })).toHaveCount(0);
-  await expect(chart.getByRole("button", { name: /^Drill into / })).toHaveCount(5);
   await shot(page, "charts-other-data-view");
 });

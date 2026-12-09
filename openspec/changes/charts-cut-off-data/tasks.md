@@ -35,7 +35,7 @@
 ## 6. Integration
 
 - [x] 6.1 Lint, typecheck and the full test suite pass (`scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh`)
-- [ ] 6.2 E2E via `scripts/e2e.sh`: a top-N bar chart shows an "Other" bar and no "Data incomplete" warning; capture light and dark screenshots
+- [x] 6.2 E2E via `scripts/e2e.sh`: a top-N bar chart shows an "Other" bar and no "Data incomplete" warning; capture light and dark screenshots
 
 ## Workflow follow-up
 
