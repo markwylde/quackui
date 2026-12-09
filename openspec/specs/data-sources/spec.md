@@ -184,7 +184,7 @@ Each catalog SHALL carry a schema fingerprint derived only from the structure: s
 - **THEN** its schema fingerprint changes
 
 ### Requirement: Source access by role
-Admins SHALL be able to list and browse all sources. Other users SHALL list and browse only sources attached to the current version of a model they have use of; other source ids SHALL answer 404. Only admins SHALL be able to rescan, upload or delete. Sources SHALL be referenced in the API only by id, never by a client-supplied path.
+Admins SHALL be able to list and browse all sources. Other users SHALL list and browse only sources attached to the current version of a model they have use of; other source ids SHALL answer 404. Only admins SHALL be able to rescan, upload, delete, or add, edit or test a Postgres source. A Postgres source's connection details SHALL be shown to admins only. Sources SHALL be referenced in the API only by id, never by a client-supplied path.
 
 #### Scenario: Viewer browses catalog
 - **WHEN** a viewer with use of a model on the retail source opens the Sources page
@@ -198,8 +198,12 @@ Admins SHALL be able to list and browse all sources. Other users SHALL list and 
 - **WHEN** a client calls a source endpoint with a file path instead of a source id
 - **THEN** the request is rejected and no file outside the source registry is read
 
+#### Scenario: Viewer browses a Postgres source
+- **WHEN** a viewer with use of a model on a Postgres source opens that source
+- **THEN** they can browse its tables and columns but see no host, port, database, username or TLS mode
+
 ### Requirement: Sources screens
-File › Sources SHALL list every source with name, location (`data` or `uploads`), relative path, size, table count, status and last scan time, with a preview of the selected source (its format, its tables and the main actions). Opening a source SHALL open a source document listing its tables (with row counts and comments) and, per table, its columns (type, nullability, comment, primary key, unique and foreign key markers, approximate distinct count), plus its relationships. For a CSV source the preview and document SHALL also show the detected dialect, and the document SHALL show its read settings. A rescan or upload SHALL update the list without reloading the page. Rescan, Upload, New model from this source and changing CSV read settings SHALL be offered to admins only.
+File › Sources SHALL list every source with name, location (`data`, `uploads` or `postgres`), relative path, size, table count, status and last scan time, with a preview of the selected source (its format, its tables and the main actions). Opening a source SHALL open a source document listing its tables (with row counts and comments) and, per table, its columns (type, nullability, comment, primary key, unique and foreign key markers, approximate distinct count), plus its relationships. For a Postgres source the list SHALL show no size, and admins SHALL see its host, port, database, username, TLS mode, schemas and whether a password is set in the preview and document. For a CSV source the preview and document SHALL also show the detected dialect, and the document SHALL show its read settings. A rescan or upload SHALL update the list without reloading the page. Rescan, Upload, Add Postgres, editing or deleting a Postgres source, New model from this source and changing CSV read settings SHALL be offered to admins only.
 
 #### Scenario: Browse a table
 - **WHEN** a user opens the retail source and selects the `sales` table
@@ -211,7 +215,7 @@ File › Sources SHALL list every source with name, location (`data` or `uploads
 
 #### Scenario: Viewer actions
 - **WHEN** a viewer opens File › Sources
-- **THEN** they can browse sources but see no Rescan, Upload or New model actions
+- **THEN** they can browse sources but see no Rescan, Upload, Add Postgres or New model actions
 
 #### Scenario: Detected dialect shown
 - **WHEN** a user opens a CSV source that was read with semicolons as delimiters and a header row
@@ -220,6 +224,14 @@ File › Sources SHALL list every source with name, location (`data` or `uploads
 #### Scenario: Viewer cannot change settings
 - **WHEN** a viewer opens a CSV source document
 - **THEN** they see its settings and detected dialect but cannot change them
+
+#### Scenario: Postgres connection shown to an admin
+- **WHEN** an admin selects a Postgres source
+- **THEN** the preview shows its host, port, database, username, TLS mode and "password set", with Edit and Delete actions
+
+#### Scenario: Postgres source document for a viewer
+- **WHEN** a viewer opens a Postgres source document
+- **THEN** they see its tables and columns, its location `postgres` and no size, connection details or Edit and Delete actions
 
 ### Requirement: Statistics under row security
 Source catalogs hold statistics computed over all rows. For every non-admin, the source API and screens SHALL omit row counts and sampled column statistics of each table that any row-secured model uses, whether or not the user can use that model. Tables, columns, keys and comments SHALL still be shown for sources the user can browse. No other response to a non-admin SHALL carry the omitted statistics.
@@ -286,7 +298,7 @@ A scan SHALL check the structure of every `ready` source to refresh before it in
 - **THEN** the next scan checks its structure again and refreshes the source
 
 ### Requirement: Sources folder tree
-File › Sources SHALL show its sources as a folder tree built from each data source's relative path: one collapsible row per directory, nested under its parent, with its file count and total size across nested folders. Top-level data files SHALL stay at the top level and uploads SHALL sit in a top-level `uploads/` folder. Folders SHALL start expanded and each user's collapsed folders SHALL be remembered in their browser. Selecting a folder SHALL preview its path, file count and size.
+File › Sources SHALL show its sources as a folder tree built from each data source's relative path: one collapsible row per directory, nested under its parent, with its file count and total size across nested folders. Top-level data files SHALL stay at the top level, uploads SHALL sit in a top-level `uploads/` folder, and Postgres sources in a top-level `postgres/` folder, listed by name. Folders SHALL start expanded and each user's collapsed folders SHALL be remembered in their browser. Selecting a folder SHALL preview its path, file count and size.
 
 #### Scenario: Folders from directories
 - **WHEN** the data folder holds `silver/dnb/country=BE/be_geocodes_dnb.parquet` and `silver/dnb/country=BE/be_prepared_dnb.parquet`
@@ -329,8 +341,16 @@ File › Sources SHALL show its sources as a folder tree built from each data so
 - **WHEN** a file is moved to another directory in the data folder and the folder is rescanned
 - **THEN** a new source appears under its new directory, and the old source stays as `missing` under its old directory
 
+#### Scenario: Postgres folder
+- **WHEN** an admin has added Postgres sources named `warehouse` and `crm`
+- **THEN** they appear by name under a top-level `postgres/` folder after `uploads/`, separate from any data directory named `postgres`
+
+#### Scenario: Postgres folder preview
+- **WHEN** a user selects the `postgres/` folder
+- **THEN** the preview shows `Postgres`, its source count and no size
+
 ### Requirement: Source pickers grouped by folder
-The source pickers for a model (New › Model and the model editor's attach and replace menus) SHALL group sources by the data folder's directories, in the same order as File › Sources, with uploads under `uploads/`.
+The source pickers for a model (New › Model and the model editor's attach and replace menus) SHALL group sources by the data folder's directories, in the same order as File › Sources, with uploads under `uploads/` and Postgres sources under `postgres/`.
 
 #### Scenario: New model picker
 - **WHEN** an admin opens New › Model and the data folder holds `silver/dnb/be.parquet` and `top.duckdb`
@@ -343,6 +363,10 @@ The source pickers for a model (New › Model and the model editor's attach and 
 #### Scenario: Attach menu
 - **WHEN** an admin opens **Attach another source…** in the model editor
 - **THEN** the unattached ready sources are grouped under their folder paths, such as `data/silver/dnb/` and `uploads/`
+
+#### Scenario: Postgres source in the picker
+- **WHEN** an admin opens New › Model and a Postgres source named `warehouse` is ready
+- **THEN** `warehouse` is listed under the `postgres/` heading
 
 ### Requirement: Parquet source catalog
 A Parquet source SHALL have exactly one table, in schema `main`, named after its file by the Parquet table name rules. Its columns SHALL be those stored in the file, all nullable, with row count and statistics as for any table, and no declared keys or comments. Folder names SHALL NOT add columns.

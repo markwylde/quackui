@@ -128,7 +128,7 @@ Results SHALL be sorted by the requested fields (nulls last), then by the remain
 - **THEN** it returns the 5 largest, in order, marked truncated, the same 5 every time
 
 ### Requirement: Sandboxed read-only execution
-Queries SHALL run off the API's main thread in a private in-memory DuckDB exposing each source read-only under its alias after introspection's containment checks (DuckDB files attached `READ_ONLY`, Parquet and CSV files as views), with extension autoloading, spilling to disk and external access disabled, except reading the Parquet and CSV files of the model's own sources. Only a single `SELECT` statement SHALL run. Each query SHALL have a timeout and memory limit. A bounded number SHALL run at once and a bounded number wait; beyond that the API SHALL answer 503 `busy`.
+Queries SHALL run off the API's main thread in a private in-memory DuckDB exposing each source read-only under its alias after introspection's containment checks (DuckDB files and Postgres databases attached `READ_ONLY`, Parquet and CSV files as views), with extension autoloading, spilling to disk and external access disabled, except reading the Parquet and CSV files and the Postgres databases of the model's own sources. Only a single `SELECT` statement SHALL run. Each query SHALL have a timeout and memory limit. A bounded number SHALL run at once and a bounded number wait; beyond that the API SHALL answer 503 `busy`.
 
 #### Scenario: Timeout
 - **WHEN** a query runs longer than `QUACKUI_QUERY_TIMEOUT_S`
@@ -150,6 +150,10 @@ Queries SHALL run off the API's main thread in a private in-memory DuckDB exposi
 - **WHEN** the query sandbox is given a `COPY`, `ATTACH` or other statement that is not a `SELECT`, including one that writes directly to a Parquet or CSV source's own file
 - **THEN** it is refused before running and the file is unchanged
 
+#### Scenario: Other Postgres databases stay unreachable
+- **WHEN** SQL in the query sandbox of a model with a Postgres source tries to attach another database or a different Postgres server
+- **THEN** it is refused
+
 ### Requirement: Result format
 A result SHALL list columns (field id, label, role, kind, DuckDB type, whether it is masked for the caller, and the model default format it inherits, if any) and rows as arrays in column order. Integers SHALL be JSON numbers within ±2^53 and strings beyond; decimals numbers when they have at most 15 significant digits, else strings; non-finite floats strings; booleans booleans; dates `YYYY-MM-DD`; timestamps ISO 8601 (`Z` only for time-zone-aware types). It SHALL include SQL, parameters, row count, truncation, duration, model version and cache status.
 
@@ -162,7 +166,7 @@ A result SHALL list columns (field id, label, role, kind, DuckDB type, whether i
 - **THEN** the Net amount column carries the Currency GBP format and the count column carries none
 
 ### Requirement: Result cache
-Results SHALL be cached in Postgres under a key hashing the engine version, model id and version, normalised spec, effective limit, the caller's effective row filter and column access, and each source's id, fingerprint and current file size and modification time, and those of its write-ahead log (WAL) or its absence, read at query time. A result SHALL not be stored if a file or its WAL changed while it ran. Entries SHALL expire after a TTL (0 disables the cache) and be purged periodically, also when the cache exceeds its total size cap. Callers MAY bypass the cache.
+Results SHALL be cached in Postgres under a key hashing the engine version, model id and version, normalised spec, effective limit, the caller's effective row filter and column access, and each source's id, fingerprint and current file size and modification time, and those of its write-ahead log (WAL) or its absence, read at query time; for a Postgres source, its connection version instead of file state. A cached result over a Postgres source SHALL be served only until its TTL expires, since changes in the database can't be detected. A result SHALL not be stored if a file or its WAL changed while it ran. Entries SHALL expire after a TTL (0 disables the cache) and be purged periodically, also when the cache exceeds its total size cap. Callers MAY bypass the cache.
 
 #### Scenario: Repeat query served from cache
 - **WHEN** the same query runs twice in a row
@@ -219,6 +223,14 @@ Results SHALL be cached in Postgres under a key hashing the engine version, mode
 #### Scenario: Different column access
 - **WHEN** a user with full access and one with a column masked run the same query
 - **THEN** neither receives the other's cached result
+
+#### Scenario: Postgres connection edited
+- **WHEN** a result over a Postgres source is cached and an admin then edits the source's connection details
+- **THEN** the next query runs again
+
+#### Scenario: Postgres data within the TTL
+- **WHEN** rows change in a Postgres table after a result over it was cached and before the TTL expires
+- **THEN** the cached result may be served, and a caller bypassing the cache gets the current data
 
 ### Requirement: Query access
 A signed-in user SHALL be able to run, batch and preview queries only on models they have use of; admins on all. For any other model the API SHALL answer 404 before compiling, running or reading the cache. Anonymous requests SHALL get 401, and requests failing the origin check 403.
@@ -692,7 +704,7 @@ The engine SHALL enforce a batch request byte limit before JSON parsing, a separ
 
 ### Requirement: Source stability during query batches
 
-The engine SHALL check the connected sources and their DuckDB write-ahead logs across the full batch. It SHALL reject the batch with retryable 409 `source_changed` if it detects a source change during execution.
+The engine SHALL check the connected file sources and their DuckDB write-ahead logs, and the connection version of Postgres sources, across the full batch. It SHALL reject the batch with retryable 409 `source_changed` if it detects a source change during execution.
 
 #### Scenario: Source data is updated before refresh
 
@@ -707,4 +719,14 @@ The engine SHALL check the connected sources and their DuckDB write-ahead logs a
 #### Scenario: Write-ahead log changes independently
 
 - **WHEN** a source's DuckDB write-ahead log appears, changes, or disappears between queries while the main file's metadata remains stable
+- **THEN** the engine rejects the batch with `source_changed`
+
+#### Scenario: Postgres rows change during a batch
+
+- **WHEN** rows are inserted into a Postgres source's table while a fresh batch is executing
+- **THEN** the batch completes, and each query reflects the data at the time it ran
+
+#### Scenario: Postgres connection edited during a batch
+
+- **WHEN** an admin edits a Postgres source's connection details while a fresh batch on it is executing
 - **THEN** the engine rejects the batch with `source_changed`
