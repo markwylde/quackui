@@ -42,7 +42,13 @@ import { lockRowSecurity } from "../access/rowsecurity.ts";
 import { LOCKS } from "../db.ts";
 import { type Ctx, errors, HttpError } from "../http.ts";
 import { createModelTx, updateModelTx } from "../models/routes.ts";
-import { createReportTx, setTagsTx, updateReportTx } from "../reports/routes.ts";
+import {
+  actor,
+  checkAgainstModel,
+  createReportTx,
+  setTagsTx,
+  updateReportTx,
+} from "../reports/routes.ts";
 import { parseJson } from "../sources/repo.ts";
 import { type FolderTree, loadFolderTree } from "./folders.ts";
 
@@ -173,12 +179,7 @@ export async function runImport(
       const run = await execute(tx, ictx, bundle, request);
       outcome = { plan: run.plan };
       if (mode === "preview") throw new Rollback();
-      if (request.planId !== run.plan.planId)
-        throw new HttpError(
-          409,
-          "plan_changed",
-          "Something changed since the preview; preview the import again",
-        );
+      if (request.planId !== run.plan.planId) throw planChanged();
       if (run.plan.hasProblems)
         throw new HttpError(400, "import_problems", "The import has problems; fix them first", {
           problems: run.plan.problems,
@@ -196,6 +197,13 @@ export async function runImport(
   }
   return outcome as ImportOutcome;
 }
+
+const planChanged = () =>
+  new HttpError(
+    409,
+    "plan_changed",
+    "Something changed since the preview; preview the import again",
+  );
 
 async function execute(
   tx: TransactionSQL,
@@ -397,13 +405,18 @@ async function execute(
     }
 
   // Definitions with references resolved (D3), and what changed (D7).
+  const referencedReports = new Set<string>();
   for (const [i, r] of bundle.reports.entries()) {
     const work = reportWork[i] as ReportWork;
     const imported = importReportDefinition(
       r.definition,
       (ref) => {
         const key = reportKey(mappedOf(ref.folder), ref.model, ref.name);
-        return bundledReportByKey.get(key)?.[0]?.id ?? targetReportByKey.get(key)?.id ?? null;
+        const bundled = bundledReportByKey.get(key)?.[0]?.id;
+        if (bundled) return bundled;
+        const target = targetReportByKey.get(key)?.id;
+        if (target) referencedReports.add(target);
+        return target ?? null;
       },
       imagesOf(parseJson(work.target?.definition)),
     );
@@ -450,12 +463,61 @@ async function execute(
     ),
     referenced: targetModels
       .filter((m) => reportWork.some((r) => !r.bundledModel && r.targetModelId === m.id))
-      .map((m) => ({ id: m.id, version: m.version })),
+      .map((m) => ({ id: m.id, version: m.version }))
+      .sort((a, b) => (a.id < b.id ? -1 : 1)),
+    drillTargets: [...referencedReports].sort(),
     sources: planSources.map((s) => {
       const row = s.sourceId ? sourceById.get(s.sourceId) : undefined;
       return row && { id: row.id, status: row.status, fingerprint: row.fingerprint };
     }),
   };
+
+  // Hold what the plan rests on until commit, in the routes' order: reports, then models, then
+  // sources (D5). Anything that moved since it was read makes the plan stale.
+  const lockedReports = [
+    ...new Set([
+      ...reportWork.flatMap((r) => (r.target ? [r.target.id] : [])),
+      ...referencedReports,
+    ]),
+  ].sort();
+  const lockedModels = [
+    ...new Set([
+      ...models.flatMap((m) => (m.target ? [m.target.id] : [])),
+      ...basis.referenced.map((m) => m.id),
+    ]),
+  ].sort();
+  const lockedSources = [
+    ...new Set(planSources.flatMap((x) => (x.sourceId ? [x.sourceId] : []))),
+  ].sort();
+  const nowReports: { id: string; revision: number; tags: string[] | null }[] = lockedReports.length
+    ? await tx`SELECT id, revision, tags FROM reports WHERE id IN ${tx(lockedReports)}
+        ORDER BY id FOR UPDATE`
+    : [];
+  const nowModels: { id: string; version: number }[] = lockedModels.length
+    ? await tx`SELECT id, current_version AS version FROM models WHERE id IN ${tx(lockedModels)}
+        ORDER BY id FOR UPDATE`
+    : [];
+  const nowSources: { id: string; status: string; fingerprint: string | null }[] =
+    lockedSources.length
+      ? await tx`SELECT id, status::text AS status, fingerprint FROM sources
+          WHERE id IN ${tx(lockedSources)} ORDER BY id FOR SHARE`
+      : [];
+  const readReports = new Map(targetReports.map((r) => [r.id, r]));
+  const readModels = new Map(targetModels.map((m) => [m.id, m]));
+  const moved =
+    nowReports.length !== lockedReports.length ||
+    nowModels.length !== lockedModels.length ||
+    nowSources.length !== lockedSources.length ||
+    nowReports.some((r) => {
+      const was = readReports.get(r.id);
+      return was?.revision !== r.revision || !Bun.deepEquals(was.tags ?? [], r.tags ?? []);
+    }) ||
+    nowModels.some((m) => readModels.get(m.id)?.version !== m.version) ||
+    nowSources.some((x) => {
+      const was = sourceById.get(x.id);
+      return was?.status !== x.status || was.fingerprint !== x.fingerprint;
+    });
+  if (moved) throw planChanged();
 
   // Run it: folders, then models, then reports.
   const folderList = [...toCreate.values()].sort(compareFolderPaths);
@@ -486,7 +548,7 @@ async function execute(
     if (m.item.problems.length || m.item.action === "unchanged") continue;
     const body = {
       name: m.bundled.name,
-      description: m.bundled.description ?? undefined,
+      description: normaliseDescription(m.bundled.description) ?? undefined,
       sources: m.bindings,
       definition: m.bundled.definition as ModelDefinition,
       writeFeatures: features,
@@ -505,12 +567,22 @@ async function execute(
       r.item.problems.push({ code: "model_problems", message: "Its model has problems" });
       continue;
     }
-    if (r.item.action === "unchanged") continue;
+    // A duplicate would only fail against its twin; its problem is already shown.
+    if (r.item.problems.some((p) => p.code === "duplicate_report")) continue;
     const modelId = r.bundledModel?.id ?? r.targetModelId;
     const folderId = folders.idOf(r.folder);
     if (!modelId || !folderId) continue;
     const definition = r.definition;
+    // A report kept as it is must still fit its model when the bundle changes that model.
+    const modelChanged = r.bundledModel !== undefined && r.bundledModel.item.action !== "unchanged";
+    if (r.target && !r.defChanged && !modelChanged && !r.tagsChanged) continue;
     await step(r.item, async (q) => {
+      if (r.target && !r.defChanged && modelChanged) {
+        const previous = parseJson(r.target.definition) as
+          | Pick<ReportDefinition, "calculations">
+          | undefined;
+        await checkAgainstModel(q, modelId, definition, r.id, previous ?? undefined, actor(ctx));
+      }
       if (r.target) {
         if (r.defChanged)
           await updateReportTx(q, ctx, r.id, {

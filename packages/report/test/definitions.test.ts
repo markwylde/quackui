@@ -50,6 +50,11 @@ describe("names", () => {
       reportKey(["shared", "FINANCE"], "sales", "MONTHLY"),
     );
   });
+
+  test("report keys can't be confused by names with separators", () => {
+    expect(reportKey(["F"], "a|b", "c")).not.toBe(reportKey(["F"], "a", "b|c"));
+    expect(reportKey(["a/b"], "m", "n")).not.toBe(reportKey(["a", "b"], "m", "n"));
+  });
 });
 
 describe("source keys", () => {

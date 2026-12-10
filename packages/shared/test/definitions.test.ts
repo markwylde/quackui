@@ -6,6 +6,7 @@ import {
   ExportDefinitionsRequestSchema,
   folderPathLabel,
   MAX_BUNDLE_REPORTS,
+  PlanItemSchema,
   PreviewImportRequestSchema,
   parseFolderPathLabel,
 } from "../src/index.ts";
@@ -91,6 +92,20 @@ describe("DefinitionsBundleSchema", () => {
 });
 
 describe("requests", () => {
+  test("a plan item may carry a folder too deep to create, so its problem can show", () => {
+    const item = {
+      kind: "report",
+      name: "Deep",
+      model: "Retail",
+      folder: Array.from({ length: 12 }, (_, i) => `F${i}`),
+      action: "create",
+      targetId: null,
+      problems: [{ code: "folder_too_deep", message: "Too deep" }],
+      warnings: [],
+    };
+    expect(PlanItemSchema.safeParse(item).success).toBe(true);
+  });
+
   test("export needs all or at least one id", () => {
     expect(ExportDefinitionsRequestSchema.safeParse({ all: true }).success).toBe(true);
     expect(ExportDefinitionsRequestSchema.safeParse({}).success).toBe(false);

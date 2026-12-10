@@ -203,8 +203,8 @@ export const PlanItemSchema = z.object({
   name: z.string(),
   /** Reports: their model's name. */
   model: z.string().optional(),
-  /** Reports: their folder after mapping. */
-  folder: FolderPathSchema.optional(),
+  /** Reports: their folder after mapping; may be too deep, which is then a problem. */
+  folder: z.array(z.string()).min(1).optional(),
   action: z.enum(PLAN_ACTIONS),
   targetId: z.string().nullable(),
   problems: z.array(ProblemSchema),

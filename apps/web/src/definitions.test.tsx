@@ -219,6 +219,11 @@ describe("File › Definitions", () => {
     await user.upload(screen.getByLabelText("Definitions file"), file());
     await user.click(screen.getByRole("button", { name: "Add folder mapping" }));
     await user.type(screen.getByLabelText("From folder 1"), "/Team");
+    // Half a mapping is not silently dropped.
+    expect(screen.getByText(/needs both a from and a to folder/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Preview" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
     await user.type(screen.getByLabelText("To folder 1"), "/Team (staging)");
     await user.click(screen.getByRole("button", { name: "Preview" }));
 
@@ -249,7 +254,7 @@ describe("File › Definitions", () => {
     await waitFor(() => expect(importButton.disabled).toBe(false));
     await user.click(importButton);
     expect(
-      await screen.findByText(/1 created, 0 updated, 1 unchanged, 1 folders created/),
+      await screen.findByText(/1 created, 0 updated, 1 unchanged, 1 folder created/),
     ).toBeTruthy();
     expect(calls.find((c) => c.path === "/api/definitions/import")?.body).toMatchObject({
       planId: "a".repeat(64),

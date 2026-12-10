@@ -21,6 +21,8 @@ export function definitionRoutes(handler: Handler) {
         async (ctx, body) => {
           const { sql } = ctx.deps;
           const out = await sql.begin(async (tx) => {
+            // One snapshot for every read, so a report moved meanwhile is neither lost nor misplaced.
+            await tx`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`;
             const exported = await exportDefinitions(tx, body);
             // Recorded before the file is returned (audit-log: Recorded definitions export).
             await ctx.audit(tx, {

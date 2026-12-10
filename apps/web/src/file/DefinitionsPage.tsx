@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
-import { AUDIT_KEY, FOLDERS_KEY, MODELS_KEY, REPORTS_KEY } from "@/lib/keys";
+import { AUDIT_KEY, FOLDERS_KEY, MODELS_KEY, REPORTS_KEY, SOURCES_KEY } from "@/lib/keys";
 import { cn } from "@/lib/utils";
 import { FilePage } from "@/shell/ListPreview";
 import { FormPanel } from "./parts";
@@ -176,6 +176,8 @@ function Picker({
 }
 
 type FolderRow = { key: number; from: string; to: string };
+let rowKeys = 0;
+const nextKey = () => ++rowKeys;
 
 const ACTION: Record<PlanItem["action"], { label: string; tone: BadgeTone }> = {
   create: { label: "Create", tone: "green" },
@@ -185,7 +187,7 @@ const ACTION: Record<PlanItem["action"], { label: string; tone: BadgeTone }> = {
 
 function ImportPanel() {
   const qc = useQueryClient();
-  const sources = useQuery({ queryKey: ["sources", "all"], queryFn: api.listSources });
+  const sources = useQuery({ queryKey: SOURCES_KEY, queryFn: api.listSources });
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
   const [sourceMap, setSourceMap] = useState<Record<string, string>>({});
   const [rows, setRows] = useState<FolderRow[]>([]);
@@ -195,9 +197,13 @@ function ImportPanel() {
   const [result, setResult] = useState<ImportResult | null>(null);
   const [stale, setStale] = useState(false);
 
-  const folderMap = rows
-    .map((r) => ({ from: parseFolderPathLabel(r.from), to: parseFolderPathLabel(r.to) }))
-    .filter((r) => r.from.length > 0 && r.to.length > 0);
+  const parsedRows = rows.map((r) => ({
+    from: parseFolderPathLabel(r.from),
+    to: parseFolderPathLabel(r.to),
+  }));
+  const folderMap = parsedRows.filter((r) => r.from.length > 0 && r.to.length > 0);
+  /** A row with only one side filled would be dropped silently; say so instead. */
+  const halfFilled = parsedRows.some((r) => r.from.length > 0 !== r.to.length > 0);
   const body = () => ({
     bundle: file?.text ?? "",
     ...(Object.keys(sourceMap).length ? { sourceMap } : {}),
@@ -312,7 +318,7 @@ function ImportPanel() {
             size="sm"
             onClick={() => {
               changed();
-              setRows([...rows, { key: Date.now(), from: "", to: "" }]);
+              setRows([...rows, { key: nextKey(), from: "", to: "" }]);
             }}
           >
             <Plus aria-hidden />
@@ -324,7 +330,7 @@ function ImportPanel() {
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
-          disabled={!file || preview.isPending}
+          disabled={!file || halfFilled || preview.isPending}
           onClick={() => {
             setResult(null);
             apply.reset();
@@ -343,6 +349,9 @@ function ImportPanel() {
         {file && <span className="text-xs text-fg-4">{file.name}</span>}
       </div>
 
+      {halfFilled && (
+        <Alert tone="warning">Each folder mapping needs both a from and a to folder.</Alert>
+      )}
       {failure && <Alert>{message(failure)}</Alert>}
       {stale && (
         <Alert tone="warning" title="Changed since the preview">
@@ -353,7 +362,10 @@ function ImportPanel() {
         <Alert tone="info" title="Imported">
           {result.counts.created} created, {result.counts.updated} updated,{" "}
           {result.counts.unchanged} unchanged
-          {result.counts.foldersCreated ? `, ${result.counts.foldersCreated} folders created` : ""}.
+          {result.counts.foldersCreated
+            ? `, ${result.counts.foldersCreated} ${result.counts.foldersCreated === 1 ? "folder" : "folders"} created`
+            : ""}
+          .
         </Alert>
       )}
       {plan && !current && !stale && (
@@ -421,11 +433,11 @@ function PlanView({
               </span>
               <Select
                 aria-label={`Source for ${s.key}`}
-                value={sourceMap[s.key] ?? s.sourceId ?? ""}
+                value={sourceMap[s.key] ?? (s.matchedBy === "default" ? (s.sourceId ?? "") : "")}
                 onChange={(e) => setSource(s.key, e.target.value)}
               >
                 <option value="">
-                  {s.sourceId ? "Matched automatically" : "Choose a source…"}
+                  {s.matchedBy === "default" ? "Matched automatically" : "Choose a source…"}
                 </option>
                 {sources.map((x) => (
                   <option key={x.id} value={x.id}>

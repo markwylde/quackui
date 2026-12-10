@@ -5,6 +5,7 @@ import {
   compareFolderPaths,
   compareNames,
   exportReportDefinition,
+  normaliseDefinition,
   normaliseDescription,
   sourceKeyName,
 } from "@quackui/report/definitions";
@@ -151,7 +152,7 @@ export async function exportDefinitions(
           alias: b.alias,
           source: keys.get(b.source_id) as string,
         })),
-        definition: parseJson(m.definition) as BundleModel["definition"],
+        definition: normaliseDefinition(parseJson(m.definition)) as BundleModel["definition"],
       }),
     ),
     reports: reports
@@ -162,9 +163,11 @@ export async function exportDefinitions(
           model: r.model_name,
           folder: folders.pathOf(r.folder_id) as string[],
           tags: r.tags ?? [],
-          definition: exportReportDefinition(
-            ReportDefinitionReadSchema.parse(parseJson(r.definition)) as Record<string, unknown>,
-            (id) => refs.get(id) ?? null,
+          definition: normaliseDefinition(
+            exportReportDefinition(
+              ReportDefinitionReadSchema.parse(parseJson(r.definition)) as Record<string, unknown>,
+              (id) => refs.get(id) ?? null,
+            ),
           ),
         }),
       )

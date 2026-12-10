@@ -568,6 +568,63 @@ describe.skipIf(!hasDb)("definitions as code (models-reports-as-code)", () => {
         folderMap: [{ from: ["Team", "Other"], to: ["Team", "Finance"] }],
       });
       expect(plan.problems.map((p) => p.code)).toEqual(["duplicate_report"]);
+      // Only the duplicate is reported, not the failed save against its twin.
+      for (const item of plan.items.filter((i) => i.kind === "report"))
+        expect(item.problems.map((p) => p.code)).toEqual(["duplicate_report"]);
+    });
+
+    test("a report kept as it is must still fit its model when the bundle changes the model", async () => {
+      const b = await exported({ reports: [ids.detail] });
+      const model = b.models[0] as Bundle["models"][number];
+      model.definition.dimensions = model.definition.dimensions.filter((d) => d.id !== category);
+      const plan = await preview({ bundle: JSON.stringify(b) });
+      expect(plan.hasProblems).toBe(true);
+      expect(itemOf(plan, "Detail")?.problems.length).toBeGreaterThan(0);
+    });
+
+    test("two new reports may drill through to each other", async () => {
+      const b = await exported({ reports: [ids.detail] });
+      const d = b.reports[0] as Bundle["reports"][number];
+      const ref = (name: string) => ({ report: { folder: ["Loop"], model: "Retail", name } });
+      const withDrill = (name: string, to: string): Bundle["reports"][number] => {
+        const def = structuredClone(d.definition) as { blocks: Record<string, unknown>[] };
+        def.blocks = def.blocks.map((blk) => ({ ...blk, drillThrough: ref(to) }));
+        return { ...d, name, folder: ["Loop"], definition: def as typeof d.definition };
+      };
+      b.reports = [withDrill("A", "B"), withDrill("B", "A")];
+      const r = await apply({ bundle: JSON.stringify(b) });
+      const out = await readJson(r);
+      expect(r.status).toBe(200);
+      const idOf = (n: string) => out.items.find((i: { name: string }) => i.name === n).id;
+      expect((await report(idOf("A"))).definition.blocks[0].drillThrough).toEqual({
+        report: idOf("B"),
+      });
+      expect((await report(idOf("B"))).definition.blocks[0].drillThrough).toEqual({
+        report: idOf("A"),
+      });
+    });
+
+    test("a report saved since the preview makes it stale", async () => {
+      const b = await exported({ reports: [ids.detail] });
+      (b.reports[0] as Bundle["reports"][number]).description = "Stale check";
+      const bundle = JSON.stringify(b);
+      const plan = await preview({ bundle });
+      const cur = await report(ids.detail);
+      const put = await app.req(`/api/reports/${ids.detail}`, {
+        method: "PUT",
+        json: {
+          name: cur.name,
+          description: "Edited meanwhile",
+          revision: cur.revision,
+          definition: cur.definition,
+          writeFeatures: ["drillThrough", "reportContent"],
+        },
+        cookie: app.admin,
+      });
+      expect(put.status).toBe(200);
+      const r = await post("/api/definitions/import", { bundle, planId: plan.planId });
+      expect([r.status, (await readJson(r)).error.code]).toEqual([409, "plan_changed"]);
+      expect((await report(ids.detail)).description).toBe("Edited meanwhile");
     });
 
     test("a change since the preview, or a plan with problems, is refused and saves nothing", async () => {

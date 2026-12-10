@@ -2,13 +2,7 @@
  * Models and reports as code (models-reports-as-code D1–D3, D10): canonical text, source keys,
  * folder mapping and the rewriting of report references between ids and names. Pure.
  */
-import {
-  type FolderMapEntry,
-  type FolderPath,
-  folderPathKey,
-  type ReportRef,
-  type SourceKind,
-} from "@quackui/shared";
+import type { FolderMapEntry, FolderPath, ReportRef, SourceKind } from "@quackui/shared";
 
 type Json = Record<string, unknown>;
 const record = (v: unknown): Json | undefined =>
@@ -88,7 +82,7 @@ export function applyFolderMap(path: FolderPath, map: readonly FolderMapEntry[])
 
 /** The key a report is matched on: folder, model and name, ignoring case. */
 export const reportKey = (folder: readonly string[], model: string, name: string) =>
-  `${folderPathKey(folder)}|${model.toLowerCase()}|${name.toLowerCase()}`;
+  JSON.stringify([folder.map((f) => f.toLowerCase()), model.toLowerCase(), name.toLowerCase()]);
 
 /**
  * A stored report definition as bundled: drill-throughs to reports name them (or are dropped when
