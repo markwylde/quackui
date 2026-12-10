@@ -33,5 +33,5 @@
 
 ## 6. Finish
 
-- [ ] 6.1 E2E: export a report, import it with a folder map into a new folder; screenshots of the page (light and dark)
-- [ ] 6.2 Lint, typecheck, unit/integration tests and e2e pass
+- [x] 6.1 E2E: export a report, import it with a folder map into a new folder; screenshots of the page (light and dark)
+- [x] 6.2 Lint, typecheck, unit/integration tests and e2e pass
