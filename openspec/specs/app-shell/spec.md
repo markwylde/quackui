@@ -105,6 +105,7 @@ File › Reports, Models, Sources, Runs and Users SHALL each show a filterable l
 File › Home SHALL show:
 - start actions for the user's role (New report; for admins also New model and Add a data file);
 - recently opened documents, with Reopen last session;
+- the user's favourite reports, as Favourites on Home describes;
 - a Needs attention list of models that need review and sources that are missing or in error;
 - recent runs.
 
@@ -297,3 +298,18 @@ The File › Users preview SHALL offer Delete user, shown disabled with the reas
 #### Scenario: Rejected
 - **WHEN** the server refuses a deletion because it would leave no admin with a password
 - **THEN** the dialog shows the server's explanation and the user stays listed
+
+### Requirement: Favourites on Home
+File › Home SHALL list up to 8 of the user's favourite reports that they can view, by name, each opening in Reading, with a link to File › Reports filtered to Favourites when there are more. Once their reports have loaded and there are none, it SHALL explain how to star a report.
+
+#### Scenario: Favourites on Home
+- **WHEN** a user who starred "Sales overview" opens File › Home and chooses it under Favourites
+- **THEN** Sales overview opens as a document in Reading
+
+#### Scenario: No favourites
+- **WHEN** a user with no favourites opens File › Home
+- **THEN** once their reports have loaded, Favourites explains how to star a report
+
+#### Scenario: Favourite no longer visible
+- **WHEN** a user's favourite report moves to a folder they cannot view
+- **THEN** File › Home no longer lists it under Favourites

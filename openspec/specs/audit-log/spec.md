@@ -93,7 +93,7 @@ The system SHALL record creating users, changing their role or disabled state, r
 - **THEN** an entry records the claim before and after and how many users' values were removed
 
 ### Requirement: Recorded edits
-The system SHALL record creating, updating, restoring, moving, duplicating and deleting reports; creating, renaming, moving and deleting folders; creating, updating and deleting models, schedules and destinations; uploading and deleting sources; adding, editing, testing and deleting Postgres sources; and changing the audit retention.
+The system SHALL record creating, updating, restoring, moving, duplicating and deleting reports, and changing a report's tags; creating, renaming, moving and deleting folders; creating, updating and deleting models, schedules and destinations; uploading and deleting sources; adding, editing, testing and deleting Postgres sources; and changing the audit retention. Setting tags that are already the report's tags, and marking and unmarking favourites, SHALL NOT be recorded.
 
 #### Scenario: Report saved
 - **WHEN** an editor saves a report
@@ -122,6 +122,14 @@ The system SHALL record creating, updating, restoring, moving, duplicating and d
 #### Scenario: Postgres connection test fails
 - **WHEN** an admin tests Postgres connection details that fail
 - **THEN** a failed entry records the test with its reason category
+
+#### Scenario: Report tags changed
+- **WHEN** an editor changes a report's tags from "Finance" to "Finance" and "Monthly"
+- **THEN** an entry records the editor, the report and the tags before and after as a change
+
+#### Scenario: Favourite not recorded
+- **WHEN** a user stars a report
+- **THEN** no audit entry is added
 
 ### Requirement: Recorded exports
 The system SHALL record every report and run export it produces, with its format and the block if it is of one block. An export SHALL NOT be returned unless its entry is recorded.
