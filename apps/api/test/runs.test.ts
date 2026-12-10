@@ -717,7 +717,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       run?: (spec: QuerySpec, signal?: AbortSignal) => Promise<QueryResult>;
     }): QueryRunner {
       return {
-        load: opts.load ?? (async () => real),
+        loadPinned: opts.load ?? (async () => real),
         prepare: (_loaded, spec) => ({
           sql: "SELECT stub",
           params: [],
@@ -797,7 +797,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       const seen: number[] = [];
       let loads = 0;
       const s = new RunService(app.sql, loadConfig({}).runs, {
-        load: async () => {
+        loadPinned: async () => {
           loads++;
           return real;
         },
@@ -1540,7 +1540,7 @@ describe.skipIf(!hasDb)("report runs and schedules", () => {
       let calls = 0;
       // Each query takes long enough that, without a fixed instant, later ones would see a new day.
       const runner: QueryRunner = {
-        load: (as, m) => app.queries.load(as, m),
+        loadPinned: (as, m) => app.queries.loadPinned(as, m),
         prepare: (loaded, spec, asOf) => {
           asOfs.push(asOf?.getTime() ?? Number.NaN);
           calls++;

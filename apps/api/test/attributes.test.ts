@@ -544,7 +544,7 @@ describe.skipIf(!hasDb)("user attributes", () => {
     test("a queued run uses the values the owner has when it starts", async () => {
       await setValues(ann, region, [UK]);
       const service = new RunService(app.sql, loadConfig({}).runs, {
-        load: (as, m) => app.queries.load(as, m),
+        loadPinned: (as, m) => app.queries.loadPinned(as, m),
         prepare: (loaded, spec, asOf) => app.queries.prepare(loaded, spec, asOf),
       });
       const [r] = await app.sql`

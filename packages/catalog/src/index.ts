@@ -23,6 +23,8 @@ export {
   structure,
 } from "./introspect.ts";
 export {
+  type AggregateFile,
+  AggregateOpenError,
   csvErrorMessage,
   type FileSourceFile,
   fileTable,

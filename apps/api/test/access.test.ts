@@ -1190,6 +1190,21 @@ describe.skipIf(!hasDb)("access control", () => {
       "GET /api/models/:id/grants": { kind: "item", role: "admin" },
       "PUT /api/models/:id/grants": { kind: "item", role: "admin", body: { groupIds: [] } },
       "GET /api/models/:id/row-security": { kind: "item", role: "admin" },
+      "GET /api/models/:id/aggregates": { kind: "item", role: "admin" },
+      "POST /api/models/:id/aggregates": {
+        kind: "item",
+        role: "admin",
+        body: {
+          label: "x",
+          table: { alias: "a", schema: "main", table: "t" },
+          grain: ["d"],
+          measures: ["m"],
+        },
+      },
+      "GET /api/models/:id/aggregates/:aid": { kind: "item", role: "admin" },
+      "PUT /api/models/:id/aggregates/:aid": { kind: "item", role: "admin", body: { label: "x" } },
+      "DELETE /api/models/:id/aggregates/:aid": { kind: "item", role: "admin" },
+      "POST /api/models/:id/aggregates/:aid/refresh": { kind: "item", role: "admin" },
       "PUT /api/models/:id/row-security": { kind: "item", role: "admin", body: { enabled: false } },
       "GET /api/models/:id/row-security/preview": { kind: "item", role: "admin" },
       "GET /api/sources/:id/column-security": { kind: "item", role: "admin" },
@@ -1355,6 +1370,7 @@ describe.skipIf(!hasDb)("access control", () => {
           .replace(":imageId", crypto.randomUUID())
           .replace(":tokenId", crypto.randomUUID())
           .replace(":attributeId", crypto.randomUUID())
+          .replace(":aid", crypto.randomUUID())
           .replace(":n", "1")
           .replace(":revision", "1")
           .replace(":userId", viewer.id);

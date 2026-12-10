@@ -52,6 +52,15 @@ export type PostgresSourceFile = {
 
 export type SourceFile = FileSourceFile | PostgresSourceFile;
 
+/**
+ * An aggregate table's build file (pre-aggregated-tables), attached READ_ONLY under `alias` and
+ * never added to `allowed_paths`. It must resolve inside `root`.
+ */
+export type AggregateFile = { alias: string; path: string; root: string };
+
+/** An aggregate file that could not be attached: the caller can run without it. */
+export class AggregateOpenError extends Error {}
+
 export const isPostgresSource = (s: SourceFile): s is PostgresSourceFile => s.kind === "postgres";
 
 export type OpenedSource = { format: SourceFormat; dialect?: CsvDialect };
@@ -82,6 +91,8 @@ export async function openSources(
   sources: SourceFile[],
   /** Test hook: runs after the containment check, just before DuckDB opens anything. */
   beforeOpen?: () => void | Promise<void>,
+  /** Aggregate build files the SQL reads (pre-aggregated-tables). */
+  aggregates: AggregateFile[] = [],
 ): Promise<OpenedSource[]> {
   // With several sources, errors say which one they are about.
   const each = async <T>(s: SourceFile, fn: () => T | Promise<T>): Promise<T> => {
@@ -102,6 +113,18 @@ export async function openSources(
   for (const s of resolved) {
     if (s.format === "duckdb") await each(s, () => attachContained(con, s.real, s.roots, s.alias));
     else await con.run(`ATTACH ':memory:' AS ${ident(s.alias)}`);
+  }
+  for (const a of aggregates) {
+    try {
+      const real = realpathSync(a.path);
+      const root = realpathSync(a.root);
+      if (!isContained(real, [root])) throw new Error("outside the aggregates folder");
+      await attachContained(con, real, [root], a.alias);
+    } catch (e) {
+      throw new AggregateOpenError(
+        `Aggregate ${a.alias} could not be opened: ${(e as Error).message}`,
+      );
+    }
   }
   if (postgres.length) {
     try {

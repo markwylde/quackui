@@ -10,6 +10,7 @@ import {
   validate,
 } from "@quackui/catalog";
 import {
+  type AggregateCandidate,
   type Compiled,
   compile,
   ENGINE_VERSION,
@@ -36,6 +37,7 @@ import {
 import type { SQL } from "bun";
 import { type Actor, requireModel } from "../access/index.ts";
 import { type RowAccess, rowAccessFor } from "../access/rows.ts";
+import { AggregatesService } from "../aggregates/service.ts";
 import type { QueryConfig } from "../config.ts";
 import { HttpError } from "../http.ts";
 import { log } from "../log.ts";
@@ -101,7 +103,12 @@ export type Loaded = {
   }[];
   /** The acting user's row and column access, resolved once with the version so all parts agree (D8). */
   rows: RowAccess;
+  /** Fresh aggregate builds queries on this load may read (pre-aggregated-tables D7). */
+  aggregates?: AggregateChoice;
 };
+
+/** Fresh builds chosen against one source snapshot, and the file of each. */
+export type AggregateChoice = { candidates: AggregateCandidate[]; files: Map<string, string> };
 
 class Busy extends HttpError {
   constructor() {
@@ -299,8 +306,12 @@ async function walState(
   }
 }
 
-async function batchSourceState(sql: SQL, loaded: Loaded): Promise<string> {
-  const state = await Promise.all(
+/**
+ * Each source's state, in `loaded.sources` order: a file's identity and its WAL's, or a Postgres
+ * source's connection version. Throws when a file can't be read.
+ */
+export async function sourceStates(sql: SQL, loaded: Loaded): Promise<unknown[]> {
+  return Promise.all(
     loaded.sources.map(async ({ path, roots, postgres, row }) => {
       // A Postgres source's data may change freely; an edit of its connection may not.
       if (postgres) {
@@ -315,7 +326,27 @@ async function batchSourceState(sql: SQL, loaded: Loaded): Promise<string> {
       return [main, wal];
     }),
   );
-  return JSON.stringify(state);
+}
+
+async function batchSourceState(sql: SQL, loaded: Loaded): Promise<string> {
+  return JSON.stringify(await sourceStates(sql, loaded));
+}
+
+/**
+ * Aggregate freshness entries by alias (pre-aggregated-tables D7): the source state, plus the
+ * schema fingerprint and, for CSV, when it was last read (so new read settings count).
+ */
+export function snapshotOf(loaded: Loaded, states: unknown[]): Record<string, string> {
+  return Object.fromEntries(
+    loaded.sources.map((s, i) => [
+      s.alias,
+      JSON.stringify([
+        states[i] ?? null,
+        s.row.fingerprint,
+        s.format === "csv" ? new Date(s.row.introspected_at ?? 0).toISOString() : null,
+      ]),
+    ]),
+  );
 }
 
 const BLOCK_ERRORS = new Set([
@@ -386,6 +417,7 @@ export function queryOutcome(err: unknown, signal?: AbortSignal): QueryOutcome {
 export class QueryService {
   readonly limiter: Limiter;
   readonly recorder: QueryRecorder;
+  readonly aggregates: AggregatesService;
   /** This instance's waiting and running queries, by record id, with their admin cancel. */
   private readonly active = new Map<string, AbortController>();
   private poller: ReturnType<typeof setInterval> | null = null;
@@ -398,6 +430,7 @@ export class QueryService {
   ) {
     this.limiter = new Limiter(config.concurrency, config.queue);
     this.recorder = new QueryRecorder(sql);
+    this.aggregates = new AggregatesService(sql, config, this);
     const limiter = this.limiter;
     registerCollector("query-slots", () => [
       {
@@ -528,17 +561,28 @@ export class QueryService {
     return { modelId, version, definition, full, masked, catalogs, sources, rows: access };
   }
 
+  /**
+   * Load for a report run: one version, one row access and one choice of aggregates for every
+   * query of the run.
+   */
+  async loadPinned(as: Actor, modelId: string): Promise<Loaded> {
+    return this.aggregates.choose(await this.load(as, modelId), { request: true });
+  }
+
   /** `asOf` is the instant periods resolve from; internal callers only (runs). */
   compile(
     loaded: Loaded,
     spec: QuerySpec,
     asOf: Date = new Date(),
+    /** Read base rows only, ignoring the load's aggregates. */
+    plain = false,
   ): { compiled: Compiled; spec: NormalisedSpec; resolvedPeriods: ResolvedPeriod[] } {
     const out = compile(loaded.full, loaded.catalogs, spec, {
       maxRows: this.config.maxRows,
       asOf,
       rowFilter: loaded.rows.filter,
       columns: loaded.rows.columns,
+      aggregates: plain ? [] : (loaded.aggregates?.candidates ?? []),
     });
     if ("problems" in out) throw invalidQuery(out.problems);
     if ("refusal" in out) throw new HttpError(403, out.refusal.code, out.refusal.message);
@@ -548,7 +592,10 @@ export class QueryService {
   /** Entry points take the acting user and check model use before loading or reading the cache. */
   async preview(actor: Actor, modelId: string, spec: QuerySpec): Promise<SqlPreview> {
     await requireModel(this.sql, actor, modelId);
-    const loaded = await this.load(actor, modelId);
+    // Shows aggregate reads, but never requests builds.
+    const loaded = await this.aggregates.choose(await this.load(actor, modelId), {
+      request: false,
+    });
     const { compiled, resolvedPeriods } = this.compile(loaded, spec);
     return {
       sql: compiled.shownSql,
@@ -600,7 +647,9 @@ export class QueryService {
     } = {},
   ): Promise<QueryResult> {
     await requireModel(this.sql, actor, modelId);
-    const loaded = await this.load(actor, modelId);
+    const loaded = await this.aggregates.choose(await this.load(actor, modelId), {
+      request: true,
+    });
     const { compiled, spec: normalised, resolvedPeriods } = this.compile(loaded, spec, opts.asOf);
     // Resolved dates and the row scope come from this request only, never from a cached entry.
     const withPeriods = (r: QueryResult): QueryResult => {
@@ -633,7 +682,13 @@ export class QueryService {
         });
     }
 
-    const result = await this.execute(loaded, compiled, opts.signal, opts.context);
+    const result = await this.execute(
+      loaded,
+      compiled,
+      opts.signal,
+      opts.context,
+      () => this.compile(loaded, spec, opts.asOf, true).compiled,
+    );
 
     if (caching) {
       const after = await this.fileState(loaded);
@@ -738,12 +793,19 @@ export class QueryService {
     };
     try {
       checkDeadline();
-      const loaded = await untilAborted(load(signal), signal);
+      const pinned = await untilAborted(load(signal), signal);
       checkDeadline();
-      const specs = plan(loaded);
-      const baseline = await untilAborted(batchSourceState(this.sql, loaded), signal).catch(() => {
+      const specs = plan(pinned);
+      const states = await untilAborted(sourceStates(this.sql, pinned), signal).catch(() => {
         throw new HttpError(409, "source_not_ready", "A connected source file can't be read");
       });
+      const baseline = JSON.stringify(states);
+      // Aggregates are chosen against the very state the stability checks hold the batch to.
+      const loaded = await untilAborted(
+        this.aggregates.choose(pinned, { request: true, states }),
+        signal,
+      );
+      checkDeadline();
       const assertStable = async () => {
         checkDeadline();
         const state = await untilAborted(batchSourceState(this.sql, loaded), signal).catch(
@@ -830,6 +892,8 @@ export class QueryService {
     compiled: Compiled,
     signal?: AbortSignal,
     context: QueryContext = DEFAULT_CONTEXT,
+    /** The same query over base rows, for when an aggregate file can't be read. */
+    plain?: () => Compiled,
   ): Promise<QueryResult> {
     const started = performance.now();
     const id = Bun.randomUUIDv7();
@@ -902,7 +966,7 @@ export class QueryService {
         queryDuration.observe({ outcome }, (performance.now() - (acquired as number)) / 1000);
       };
       try {
-        const result = await this.executeIn(loaded, compiled, started, combined, release);
+        const result = await this.executeIn(loaded, compiled, started, combined, release, plain);
         done("ok");
         end({ status: "ok", rowCount: result.rowCount });
         return result;
@@ -972,31 +1036,45 @@ export class QueryService {
 
   private async executeIn(
     loaded: Loaded,
-    compiled: Compiled,
+    first: Compiled,
     started: number,
     signal: AbortSignal | undefined,
     release: () => void,
+    plain?: () => Compiled,
   ): Promise<QueryResult> {
     let reply: Awaited<ReturnType<typeof runQueryWorker>>;
+    let compiled = first;
     try {
-      const remaining = this.config.timeoutMs - (performance.now() - started);
-      if (remaining <= 0) throw new HttpError(504, "query_timeout", "The query took too long");
-      reply = await runQueryWorker(
-        {
-          attachments: await this.attachmentsOf(loaded, remaining),
-          sql: compiled.sql,
-          params: compiled.params,
-          readRows: compiled.limit + 1,
-          maxBytes: this.config.maxResultBytes,
-          memoryMb: this.config.memoryMb,
-          threads: this.config.threads,
-        },
-        { timeoutMs: remaining, signal: signal },
-      );
+      for (;;) {
+        const remaining = this.config.timeoutMs - (performance.now() - started);
+        if (remaining <= 0) throw new HttpError(504, "query_timeout", "The query took too long");
+        reply = await runQueryWorker(
+          {
+            attachments: await this.attachmentsOf(loaded, remaining),
+            aggregates: this.aggregates.filesFor(loaded, compiled.aggregates),
+            sql: compiled.sql,
+            params: compiled.params,
+            readRows: compiled.limit + 1,
+            maxBytes: this.config.maxResultBytes,
+            memoryMb: this.config.memoryMb,
+            threads: this.config.threads,
+          },
+          { timeoutMs: remaining, signal: signal },
+        );
+        // An aggregate file that can't be opened (e.g. purged): answer once more from base rows.
+        if (reply.ok || reply.code !== "aggregate" || !compiled.aggregates.length || !plain) break;
+        log.warn("an aggregate file could not be read; reading base rows", {
+          model: loaded.modelId,
+          aggregates: compiled.aggregates,
+          err: reply.error,
+        });
+        compiled = plain();
+      }
     } finally {
       release();
     }
     if (!reply.ok) throw this.mapFailure(reply, loaded);
+    if (compiled.aggregates.length) void this.aggregates.recordHits(compiled.aggregates);
 
     const truncated = reply.rows.length > compiled.limit;
     let rows = truncated ? reply.rows.slice(0, compiled.limit) : reply.rows;
@@ -1042,6 +1120,7 @@ export class QueryService {
       cached: false,
       modelVersion: loaded.version,
       ranAt: new Date().toISOString(),
+      ...(compiled.aggregates.length ? { aggregates: compiled.aggregates } : {}),
     };
     return result;
   }
@@ -1067,7 +1146,13 @@ export class QueryService {
       params: compiled.shownParams,
       resolvedPeriods,
       run: async (signal) => ({
-        ...(await this.execute(loaded, compiled, signal, context)),
+        ...(await this.execute(
+          loaded,
+          compiled,
+          signal,
+          context,
+          () => this.compile(loaded, spec, asOf, true).compiled,
+        )),
         ...periodsOf(resolvedPeriods),
         ...scopeOf(loaded),
       }),
@@ -1078,7 +1163,7 @@ export class QueryService {
    * What the worker opens. Postgres passwords are opened only here, when a query really runs (not
    * for previews or cache hits); the server stops statements by the time the query must end.
    */
-  private async attachmentsOf(loaded: Loaded, timeoutMs: number): Promise<SourceFile[]> {
+  async attachmentsOf(loaded: Loaded, timeoutMs: number): Promise<SourceFile[]> {
     const out: SourceFile[] = [];
     for (const s of loaded.sources) {
       if (s.postgres) {

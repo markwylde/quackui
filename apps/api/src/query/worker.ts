@@ -6,6 +6,8 @@ import {
   StatementType,
 } from "@duckdb/node-api";
 import {
+  type AggregateFile,
+  AggregateOpenError,
   csvErrorMessage,
   isPostgresSource,
   openSources,
@@ -20,6 +22,8 @@ declare const self: Worker;
 
 export type QueryJob = {
   attachments: SourceFile[];
+  /** Aggregate build files the SQL reads, attached READ_ONLY (pre-aggregated-tables D8). */
+  aggregates?: AggregateFile[];
   sql: string;
   params: (string | number | boolean)[];
   /** Rows to read at most (limit + 1, so truncation can be detected). */
@@ -40,6 +44,7 @@ export type QueryReply =
         | "containment"
         | "source_changed"
         | "source_unavailable"
+        | "aggregate"
         | "timeout"
         | "failed";
       error: string;
@@ -113,8 +118,10 @@ async function run(job: QueryJob): Promise<QueryReply> {
     if (job.attachments.some((a) => !isPostgresSource(a) && a.format === "csv" && !a.dialect))
       return { ok: false, code: "containment", error: "A CSV source has no recorded format" };
     try {
-      await openSources(c, job.attachments);
+      await openSources(c, job.attachments, undefined, job.aggregates ?? []);
     } catch (e) {
+      if (e instanceof AggregateOpenError)
+        return { ok: false, code: "aggregate", error: e.message };
       if (e instanceof PostgresError) return postgresFailure(job, e) as QueryReply;
       return { ok: false, code: "containment", error: safeText(job, (e as Error).message) };
     }

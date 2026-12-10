@@ -3,7 +3,7 @@
 ## 1. Contracts and storage
 
 - [x] 1.1 `packages/shared`: add the aggregate definition schema (label, table, grain, measures, enabled, autoRefresh, limits, no duplicates), the request/response/status/problem shapes, and an optional `aggregates` on `QueryResultSchema`. Add `aggregate.*` to `AUDIT_ACTIONS` and labels to the web `ACTION_LABEL`. Verify: shared unit tests for limits and duplicates; stored run results without `aggregates` still parse; `audit.test.tsx` passes.
-- [ ] 1.2 Migration `0029_aggregates.sql`: `model_aggregates` (unique label per model ignoring case), `aggregate_builds` (partial unique index on `queued`), `aggregate_trash`. Verify: `scripts/test.sh` migrates cleanly.
+- [x] 1.2 Migration `0029_aggregates.sql`: `model_aggregates` (unique label per model ignoring case), `aggregate_builds` (partial unique index on `queued`), `aggregate_trash`. Verify: `scripts/test.sh` migrates cleanly.
 - [x] 1.3 Config: `QUACKUI_AGGREGATES_DIR` (default `/aggregates`), `QUACKUI_AGGREGATE_MAX_ROWS` (5,000,000), `QUACKUI_AGGREGATE_TIMEOUT_S` (600). Add them to compose `x-quackui-env`, add the `aggregates:/aggregates` volume, and prepare the directory in the entrypoint like `/uploads`. `main.ts` creates the directory and wires it into deps. Test fixtures use a temp directory. Verify: config tests; `scripts/entrypoint-test.sh` extended to check `/aggregates` is writable by the run user.
 
 ## 2. Query package (pure)
@@ -16,9 +16,9 @@
 
 ## 3. API
 
-- [ ] 3.1 `openSources` and the query worker: attach the used aggregate files `READ_ONLY` with a containment check under the aggregates directory, not on `allowed_paths`; an attach failure gives code `aggregate`, and the service retries once from base rows. Verify: catalog tests for a read-only attach, refusal outside the directory, and a `COPY` into the file refused; a service test for the missing-file fallback.
-- [ ] 3.2 Build worker (D2): UTC/memory/threads settings, temp file, `LIMIT cap+1`, `fact_rows`, row cap, timeout, `source_changed` check, part types, rename. Publish only if the aggregate is still current, otherwise discard; supersede the previous build. Verify: integration tests for success, row cap, timeout, source changed and edited during a build.
-- [ ] 3.3 `AggregatesService` (D7):
+- [x] 3.1 `openSources` and the query worker: attach the used aggregate files `READ_ONLY` with a containment check under the aggregates directory, not on `allowed_paths`; an attach failure gives code `aggregate`, and the service retries once from base rows. Verify: catalog tests for a read-only attach, refusal outside the directory, and a `COPY` into the file refused; a service test for the missing-file fallback.
+- [x] 3.2 Build worker (D2): UTC/memory/threads settings, temp file, `LIMIT cap+1`, `fact_rows`, row cap, timeout, `source_changed` check, part types, rename. Publish only if the aggregate is still current, otherwise discard; supersede the previous build. Verify: integration tests for success, row cap, timeout, source changed and edited during a build.
+- [x] 3.3 `AggregatesService` (D7):
   - `sourceSnapshot`, candidates, freshness (including CSV settings);
   - `requestBuild`, with coalescing and the no-loop rules, in a transaction with the pg-boss send;
   - an advisory lock per aggregate;
@@ -26,9 +26,9 @@
   - reconcile, purge with grace and trash (D10);
   - status precedence and details, and hits.
   Register the `aggregates.build`, `aggregates.purge` and `aggregates.reconcile` jobs. Verify: integration tests for staleness after a file change, coalescing, no retry loop after a failure, purge respecting grace, trash on delete, and status precedence.
-- [ ] 3.4 Admin-only routes (D11), with the model locked for the limit, unique labels, rebuilds requested on signature-changing edits and on re-enable, and audit entries. Delete adds the files to the trash. Verify: route tests for 403 for editors and API tokens, 404s, validation, the 409s, audit entries (a no-op update records nothing), and model delete trashing the files.
-- [ ] 3.5 Query service: snapshot in `load`; batch and run candidates from the baseline snapshot; builds requested only from run, batch and run paths, never from preview; `aggregates` on results, including cached ones; hits counted only on executed queries. Verify: integration tests for a query using an aggregate, a stale one falling back and requesting a build, preview showing the aggregate without requesting builds, a batch over a source changed before it started reading base rows, and a report run using an aggregate.
-- [ ] 3.6 Equivalence matrix integration test on the sample models, comparing rows and types with and without aggregates:
+- [x] 3.4 Admin-only routes (D11), with the model locked for the limit, unique labels, rebuilds requested on signature-changing edits and on re-enable, and audit entries. Delete adds the files to the trash. Verify: route tests for 403 for editors and API tokens, 404s, validation, the 409s, audit entries (a no-op update records nothing), and model delete trashing the files.
+- [x] 3.5 Query service: snapshot in `load`; batch and run candidates from the baseline snapshot; builds requested only from run, batch and run paths, never from preview; `aggregates` on results, including cached ones; hits counted only on executed queries. Verify: integration tests for a query using an aggregate, a stale one falling back and requesting a build, preview showing the aggregate without requesting builds, a batch over a source changed before it started reading base rows, and a report run using an aggregate.
+- [x] 3.6 Equivalence matrix integration test on the sample models, comparing rows and types with and without aggregates:
   - filters, including `ne`/`not_in` with nulls;
   - rule-limited users, and users allowed no rows;
   - semi-additive measures with and without the date;

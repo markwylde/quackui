@@ -470,7 +470,7 @@ describe.skipIf(!hasDb)("schedule alerts", () => {
       const real = x.app.runs as Any;
       const inner = real.queries;
       real.queries = {
-        load: inner.load,
+        loadPinned: inner.loadPinned.bind(inner),
         prepare: (l: Any, spec: Any, asOf: Date) =>
           inner.prepare(l, spec, new Date(asOf.getTime() + 3 * 86_400_000)),
       };

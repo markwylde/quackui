@@ -36,6 +36,8 @@ export const LOCKS = {
   rowSecurity: 7_231_007,
   /** Serialises choosing the account email destination. */
   accountEmail: 7_231_008,
+  /** Namespace for per-aggregate build locks: one build of an aggregate at a time. */
+  aggregate: 7_231_009,
 } as const;
 
 /** Like holdAdvisoryLock, but non-blocking: resolves null when another session holds it. */
@@ -64,17 +66,26 @@ export async function tryAdvisoryLock(
 }
 
 /** Session-level per-source lock (two-key form), held on a dedicated connection. */
-export async function holdSourceLock(sql: SQL, sourceId: string): Promise<() => Promise<void>> {
+export function holdSourceLock(sql: SQL, sourceId: string): Promise<() => Promise<void>> {
+  return holdKeyedLock(sql, LOCKS.source, sourceId);
+}
+
+/** Session-level lock on one id in a namespace (two-key form), held on a dedicated connection. */
+export async function holdKeyedLock(
+  sql: SQL,
+  namespace: number,
+  id: string,
+): Promise<() => Promise<void>> {
   const conn = await sql.reserve();
   try {
-    await conn`SELECT pg_advisory_lock(${LOCKS.source}, hashtext(${sourceId}))`;
+    await conn`SELECT pg_advisory_lock(${namespace}, hashtext(${id}))`;
   } catch (err) {
     conn.release();
     throw err;
   }
   return async () => {
     try {
-      await conn`SELECT pg_advisory_unlock(${LOCKS.source}, hashtext(${sourceId}))`;
+      await conn`SELECT pg_advisory_unlock(${namespace}, hashtext(${id}))`;
     } finally {
       conn.release();
     }
