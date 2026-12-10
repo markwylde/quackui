@@ -5,9 +5,10 @@ import { ADMIN, hasDb, readJson, startApp, type TestApp } from "./harness.ts";
 
 const NEW_PASSWORD = "a-password-of-my-own";
 
-/** Routes that need no session, or that a session with a pending change may use. */
+/** Token-only routes (the MCP endpoint): a session, pending change or not, gets 401. */
 const TOKEN_ONLY = new Set(["POST /api/mcp", "GET /api/mcp", "DELETE /api/mcp"]);
 
+/** Routes that need no session, or that a session with a pending change may use. */
 const ALLOWED = new Set([
   "GET /api/health",
   "GET /metrics",

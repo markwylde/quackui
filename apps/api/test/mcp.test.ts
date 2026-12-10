@@ -105,6 +105,8 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
   let report: string;
   let promptReport: string;
   let privateReport: string;
+  let codesReport: string;
+  let folder: string;
   let source: string;
   type U = { id: string; cookie: string };
   let north: U;
@@ -224,15 +226,20 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
       cookie: admin(),
     });
     expect(sec.status).toBe(200);
-    // Cost is for admins only.
+    // Everyone sees cost masked; admins see it in full.
     const col = await req(`/api/sources/${source}/column-security`, {
       method: "PUT",
-      json: { schema: "main", table: "orders", column: "cost", grants: [] },
+      json: {
+        schema: "main",
+        table: "orders",
+        column: "cost",
+        grants: [{ groupId: everyone, level: "masked" }],
+      },
       cookie: admin(),
     });
     expect(col.status).toBe(200);
 
-    const folder = await sharedFolder(app, "Team", "view");
+    folder = await sharedFolder(app, "Team", "view");
     const newReport = async (name: string, extra: object, folderId: string | null = folder) =>
       (
         await body(
@@ -264,6 +271,9 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
       ],
     });
     privateReport = await newReport("Admin only", {}, null);
+    codesReport = await newReport("Codes", {
+      blocks: [{ id: "c", type: "table", columns: [code, amount] }],
+    });
 
     northToken = (await token(north.cookie)).secret;
     adminToken = (await token(admin())).secret;
@@ -332,7 +342,12 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
       expect(await code(await post(northToken, { id: 1, method: "ping" }), 400)).toBe(-32600);
       const unknown = await post(northToken, { jsonrpc: "2.0", id: "x", method: "resources/list" });
       expect(unknown.status).toBe(200);
-      expect((await readJson(unknown)).error).toMatchObject({ code: -32601 });
+      expect(await readJson(unknown)).toMatchObject({ id: "x", error: { code: -32601 } });
+      const empty = await post(northToken, { jsonrpc: "2.0", id: "", method: "ping" });
+      expect(await readJson(empty)).toEqual({ jsonrpc: "2.0", id: "", result: {} });
+      // A client's error response may carry a null id: accepted like any response.
+      const answer = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "no" } };
+      expect((await post(northToken, answer)).status).toBe(202);
       expect((await rpc(northToken, "tools/call", { name: "drop_tables" })).error.code).toBe(
         -32602,
       );
@@ -347,6 +362,14 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
       expect((await post(northToken, ping, { "mcp-protocol-version": "2025-06-18" })).status).toBe(
         200,
       );
+      // initialize negotiates whatever the header says.
+      const r = await post(
+        northToken,
+        { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2099-01-01" } },
+        { "mcp-protocol-version": "2099-01-01" },
+      );
+      expect(r.status).toBe(200);
+      expect((await readJson(r)).result.protocolVersion).toBe(MCP_PROTOCOL_VERSIONS[0]);
     });
 
     test("a body over 1 MiB is refused", async () => {
@@ -389,12 +412,22 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
         WHERE id = ${expired.id}`;
       challenged(await post(expired.secret, init));
       challenged(await post("quackui_pat_nope", init));
+      const gone = await user("viewer");
+      const goneToken = await token(gone.cookie);
+      await app.sql`UPDATE users SET disabled_at = now() WHERE id = ${gone.id}`;
+      challenged(await post(goneToken.secret, init));
     });
 
     test("a foreign or null Origin is 403; the public origin is served", async () => {
       expect((await post(northToken, init, { origin: "https://evil.example" })).status).toBe(403);
       expect((await post(northToken, init, { origin: "null" })).status).toBe(403);
       expect((await post(northToken, init, { origin: app.base })).status).toBe(200);
+      // Authentication comes first: no token from a foreign page is still 401.
+      challenged(await post(null, init, { origin: "https://evil.example" }));
+      const get = await fetch(`${app.base}/api/mcp`, {
+        headers: { authorization: `Bearer ${northToken}`, origin: "https://evil.example" },
+      });
+      expect(get.status).toBe(403);
     });
 
     test("any scope connects", async () => {
@@ -480,7 +513,7 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
       expect([run.isError, run.value.code]).toEqual([true, "not_found"]);
     });
 
-    test("column security: describe_model leaves the field out, query_model answers as REST", async () => {
+    test("a masked column: describe_model leaves it out, query_model answers as REST", async () => {
       const mine = await call(northToken, "describe_model", { modelId: model });
       expect(mine.isError).toBe(false);
       expect(mine.value).toContain(amount);
@@ -491,8 +524,22 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
       const out = await call(northToken, "query_model", { modelId: model, spec });
       const direct = await rest(northToken, `/api/models/${model}/query`, { spec });
       const b = await readJson(direct);
-      if (direct.status === 200) expect(out.value.rows).toEqual(b.rows);
-      else expect([out.isError, out.value.code]).toEqual([true, b.error.code]);
+      if (direct.status === 200) {
+        expect(out.isError).toBe(false);
+        expect(out.value.rows).toEqual(b.rows);
+      } else expect([out.isError, out.value.code]).toEqual([true, b.error.code]);
+      const filtered = {
+        measures: [amount],
+        filters: [{ field: D("cost"), op: "gt", values: [0] }],
+      };
+      const viaMcp = await call(northToken, "query_model", { modelId: model, spec: filtered });
+      const viaRest = await rest(northToken, `/api/models/${model}/query`, { spec: filtered });
+      if (viaRest.status === 200) expect(viaMcp.value.rows).toEqual((await readJson(viaRest)).rows);
+      else
+        expect([viaMcp.isError, viaMcp.value.code]).toEqual([
+          true,
+          (await readJson(viaRest)).error.code,
+        ]);
     });
   });
 
@@ -504,6 +551,11 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
       const found = await call(northToken, "list_reports", { query: "revenue" });
       expect(found.value).toEqual(await readJson(await rest(northToken, "/api/reports?q=revenue")));
       expect(found.value.reports.map((r: { id: string }) => r.id)).toEqual([report]);
+      const inFolder = await call(northToken, "list_reports", { folderId: folder });
+      expect(inFolder.value).toEqual(
+        await readJson(await rest(northToken, `/api/reports?folderId=${folder}`)),
+      );
+      expect(inFolder.value.reports.length).toBeGreaterThan(0);
       const got = await call(northToken, "get_report", { reportId: report });
       expect(got.value).toEqual(await readJson(await rest(northToken, `/api/reports/${report}`)));
     });
@@ -603,12 +655,30 @@ describe.skipIf(!hasDb)("MCP endpoint", () => {
       expect(results.value.results.length).toBeGreaterThan(0);
       for (const r of results.value.results) {
         expect(r.result.sql).toBeUndefined();
+        expect(r.result.params).toBeUndefined();
         expect(r.result.rows.map((x: unknown[]) => x[0])).toEqual(["North"]);
       }
       const one = await call(northToken, "get_run_results", { runId, blockId: "t" });
       expect(one.value.results.every((r: { blockId: string }) => r.blockId === "t")).toBe(true);
       const none = await call(northToken, "get_run_results", { runId, blockId: "zzz" });
       expect(none.value.results).toEqual([]);
+    });
+
+    test("run results are cut to 500 rows per query, like query_model", async () => {
+      const started = await call(adminToken, "run_report", { reportId: codesReport });
+      const runId = started.value.run.id as string;
+      expect((await finished(adminToken, runId)).run.status).toBe("succeeded");
+      const out = await call(adminToken, "get_run_results", { runId, blockId: "c" });
+      const direct = await readJson(await rest(adminToken, `/api/runs/${runId}/results`));
+      const full = direct.results.find((r: { blockId: string }) => r.blockId === "c").result;
+      expect(full.rows.length).toBeGreaterThan(MCP_MAX_ROWS);
+      const cut = out.value.results[0].result;
+      expect(cut.rows).toEqual(full.rows.slice(0, MCP_MAX_ROWS));
+      expect([cut.rowsReturned, cut.rowsOmitted]).toEqual([
+        MCP_MAX_ROWS,
+        full.rows.length - MCP_MAX_ROWS,
+      ]);
+      expect(cut.sql).toBeUndefined();
     });
 
     test("a required prompt without an answer is the REST refusal", async () => {

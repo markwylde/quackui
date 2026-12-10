@@ -1,6 +1,5 @@
 import { askCatalog, askModel } from "@quackui/report";
 import {
-  type Catalog,
   MCP_MAX_ROWS,
   McpToolInputs,
   type McpToolName,
@@ -12,8 +11,8 @@ import {
 import { z } from "zod";
 import { TOKEN_ROUTES } from "../auth/token-scopes.ts";
 import type { Ctx } from "../http.ts";
-import { measureKindsOf } from "../reports/routes.ts";
-import { parseJson } from "../sources/repo.ts";
+import { log } from "../log.ts";
+import { measureKinds } from "../reports/routes.ts";
 import type { Dispatch, RouteOutcome } from "./dispatch.ts";
 
 /** What a tool call gives the client: JSON (or the catalog's text), or an error it can act on. */
@@ -88,11 +87,15 @@ const TOOLS: { [N in McpToolName]: Tool<N> } = {
         detail.version.definition,
         new Set(detail.columnScope?.masked ?? []),
       );
-      const catalogs = await sourceCatalogs(ctx, detail.version.sources);
       return askCatalog(definition, {
         name: detail.model.name,
         description: detail.model.description,
-        kinds: measureKindsOf(definition, (alias) => catalogs.get(alias)),
+        kinds: await measureKinds(
+          ctx.deps.sql,
+          detail.model.id,
+          detail.version.version,
+          definition,
+        ),
       });
     },
   },
@@ -177,24 +180,6 @@ const TOOLS: { [N in McpToolName]: Tool<N> } = {
   },
 };
 
-/** Stored catalogs of a model's bound sources, by alias: metadata for measure kinds only. */
-async function sourceCatalogs(
-  ctx: Ctx,
-  sources: { alias: string; sourceId: string }[],
-): Promise<Map<string, Catalog>> {
-  const out = new Map<string, Catalog>();
-  if (!sources.length) return out;
-  const { sql } = ctx.deps;
-  const rows: { source_id: string; catalog: unknown }[] = await sql`
-    SELECT source_id, catalog FROM source_catalogs
-    WHERE source_id IN ${sql(sources.map((s) => s.sourceId))}`;
-  for (const s of sources) {
-    const c = parseJson<Catalog>(rows.find((r) => r.source_id === s.sourceId)?.catalog);
-    if (c) out.set(s.alias, c);
-  }
-  return out;
-}
-
 export const toolNames = Object.keys(TOOLS) as McpToolName[];
 
 export const isToolName = (name: unknown): name is McpToolName =>
@@ -233,7 +218,12 @@ const text = (value: unknown): ToolResult["content"] => [
   { type: "text", text: typeof value === "string" ? value : JSON.stringify(value) },
 ];
 
-const toolError = (error: { code: string; message: string; problems?: unknown }): ToolResult => ({
+const toolError = (error: {
+  code: string;
+  message: string;
+  problems?: unknown;
+  retryAfter?: number;
+}): ToolResult => ({
   content: text(error),
   isError: true,
 });
@@ -254,7 +244,15 @@ export async function callTool(
         .join("; "),
     });
   const tool = TOOLS[name] as Tool<McpToolName>;
-  const out = await tool.run(ctx, parsed.data as Input<McpToolName>, dispatch);
+  let out: RouteOutcome | string;
+  try {
+    out = await tool.run(ctx, parsed.data as Input<McpToolName>, dispatch);
+  } catch (err) {
+    // A failure outside the mirrored route still answers as a tool error, never a bare 500.
+    if (ctx.req.signal.aborted) return toolError({ code: "cancelled", message: "Cancelled" });
+    log.error("mcp tool failed", { tool: name, err: String(err), stack: (err as Error)?.stack });
+    return toolError({ code: "internal", message: "Internal server error" });
+  }
   if (typeof out === "string") return { content: text(out) };
   return out.ok ? { content: text(out.value) } : toolError(out.error);
 }

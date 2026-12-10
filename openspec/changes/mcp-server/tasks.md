@@ -8,7 +8,7 @@
 
 - [x] 2.1 `handler()` option `tokenOnly`: no token → 401 + `WWW-Authenticate: Bearer` before origin/session checks; invalid token → 401 + `WWW-Authenticate: Bearer`; valid token with a foreign or `null` `Origin` → 403
 - [x] 2.2 `apps/api/src/mcp/protocol.ts`: parse one JSON-RPC message (parse error -32700, batch / non-object / `null` id -32600, both 400); `initialize` (version negotiation, `tools` capability, `serverInfo` name `quackui` + `QUACKUI_VERSION` or `0.0.0`, instructions), `ping`, `tools/list`, `tools/call` (omitted `arguments` → `{}`, missing/unknown name -32602); notifications and client responses → 202; unknown method -32601 (200); ids `0` and `""` echoed
-- [x] 2.3 `apps/api/src/mcp/routes.ts`: `POST /api/mcp` (viewer, `tokenOnly`, `idleTimeout: 0`, body read as text with the 1 MiB streaming limit → 413, bad `MCP-Protocol-Version` header → 400); `GET`/`DELETE` (viewer, `tokenOnly`) → 405 with `Allow: POST`
+- [x] 2.3 `apps/api/src/mcp/routes.ts`: `POST /api/mcp` (viewer, `tokenOnly`, `idleTimeout: 0`, body read as text with the 1 MiB streaming limit → 413, bad `MCP-Protocol-Version` header → 400 except on `initialize`); `GET`/`DELETE` (viewer, `tokenOnly`) → 405 with `Allow: POST`
 - [x] 2.4 Add the three `/api/mcp` routes to `TOKEN_ROUTES` with scope `"any"`; in `createRoutes`, copy the route table (both levels) before `instrumentRoutes` and hand the copy to `mcpRoutes`
 - [x] 2.5 Web proxy: treat `POST /api/mcp` as a long route with the query-batch limit (`longRouteTimeout`), with a unit test
 
@@ -18,7 +18,7 @@
 - [x] 3.2 `apps/api/src/mcp/tools.ts`: tool table (name, description, input schema via `z.toJSONSchema(..., { io: "input", unrepresentable: "any" })`, mirrored route key, `readOnlyHint` for all but `run_report`); scope read from `TOKEN_ROUTES`; `tools/list` filtered by `scopeAllows`; invalid arguments → `isError`
 - [x] 3.3 `list_models`, `list_reports`, `get_report` via dispatch; `run_report` and `get_run` via dispatch with `sql`/`params` stripped from listed queries
 - [x] 3.4 `query_model` and `get_run_results` (optional `blockId`) via dispatch, with result shaping (drop `sql`/`params`, cap 500 rows, `rowsReturned`/`rowsOmitted`, drop folds past the cut)
-- [x] 3.5 `describe_model`: dispatch `GET /api/models/:id`, read bound sources' stored catalogs for measure kinds, render `askCatalog(askModel(definition, masked), …)` as plain text
+- [x] 3.5 `describe_model`: dispatch `GET /api/models/:id`, measure kinds via `measureKinds`, render `askCatalog(askModel(definition, masked), …)` as plain text
 
 ## 4. Tests (`apps/api/test/mcp.test.ts`, plus `tokens.test.ts` updates)
 

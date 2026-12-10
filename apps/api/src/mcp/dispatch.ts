@@ -6,7 +6,10 @@ export type RouteTable = Record<string, Record<string, RouteHandler>>;
 /** A REST endpoint's answer: its JSON on success, its error otherwise. */
 export type RouteOutcome =
   | { ok: true; value: unknown }
-  | { ok: false; error: { code: string; message: string; problems?: unknown } };
+  | {
+      ok: false;
+      error: { code: string; message: string; problems?: unknown; retryAfter?: number };
+    };
 
 export type Dispatch = (
   ctx: Ctx,
@@ -58,17 +61,24 @@ export function makeDispatch(routes: () => RouteTable): Dispatch {
     );
     const res = await handler(req, NO_SERVER);
     const text = await res.text();
-    const json: unknown = text ? JSON.parse(text) : null;
+    let json: unknown = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      // Every mirrored route answers JSON; anything else is reported by status below.
+    }
     if (res.ok) return { ok: true, value: json };
     const err = (json as { error?: { code?: string; message?: string; details?: unknown } } | null)
       ?.error;
     const problems = (err?.details as { problems?: unknown } | undefined)?.problems;
+    const retryAfter = Number(res.headers.get("retry-after")) || undefined;
     return {
       ok: false,
       error: {
         code: err?.code ?? "error",
         message: err?.message ?? `Request failed with status ${res.status}`,
         ...(problems !== undefined ? { problems } : {}),
+        ...(retryAfter ? { retryAfter } : {}),
       },
     };
   };

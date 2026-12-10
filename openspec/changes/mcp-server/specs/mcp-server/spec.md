@@ -53,11 +53,15 @@ Malformed JSON SHALL get a JSON-RPC parse error (-32700) and a message that is n
 - **THEN** the response is a JSON-RPC error with code -32602
 
 ### Requirement: Request limits
-A request whose `MCP-Protocol-Version` header names an unsupported version SHALL get 400; a missing header SHALL be accepted. A body over 1 MiB SHALL get 413.
+A request other than `initialize` whose `MCP-Protocol-Version` header names an unsupported version SHALL get 400 with error code -32600; a missing header SHALL be accepted, and `initialize` SHALL negotiate whatever the header says. A body over 1 MiB SHALL get 413.
 
 #### Scenario: Bad version header
-- **WHEN** a request carries `MCP-Protocol-Version: 1999-01-01`
+- **WHEN** a `ping` carries `MCP-Protocol-Version: 1999-01-01`
 - **THEN** the response is 400
+
+#### Scenario: Newer client initializes
+- **WHEN** `initialize` carries `MCP-Protocol-Version: 2099-01-01` and asks for that version
+- **THEN** it succeeds with the latest version QuackUI supports
 
 #### Scenario: Body too large
 - **WHEN** a client posts a body over 1 MiB
@@ -140,7 +144,7 @@ Every tool SHALL act as the token's owner with their role, groups, grants, row s
 - **THEN** it receives what `GET /api/runs/:id/results` gives: no results and `dataWithheld: true`
 
 ### Requirement: Tool results
-A tool that succeeds SHALL return its answer as one text content item: JSON, except `describe_model`, whose answer is the plain-text catalog. A tool that fails, including on invalid arguments, SHALL return a result with `isError: true` whose text is JSON holding the error's `code`, `message` and any `problems`, not a JSON-RPC error, so the client can correct itself.
+A tool that succeeds SHALL return its answer as one text content item: JSON, except `describe_model`, whose answer is the plain-text catalog. A tool that fails, including on invalid arguments or an unexpected server error, SHALL return a result with `isError: true` whose text is JSON holding the error's `code`, `message`, any `problems` and any `retryAfter` seconds, not a JSON-RPC error, so the client can correct itself.
 
 #### Scenario: Invalid arguments
 - **WHEN** `query_model` is called without `modelId`

@@ -35,7 +35,13 @@ export function negotiateVersion(requested: unknown): string {
 }
 
 /** Handles one JSON-RPC message (as raw text) from an authenticated token (mcp-server D1). */
-export async function handleMessage(ctx: Ctx, dispatch: Dispatch, raw: string): Promise<McpReply> {
+export async function handleMessage(
+  ctx: Ctx,
+  dispatch: Dispatch,
+  raw: string,
+  /** The `MCP-Protocol-Version` header, if sent. */
+  version: string | null = null,
+): Promise<McpReply> {
   let msg: unknown;
   try {
     msg = JSON.parse(raw);
@@ -46,6 +52,10 @@ export async function handleMessage(ctx: Ctx, dispatch: Dispatch, raw: string): 
     return error(400, null, JSON_RPC_ERRORS.invalidRequest, "Expected one JSON-RPC 2.0 message");
 
   const hasId = Object.hasOwn(msg, "id");
+  // A response to something we asked (we never ask): accepted, nothing to say. An error
+  // response may carry a null id.
+  if (msg.method === undefined && hasId && ("result" in msg || "error" in msg))
+    return { status: 202, body: null };
   if (hasId && !isId(msg.id))
     return error(
       400,
@@ -53,9 +63,6 @@ export async function handleMessage(ctx: Ctx, dispatch: Dispatch, raw: string): 
       JSON_RPC_ERRORS.invalidRequest,
       "A request id must be a string or number",
     );
-  // A response to something we asked (we never ask) or a notification: accepted, nothing to say.
-  if (msg.method === undefined && hasId && ("result" in msg || "error" in msg))
-    return { status: 202, body: null };
   if (typeof msg.method !== "string")
     return error(
       400,
@@ -63,6 +70,19 @@ export async function handleMessage(ctx: Ctx, dispatch: Dispatch, raw: string): 
       JSON_RPC_ERRORS.invalidRequest,
       "Missing method",
     );
+  // `initialize` negotiates the version, so only later messages must name one we speak.
+  if (
+    msg.method !== "initialize" &&
+    version !== null &&
+    !(MCP_PROTOCOL_VERSIONS as readonly string[]).includes(version)
+  )
+    return error(
+      400,
+      hasId ? (msg.id as JsonRpcId) : null,
+      JSON_RPC_ERRORS.invalidRequest,
+      `Unsupported MCP protocol version: ${version}`,
+    );
+  // A notification: accepted, nothing to say.
   if (!hasId) return { status: 202, body: null };
 
   const id = msg.id as JsonRpcId;
