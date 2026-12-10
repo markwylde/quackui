@@ -36,7 +36,7 @@ The migration adds two tables:
 - `model_aggregates(id, model_id → models ON DELETE CASCADE, label, definition jsonb {table, grain[], measures[]}, enabled, auto_refresh, hits, last_used_at, created_*, updated_*)`, with a unique index on `(model_id, lower(label))`.
 - `aggregate_builds(id, aggregate_id → model_aggregates ON DELETE CASCADE, status queued|building|ready|failed|superseded|discarded, signature, source_state jsonb, layout jsonb, file, rows, bytes, fact_rows, error, error_code, requested_at, started_at, ended_at)`, with a partial unique index on `(aggregate_id) WHERE status = 'queued'`.
 
-A third table, `aggregate_trash(path, deleted_at)`, has no foreign keys. It holds the files of deleted aggregates and models until the grace period has passed (D10).
+A third table, `aggregate_trash(aggregate_id, deleted_at)`, has no foreign keys. An `AFTER DELETE` trigger on `model_aggregates` fills it, so deleting an aggregate, or a model (by cascade), always records the aggregate's folder, which is removed once the grace period has passed (D10).
 
 **Rejected:** putting aggregates in `ModelDefinition`. Every model save would then make a version that invalidates every build.
 
@@ -48,16 +48,16 @@ Freshness uses a **signature** instead of the model version. The signature is a 
 - the join edges on the `joinsFor` path from the root to the grain tables.
 
 ### D2. One immutable DuckDB file per build
-A build writes `<QUACKUI_AGGREGATES_DIR>/<aggregateId>/<buildId>.duckdb` in a dedicated Bun Worker, `aggregate-worker.ts`:
+A build writes `<QUACKUI_AGGREGATES_DIR>/<aggregateId>/<buildId>.duckdb` in a dedicated Bun Worker, `apps/api/src/aggregates/worker.ts`:
 1. Open DuckDB on `<buildId>.duckdb.tmp` with the same settings as the query worker: no autoload, memory limit, threads, `TimeZone='UTC'`, and no temp spill.
-2. Attach sources with `openSources`, read-only. If DuckDB refuses to write or checkpoint its own main file after `enable_external_access=false`, the build worker attaches the temp file as a second, writable database before locking instead; a test verifies whichever is used.
+2. Attach sources with `openSources`, read-only. DuckDB still writes and checkpoints its own main file after `enable_external_access=false` (verified), so no second database is needed.
 3. Run `CREATE TABLE agg AS <build SQL> LIMIT cap+1` and check the row count. Then `SELECT count(*)` over the root table gives `fact_rows`.
 4. Run `CHECKPOINT`, close, and `rename` to the final name.
 
 The table layout:
 - Grain columns `g<j>`, one per distinct physical `(table, column)` among the grain dimensions, holding the raw column with its original type. `layout.dims` maps each grain dimension id to its `g<j>`.
 - Part columns `s<i>` (sum), `n<i>` (non-null count, or row count), `x<i>` (min), `y<i>` (max) and `d<i>` (distinct count), per kept measure. `layout.measures` maps each measure id to its parts, and `layout.types` records each part's DuckDB type.
-- Integer sums are stored as `DECIMAL(38,0)`, so that summing them again stays exact. The rollup casts them back to the base type (D5).
+- Sums are stored as DuckDB's `sum()` gives them (`HUGEINT` for integers, `DECIMAL(38,s)` for decimals). The rollup sums them again as `DECIMAL(38,0)` (or `DECIMAL(38,s)`), so the result stays exact, then casts back to the base query's type (D5).
 
 The API reads `sourceSnapshot` (D7) before the build, and the worker re-reads it after. A difference fails the build with `source_changed`. When publishing, the build row is marked `ready` only if the aggregate still exists, is enabled, and the build's signature equals the current one. Otherwise it is marked `discarded` and its file goes to the trash. Publishing marks the previous `ready` build `superseded`.
 
@@ -74,7 +74,7 @@ The API reads `sourceSnapshot` (D7) before the build, and the worker re-reads it
 | min / max | x / y | min / max |
 | count_distinct | d | count_distinct (exact grain only) |
 
-For `avg`, `n` is `count(col)`, which counts non-null values, the same count `avg` and `count(col)` use. Overrides `m~agg` are served when they are derivable. `QMeasure` gains `baseId`, the model measure id before an override (an exact-id match takes precedence, as today), and the planner looks up parts by `baseId`.
+For `avg`, `n` is `count(col)`, which counts non-null values, the same count `avg` and `count(col)` use. Overrides `m~agg` are served when they are derivable. `baseMeasureId()` gives the model measure id before an override (an exact-id match takes precedence, as today), and the planner looks up parts by it.
 
 ### D4. Eligibility in the planner (pure)
 `plan()` receives `aggregates: AggregateCandidate[]`. Each candidate is `{id, rows, table, grain: Set<dimId>, layout, alias}`. The API passes only fresh, enabled, valid candidates.
@@ -90,7 +90,7 @@ Each pass gets `aggregate?: candidate` when all of these hold:
 - every `dimFilters` dimension satisfies the same rule;
 - every condition dimension of an `anyOf` row filter is in the grain;
 - `latestOver` is in the grain, if set;
-- every pass measure has no `expr` and is not a dimension-measure, and its requested aggregation is derivable from the parts for `baseId`;
+- every pass measure has no `expr` and is not a dimension-measure, and its requested aggregation is derivable from the parts for its base measure id;
 - for `count_distinct`, every grain dimension appears in `plan.resolved.dims` as an unmasked physical dimension (D6).
 
 Among eligible candidates the planner picks the one with the fewest rows, breaking ties by id. `compile` returns `aggregates`, the ids of the candidates actually rendered.
@@ -126,8 +126,8 @@ A new `sourceSnapshot(loaded)` reuses `batchSourceState`'s per-file state, plus 
 - each recorded entry equals the snapshot's.
 
 The snapshot is taken at different points per path:
-- **Single queries (`run`):** in `load()`. A source changing between load and execution is the existing "changed while running" case: the result is returned but not cached, because `fileState` is compared before and after.
-- **Batches and report runs:** candidates are computed from the same snapshot captured as `baseline`. `assertStable` then guarantees that nothing changed during the batch.
+- **Single queries (`run`):** in `load()`. A source changing between load and execution is the existing "changed while running" case: the result is returned but not cached, because `fileState` is compared before and after. A result that read an aggregate is also cached only if the source state still equals the one the aggregate was chosen against.
+- **Batches and report runs:** candidates are computed from the same snapshot captured as `baseline`. `assertStable` then guarantees that nothing changed during the batch. Report runs have no stability check, so each prepared query re-reads the source state before it runs and reads base rows if it changed (`stillFresh`).
 - **SQL preview:** computes candidates for display only and never requests builds.
 
 Only `run`, batch and run paths request builds for stale candidates they skip. They call `requestBuild` (fire-and-forget) for each enabled, valid, `autoRefresh` aggregate on the queried model that wasn't fresh.
@@ -168,7 +168,7 @@ The `aggregates.purge` job runs every 15 min and deletes:
 - `aggregate_trash` entries older than grace;
 - `.tmp` files older than grace.
 
-Deleting an aggregate or model first inserts its directories into `aggregate_trash` in the same transaction as the delete, so cascade-removed rows still get their files cleaned.
+The trigger records a deleted aggregate's folder in `aggregate_trash` in the same transaction as the delete, so cascade-removed rows still get their files cleaned. Temporary files are kept for at least the build timeout plus 5 min, so a running build's file is never removed.
 
 ### D11. API
 Routes are admin-only and session-only. They go through `handler({access: "admin"})`, which answers 403 for non-admins:

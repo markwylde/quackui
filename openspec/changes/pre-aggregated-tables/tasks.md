@@ -10,8 +10,8 @@
 
 - [x] 2.1 `validateAggregate(def, catalogs, sourceKinds, agg)`: fact table, physical reachable grain, measures on the table, semi-additive date in the grain, no Postgres table on any read path. Problems name the items. Verify: one unit test per rule, including a Postgres table joined through.
 - [x] 2.2 `aggregateSignature(def, agg)` with `AGGREGATE_FORMAT`. Verify: unit tests show a label edit or an unrelated measure keeps the signature, and a join, column, aggregation or additivity change alters it.
-- [x] 2.3 `buildAggregateSql(def, catalogs, agg)`: grain columns `g*` deduplicated by physical column, part columns (D3), integer sums as `DECIMAL(38,0)`, and the layout. Verify: SQL-shape unit test; integration test that it runs on sample data.
-- [x] 2.4 Planner eligibility (D4), including `baseId` on `QMeasure` for overrides and the fewest-rows choice. Verify: unit tests for dims and filters outside the grain, rule dims, dim calcs with only dim leaves vs a `row()` leaf, overrides (`~sum`/`~count` on avg derivable, `~max` not), `count_distinct` exact grain incl. masked grain dims, latestOver, detail, dims-only and the row filter `none`.
+- [x] 2.3 `buildAggregateSql(def, catalogs, agg)`: grain columns `g*` deduplicated by physical column, part columns (D3), integer sums kept exact (summed again as `DECIMAL(38,0)` at rollup), and the layout. Verify: SQL-shape unit test; integration test that it runs on sample data.
+- [x] 2.4 Planner eligibility (D4), including `baseMeasureId()` for overrides and the fewest-rows choice. Verify: unit tests for dims and filters outside the grain, rule dims, dim calcs with only dim leaves vs a `row()` leaf, overrides (`~sum`/`~count` on avg derivable, `~max` not), `count_distinct` exact grain incl. masked grain dims, latestOver, detail, dims-only and the row filter `none`.
 - [x] 2.5 Render passes from an aggregate (D5): plain, latest-over and fold branches; masked measures; rollup casts; count coalesced to 0; avg with `nullif`; folded re-renders that hold `count_distinct` fall back to base rows. `compile` returns `aggregates`. Bump `ENGINE_VERSION`. Verify: SQL unit tests.
 
 ## 3. API
