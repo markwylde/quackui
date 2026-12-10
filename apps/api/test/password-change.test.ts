@@ -6,6 +6,8 @@ import { ADMIN, hasDb, readJson, startApp, type TestApp } from "./harness.ts";
 const NEW_PASSWORD = "a-password-of-my-own";
 
 /** Routes that need no session, or that a session with a pending change may use. */
+const TOKEN_ONLY = new Set(["POST /api/mcp", "GET /api/mcp", "DELETE /api/mcp"]);
+
 const ALLOWED = new Set([
   "GET /api/health",
   "GET /metrics",
@@ -66,6 +68,16 @@ describe.skipIf(!hasDb)("required password change", () => {
     for (const { method, path } of routes) {
       const key = `${method} ${path}`;
       if (ALLOWED.has(key)) continue;
+      // The MCP endpoint never reads a session: without a token it is 401 (mcp-server).
+      if (TOKEN_ONLY.has(key)) {
+        const r = await app.req(path, {
+          method,
+          cookie,
+          ...(method === "GET" ? {} : { json: {} }),
+        });
+        expect({ key, status: r.status }).toEqual({ key, status: 401 });
+        continue;
+      }
       const url = path.replace(/:\w+/g, () => crypto.randomUUID());
       const r = await app.req(url, { method, cookie, ...(method === "GET" ? {} : { json: {} }) });
       expect({ key, status: r.status, code: (await readJson(r)).error?.code }).toEqual({

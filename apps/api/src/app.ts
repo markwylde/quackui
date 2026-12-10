@@ -19,6 +19,8 @@ import { embedRoutes } from "./embed/routes.ts";
 import { exportRoutes } from "./export/routes.ts";
 import { healthRoutes } from "./health.ts";
 import { type AppDeps, errorResponse, errors, makeHandler, type RouteHandler } from "./http.ts";
+import type { RouteTable } from "./mcp/dispatch.ts";
+import { mcpRoutes } from "./mcp/routes.ts";
 import { HTTP_METHODS, httpDuration, httpInFlight, httpRequests } from "./metrics.ts";
 import { metricsRoutes } from "./metrics-routes.ts";
 import { modelRoutes } from "./models/routes.ts";
@@ -44,6 +46,8 @@ export function createRoutes(input: AppDeps) {
       new AskService(input.sql, createProvider(input.config?.ai ?? null), input.queries),
   };
   const handler = makeHandler(deps, sessionResolver, tokenResolver);
+  // The routes as built, before metrics wrap them: MCP tools call these, counted once as /api/mcp.
+  let plain: RouteTable = {};
   const routes = {
     ...healthRoutes(handler),
     ...authRoutes(handler),
@@ -71,8 +75,10 @@ export function createRoutes(input: AppDeps) {
     ...auditRoutes(handler),
     ...usageRoutes(handler),
     ...queryMonitorRoutes(handler),
+    ...mcpRoutes(handler, () => plain),
   };
   applyTokenScopes(routes);
+  plain = Object.fromEntries(Object.entries(routes).map(([path, m]) => [path, { ...m }]));
   instrumentRoutes(routes);
   return {
     ...routes,

@@ -392,6 +392,42 @@ curl -H "Authorization: Bearer $QUACKUI_TOKEN" https://bi.example.com/api/report
 - Only a hash is stored. An `Authorization` header without a QuackUI token (as some reverse proxies
   add) is ignored.
 
+## MCP server
+
+AI clients that speak the [Model Context Protocol](https://modelcontextprotocol.io) connect to
+`https://bi.example.com/api/mcp` (Streamable HTTP, no sessions) with an API token:
+
+```sh
+claude mcp add --transport http quackui https://bi.example.com/api/mcp \
+  --header "Authorization: Bearer $QUACKUI_TOKEN"
+```
+
+Clients that only launch local servers can go through `mcp-remote`:
+
+```json
+{
+  "mcpServers": {
+    "quackui": {
+      "command": "npx",
+      "args": ["mcp-remote", "https://bi.example.com/api/mcp", "--header", "Authorization:${AUTH}"],
+      "env": { "AUTH": "Bearer quackui_pat_…" }
+    }
+  }
+}
+```
+
+| Tool                            | Does                                             | Scope          |
+| ------------------------------- | ------------------------------------------------ | -------------- |
+| `list_models`, `describe_model` | Models you can query, and the fields you can use | `models:read`  |
+| `query_model`                   | Query a model (at most 500 rows come back)       | `data:read`    |
+| `list_reports`, `get_report`    | Reports you can view, with search                | `reports:read` |
+| `run_report`                    | Start a run, with prompt answers                 | `runs:write`   |
+| `get_run`, `get_run_results`    | A run's status and results                       | `runs:read`    |
+
+- Each tool answers exactly as its REST endpoint does for the same token: the owner's role, grants,
+  row security and column security apply, and a token only sees the tools its scopes allow.
+- The endpoint takes tokens only; a browser session can't use it.
+
 ## Share links
 
 A report can be shown, read-only and for a limited time, to people without an account. This is off
