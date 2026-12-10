@@ -16,6 +16,9 @@ import {
   DEFINITIONS_FORMAT,
   type DefinitionsBundle,
   type ExportDefinitionsRequest,
+  MAX_BUNDLE_BYTES,
+  MAX_BUNDLE_MODELS,
+  MAX_BUNDLE_REPORTS,
   ReportDefinitionReadSchema,
   type ReportRef,
   type SourceKind,
@@ -178,8 +181,22 @@ export async function exportDefinitions(
           compareNames(a.name, b.name),
       ),
   };
+  // Never hand out a file import would refuse.
+  if (bundle.models.length > MAX_BUNDLE_MODELS)
+    throw errors.badRequest(
+      `A definitions file holds at most ${MAX_BUNDLE_MODELS} models; this would have ${bundle.models.length}. Choose fewer.`,
+    );
+  if (bundle.reports.length > MAX_BUNDLE_REPORTS)
+    throw errors.badRequest(
+      `A definitions file holds at most ${MAX_BUNDLE_REPORTS} reports; this would have ${bundle.reports.length}. Choose fewer.`,
+    );
+  const text = canonicalJson(bundle);
+  if (Buffer.byteLength(text) > MAX_BUNDLE_BYTES)
+    throw errors.badRequest(
+      `A definitions file is at most ${MAX_BUNDLE_BYTES / 1024 / 1024} MB; this would be larger. Choose fewer.`,
+    );
   return {
-    text: canonicalJson(bundle),
+    text,
     models: bundle.models.length,
     reports: bundle.reports.length,
   };

@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { DefinitionsBundle, ImportPlan, ModelDefinition } from "@quackui/shared";
+import {
+  type DefinitionsBundle,
+  type ImportPlan,
+  MAX_BUNDLE_MODELS,
+  type ModelDefinition,
+} from "@quackui/shared";
 import {
   createUser,
   reviewAll,
@@ -273,6 +278,25 @@ describe.skipIf(!hasDb)("definitions as code (models-reports-as-code)", () => {
       expect(b.sources[0]?.key).toBe("uploads:q3.duckdb");
       await app.sql`UPDATE sources SET location = 'data', name = 'retail.duckdb', relative_path = 'prod/retail.duckdb' WHERE id = ${copy.id}`;
       await app.sql`DELETE FROM models WHERE id = ${m.model.id}`;
+    });
+
+    test("never hands out a file import would refuse", async () => {
+      // Copies of Retail, past the model limit.
+      await app.sql`
+        INSERT INTO models (id, name, current_version)
+        SELECT gen_random_uuid(), 'Bulk ' || n, 1 FROM generate_series(1, ${MAX_BUNDLE_MODELS}) n`;
+      try {
+        await app.sql`
+          INSERT INTO model_versions (model_id, version, definition)
+          SELECT m.id, 1, v.definition FROM models m, model_versions v
+          WHERE m.name LIKE 'Bulk %' AND v.model_id = ${modelId}
+            AND v.version = (SELECT current_version FROM models WHERE id = ${modelId})`;
+        const r = await post("/api/definitions/export", { all: true });
+        expect(r.status).toBe(400);
+        expect((await readJson(r)).error.message).toContain(`at most ${MAX_BUNDLE_MODELS} models`);
+      } finally {
+        await app.sql`DELETE FROM models WHERE name LIKE 'Bulk %'`;
+      }
     });
 
     test("is recorded, and only for admins", async () => {
@@ -571,6 +595,57 @@ describe.skipIf(!hasDb)("definitions as code (models-reports-as-code)", () => {
       // Only the duplicate is reported, not the failed save against its twin.
       for (const item of plan.items.filter((i) => i.kind === "report"))
         expect(item.problems.map((p) => p.code)).toEqual(["duplicate_report"]);
+    });
+
+    test("uploads with the same name round-trip without a map", async () => {
+      const samples = await sourceByPath(app, "samples/retail.duckdb");
+      const copy = await sourceByPath(app, "prod/retail.duckdb");
+      const d = await readJson(
+        await post("/api/models/draft", { sources: [{ sourceId: copy.id }] }),
+      );
+      const m = await readJson(
+        await post("/api/models", {
+          name: "Warehouse",
+          sources: d.sources,
+          definition: reviewAll(d.definition),
+        }),
+      );
+      try {
+        for (const x of [samples, copy])
+          await app.sql`UPDATE sources SET location = 'uploads', name = 'q3.duckdb', relative_path = ${`${x.id}/q3.duckdb`} WHERE id = ${x.id}`;
+        const b = await exported({ models: [modelId, m.model.id] });
+        expect(b.sources.map((x) => x.key)).toEqual(["uploads:q3.duckdb", "uploads:q3.duckdb#2"]);
+        const plan = await preview({ bundle: JSON.stringify(b) });
+        expect(plan.problems).toEqual([]);
+        expect(plan.sources.map((x) => [x.key, x.sourceId])).toEqual([
+          ["uploads:q3.duckdb", samples.id],
+          ["uploads:q3.duckdb#2", copy.id],
+        ]);
+        expect(plan.items.every((i) => i.action === "unchanged")).toBe(true);
+      } finally {
+        await app.sql`UPDATE sources SET location = 'data', name = 'retail.duckdb', relative_path = 'samples/retail.duckdb' WHERE id = ${samples.id}`;
+        await app.sql`UPDATE sources SET location = 'data', name = 'retail.duckdb', relative_path = 'prod/retail.duckdb' WHERE id = ${copy.id}`;
+        await app.sql`DELETE FROM models WHERE id = ${m.model.id}`;
+      }
+    });
+
+    test("a drill-through into My reports is kept, though no file can name it", async () => {
+      const id = await createReport("To mine", team, {
+        blocks: [table("t", { drillThrough: { report: ids.private } })],
+      });
+      try {
+        const b = await exported({ reports: [id] });
+        expect(JSON.stringify(b)).not.toContain("drillThrough");
+        const plan = await preview({ bundle: JSON.stringify(b) });
+        expect(itemOf(plan, "To mine")?.action).toBe("unchanged");
+        (b.reports[0] as Bundle["reports"][number]).description = "Edited in Git";
+        expect((await apply({ bundle: JSON.stringify(b) })).status).toBe(200);
+        expect((await report(id)).definition.blocks[0].drillThrough).toEqual({
+          report: ids.private,
+        });
+      } finally {
+        await app.sql`DELETE FROM reports WHERE id = ${id}`;
+      }
     });
 
     test("a report kept as it is must still fit its model when the bundle changes the model", async () => {

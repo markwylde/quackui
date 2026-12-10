@@ -4,8 +4,10 @@
  */
 import {
   applyFolderMap,
+  assignSourceKeys,
   canonicalJson,
   compareFolderPaths,
+  compareNames,
   imagesOf,
   importReportDefinition,
   normaliseDefinition,
@@ -198,6 +200,43 @@ export async function runImport(
   return outcome as ImportOutcome;
 }
 
+/**
+ * A drill-through to a report no bundle can name (in someone's My reports, or gone) is left out of
+ * every export, so its absence from the bundle says nothing: the stored one is kept, by block id.
+ */
+function keepUnnamedDrillThroughs(def: unknown, stored: unknown, sharedIds: Set<string>) {
+  type Block = { id?: unknown; drillThrough?: { report?: unknown } };
+  const blocksOf = (d: unknown): Block[] => {
+    const b = (d as { blocks?: unknown } | null)?.blocks;
+    return Array.isArray(b) ? (b as Block[]) : [];
+  };
+  const before = new Map(blocksOf(stored).map((b) => [b.id, b]));
+  for (const block of blocksOf(def)) {
+    if (block.drillThrough) continue;
+    const kept = before.get(block.id)?.drillThrough;
+    if (kept && typeof kept.report === "string" && !sharedIds.has(kept.report))
+      block.drillThrough = kept;
+  }
+}
+
+/** Source key → source id, as `exportDefinitions` would key the models here (D2). */
+async function keysAsExported(tx: SQL, sources: SourceRow[]): Promise<Map<string, string>> {
+  const rows: { model: string; alias: string; source_id: string }[] = await tx`
+    SELECT m.name::text AS model, v.alias, v.source_id FROM models m
+    JOIN model_version_sources v ON v.model_id = m.id AND v.version = m.current_version`;
+  rows.sort((a, b) => compareNames(a.model, b.model) || compareNames(a.alias, b.alias));
+  const byId = new Map(sources.map((x) => [x.id, x]));
+  const keys = assignSourceKeys(
+    rows.flatMap((r) => {
+      const x = byId.get(r.source_id);
+      return x
+        ? [{ id: x.id, kind: x.location, path: sourceKeyName(x.location, x.relative_path, x.name) }]
+        : [];
+    }),
+  );
+  return new Map([...keys].map(([id, key]) => [key, id]));
+}
+
 const planChanged = () =>
   new HttpError(
     409,
@@ -220,6 +259,8 @@ async function execute(
     SELECT id, location::text AS location, relative_path, name, status::text AS status, fingerprint
     FROM sources`;
   const sourceById = new Map(sourceRows.map((s) => [s.id, s]));
+  // Same-named sources are told apart by the keys an export here would give them (#2, #3…).
+  const exportKeys = await keysAsExported(tx, sourceRows);
   const planSources: PlanSource[] = bundle.sources.map((s) => {
     const mapped = sourceMap[s.key]?.toLowerCase();
     let row: SourceRow | undefined;
@@ -240,8 +281,9 @@ async function execute(
             ? r.name.toLowerCase() === s.path.toLowerCase()
             : sourceKeyName(r.location, r.relative_path, r.name) === s.path),
       );
-      if (same.length === 1) {
-        row = same[0];
+      const keyed = same.length > 1 ? sourceById.get(exportKeys.get(s.key) ?? "") : undefined;
+      if (same.length === 1 || keyed) {
+        row = keyed ?? same[0];
         matchedBy = "default";
       } else
         problems.push({
@@ -406,6 +448,7 @@ async function execute(
 
   // Definitions with references resolved (D3), and what changed (D7).
   const referencedReports = new Set<string>();
+  const sharedIds = new Set([...targetReportByKey.values()].map((r) => r.id));
   for (const [i, r] of bundle.reports.entries()) {
     const work = reportWork[i] as ReportWork;
     const imported = importReportDefinition(
@@ -428,6 +471,8 @@ async function execute(
       });
     for (const id of imported.emptyImages)
       work.item.warnings.push(`Image block ${id} is empty; upload its picture after importing`);
+    if (work.target)
+      keepUnnamedDrillThroughs(imported.definition, parseJson(work.target.definition), sharedIds);
     const parsed = ReportDefinitionSchema.safeParse(imported.definition);
     if (!parsed.success) {
       for (const issue of parsed.error.issues.slice(0, 10))

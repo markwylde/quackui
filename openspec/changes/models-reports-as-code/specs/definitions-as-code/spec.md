@@ -85,6 +85,10 @@ A drill-through to another report SHALL be exported as that report's folder path
 - **WHEN** a report drills through to a deleted report
 - **THEN** the exported block has no drill-through
 
+#### Scenario: Unnamed target kept on import
+- **WHEN** a bundle updates an existing report whose block drills through to a report in My reports or to a deleted report, and the bundled block has no drill-through
+- **THEN** the stored drill-through is kept, and a round trip shows the report as unchanged
+
 ### Requirement: Admin only
 Export, preview and import SHALL be for admins. API tokens SHALL be accepted: export and preview with `admin:read`, import with `admin:write`.
 
@@ -101,11 +105,15 @@ Export, preview and import SHALL be for admins. API tokens SHALL be accepted: ex
 - **THEN** all three succeed
 
 ### Requirement: Bundle limits
-A bundle SHALL hold at most 200 models and 2,000 reports and be at most 16 MB of text. A larger bundle SHALL be refused before anything is checked.
+A bundle SHALL hold at most 200 models and 2,000 reports and be at most 16 MB of text. A larger bundle SHALL be refused before anything is checked. An export that would exceed a limit SHALL be refused with the limit, rather than written.
 
 #### Scenario: Too many reports
 - **WHEN** a bundle with 2,001 reports is previewed
 - **THEN** it answers 400 saying the limit
+
+#### Scenario: Export too large
+- **WHEN** an admin exports everything from an environment with 201 models
+- **THEN** it answers 400 saying the limit, and no file is returned
 
 ### Requirement: Preview an import
 Previewing an import SHALL parse and check the bundle against the target and change nothing. It SHALL return a plan listing every model and report with its target name or path and an action of `create`, `update` or `unchanged`, the folders to create, each source key's binding, the problems that would stop the import, warnings, and a plan id.
@@ -154,7 +162,7 @@ Preview and import SHALL check each model and report with the same rules as savi
 - **THEN** the report has a problem saying its model has problems
 
 ### Requirement: Source mapping
-An import SHALL bind every source key in the bundle to a source in the target. A source map in the request SHALL bind a key to a target source id. A key without an entry SHALL bind to the target source of the same kind with the same data path, the same Postgres name ignoring case, or the only upload with that file name. A key bound to nothing, to an unknown source or to a source that isn't ready SHALL be a problem.
+An import SHALL bind every source key in the bundle to a source in the target. A source map in the request SHALL bind a key to a target source id. A key without an entry SHALL bind to the target source of the same kind with the same data path, the same Postgres name ignoring case, or the only upload with that file name. When several target sources share that kind and name, a key without an entry SHALL bind to the source an export from the target would give that key (`#2`, `#3` in the order of the models' names). A key bound to nothing, to an unknown source or to a source that isn't ready SHALL be a problem.
 
 #### Scenario: Default match
 - **WHEN** a bundle uses `data:sales.duckdb` and the target has a ready data source at `sales.duckdb`
@@ -163,6 +171,10 @@ An import SHALL bind every source key in the bundle to a source in the target. A
 #### Scenario: Mapped to another source
 - **WHEN** the source map binds `postgres:warehouse` to the target's Postgres source "warehouse-prod"
 - **THEN** the model's alias is bound to "warehouse-prod"
+
+#### Scenario: Same-named uploads round-trip
+- **WHEN** a bundle exported from the target has `uploads:q3.csv` and `uploads:q3.csv#2` and is previewed back without a source map
+- **THEN** each key binds to the upload it was exported from
 
 #### Scenario: Unbound source
 - **WHEN** a key has no map entry and no single matching source in the target
