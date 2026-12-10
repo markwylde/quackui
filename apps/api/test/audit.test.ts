@@ -180,6 +180,10 @@ const RECORDED = [
   "DELETE /api/embed/apps/:id",
   "POST /api/embed/apps/:id/rotate",
   "POST /api/queries/:id/cancel",
+  "POST /api/models/:id/aggregates",
+  "PUT /api/models/:id/aggregates/:aid",
+  "DELETE /api/models/:id/aggregates/:aid",
+  "POST /api/models/:id/aggregates/:aid/refresh",
 ];
 
 /** Those that don't, and why. */

@@ -181,6 +181,37 @@ Column security adds a database migration. Rolling QuackUI back to a version wit
 every column to everyone who can use a model over it: before any rollback, remove model use from
 restricted groups, and back up Postgres before upgrading.
 
+## Aggregates
+
+Large fact tables can be summarised ahead of time. Open a model and choose **Aggregates** on the
+ribbon (admins only). Each aggregate keeps one fact table's measures at a **grain** of dimensions the
+table's joins reach, for example net amount and quantity by month, store and category. Queries read
+an aggregate automatically when it gives exactly the result the base rows would. Otherwise they
+read the base rows as before.
+
+- **When it's used.** A query reads an aggregate when everything it groups, filters, folds or
+  partitions by is in the grain (or fewer), and every measure is kept. Sums, counts, minimums,
+  maximums and averages roll up exactly, so an average is never an average of averages. A distinct
+  count is used only at the aggregate's exact grain. Semi-additive measures need their date
+  dimension in the grain. When several fit, the smallest is used. Results list the aggregates they
+  read, and SQL preview shows the read.
+- **Security.** Row rules apply to an aggregate only when their dimensions are in its grain;
+  otherwise the query reads base rows. Masked and hidden columns behave as with base rows.
+- **Freshness.** An aggregate is used only while its definition, the model parts it reads and every
+  source file it read (data, write-ahead log, schema and CSV settings) match its build. After a
+  source scan, or when a query skips it, a stale aggregate with **auto refresh** on is rebuilt in the
+  background. A failed build isn't retried until the data or definition changes, but an admin can
+  always **Refresh** it.
+- **Builds.** Each build writes a new DuckDB file under `/aggregates` (the `aggregates` volume). A
+  build fails if it has more than `QUACKUI_AGGREGATE_MAX_ROWS` rows (default 5,000,000) or takes longer than
+  `QUACKUI_AGGREGATE_TIMEOUT_S` seconds (default 600). The dialog shows each aggregate's status, its
+  rows against the fact's rows, its size, when it was built, and how often queries used it. Old files
+  are removed once no query, batch or run can still be reading them.
+- **Not covered:** Postgres sources, calculated dimensions in the grain, and detail (row-level)
+  queries.
+
+`QUACKUI_AGGREGATES_DIR` moves the build files (default `/aggregates`).
+
 ## Conditional formatting
 
 Select a table column or a crosstab value and open **Conditional formatting** in Properties.

@@ -7,10 +7,20 @@ import type {
   ResolvedPeriod,
   RowFilter,
 } from "@quackui/shared";
+import { type AggregateCandidate, chooseAggregates } from "./aggregates.ts";
 import { type PeriodClock, plan, type Refusal } from "./plan.ts";
 import { type NormalisedSpec, normalise } from "./spec.ts";
 import { type Compiled, ExprTooLarge, render } from "./sql.ts";
 
+export {
+  AGGREGATE_FORMAT,
+  type AggregateCandidate,
+  type AggregateLayout,
+  aggregateAliases,
+  aggregateSignatureInput,
+  buildAggregateSql,
+  validateAggregate,
+} from "./aggregates.ts";
 export {
   canonicalColumnAccess,
   dependentCalculations,
@@ -43,14 +53,21 @@ export {
 export { type Compiled, type CompiledColumn, ident, render } from "./sql.ts";
 
 /** Bump when generated SQL or result semantics change, so cached results are not reused. */
-export const ENGINE_VERSION = 8;
+export const ENGINE_VERSION = 9;
 
 export function compile(
   def: ModelDefinition,
   catalogs: SourceCatalogs,
   spec: QuerySpec,
   /** `rowFilter` and `columns` are required: there is no compile path without them (D3). */
-  opts: { maxRows: number; asOf?: Date; rowFilter: RowFilter; columns: ColumnAccess },
+  opts: {
+    maxRows: number;
+    asOf?: Date;
+    rowFilter: RowFilter;
+    columns: ColumnAccess;
+    /** Fresh aggregate builds passes may read instead of base rows (pre-aggregated-tables). */
+    aggregates?: AggregateCandidate[];
+  },
 ):
   | { compiled: Compiled; spec: NormalisedSpec; resolvedPeriods: ResolvedPeriod[] }
   | { problems: Problem[] }
@@ -59,6 +76,7 @@ export function compile(
   const clock: PeriodClock = { asOf: opts.asOf ?? new Date(), timeZone: spec.timeZone };
   const planned = plan(def, catalogs, normalised, clock, opts.rowFilter, opts.columns);
   if (!("plan" in planned)) return planned;
+  chooseAggregates(planned.plan, opts.aggregates ?? []);
   // The canonical spec has periods replaced by dates: it feeds both the SQL and the cache key.
   let compiled: Compiled;
   try {

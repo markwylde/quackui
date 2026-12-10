@@ -51,6 +51,7 @@ async function main() {
   const ended = await purgeEndedSessions(sql, sessionPolicy(config));
   if (ended) log.info("ended sessions the sign-in settings no longer allow", { ended });
   mkdirSync(config.uploadsDir, { recursive: true });
+  mkdirSync(config.query.aggregates.dir, { recursive: true });
   const swept = sweepIncoming(config.uploadsDir);
   if (swept) log.info("removed abandoned uploads", { swept });
   // Workers read the directory from the environment; keep them on the configured one.

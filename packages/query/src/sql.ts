@@ -1,5 +1,5 @@
 /** Render a plan to DuckDB SQL. Identifiers are quoted; every value is a parameter. */
-import { kindOfType } from "@quackui/catalog/validate";
+import { isIntegerType, kindOfType } from "@quackui/catalog/validate";
 import { type Expr, MAX_DATE_ADD } from "@quackui/formula";
 import {
   columnKey,
@@ -10,6 +10,7 @@ import {
   refKey,
   type ValueFormat,
 } from "@quackui/shared";
+import { type AggregateCandidate, baseMeasureId } from "./aggregates.ts";
 import { exactFilterSql } from "./exact.ts";
 import type { Pass, Plan } from "./plan.ts";
 import {
@@ -54,6 +55,8 @@ export type Compiled = {
    * values the row's "Other" combines, or empty when the row isn't "Other" for that field.
    */
   folds?: { field: string }[];
+  /** Ids of the aggregates the SQL reads, attached as `_agg0`, `_agg1`, ... in this order. */
+  aggregates: string[];
 };
 
 const isTimestamp = (type: string | null) => !!type && /^(TIMESTAMP|DATETIME)/i.test(type.trim());
@@ -432,11 +435,81 @@ function aggregate(m: QMeasure, arg: string): string {
  */
 type PassFold = { dims: Map<number, number>; partition: number | null; semiJoin: boolean };
 
-function renderPass(plan: Plan, pass: Pass, p: Params, fold?: PassFold): string {
+/**
+ * The aggregate a pass reads, if any: never in a folded re-render of a distinct count, whose
+ * "Other" rows merge aggregate groups (pre-aggregated-tables D5).
+ */
+function passAggregate(pass: Pass, fold?: PassFold): AggregateCandidate | undefined {
+  if (!pass.aggregate) return undefined;
+  if (fold && pass.measures.some(({ measure }) => measure.aggregation === "count_distinct"))
+    return undefined;
+  return pass.aggregate;
+}
+
+/** SQL type a rolled-up sum is computed in: exact for integers and decimals (D2). */
+function exactSumType(type: string): string | null {
+  if (isIntegerType(type)) return "DECIMAL(38,0)";
+  const dec = /^DECIMAL\(\s*\d+\s*,\s*(\d+)\s*\)$/i.exec(type.trim());
+  return dec ? `DECIMAL(38,${dec[1]})` : null;
+}
+
+/** A pass measure rolled up from an aggregate's parts, with an optional FILTER clause (D5). */
+function rollup(plan: Plan, agg: AggregateCandidate, measure: QMeasure, filter = ""): string {
+  const base = baseMeasureId(
+    measure,
+    plan.resolved.lookup.measures,
+    plan.resolved.dimensionMeasureIds,
+  ) as string;
+  const parts = agg.layout.measures[base]?.parts ?? {};
+  const part = (k: keyof typeof parts) => ident(parts[k] as string);
+  const typeOf = (k: keyof typeof parts) => agg.layout.types[parts[k] as string] ?? "DOUBLE";
+  switch (measure.aggregation) {
+    case "sum": {
+      const t = typeOf("s");
+      const exact = exactSumType(t);
+      return exact
+        ? `CAST(sum(CAST(${part("s")} AS ${exact}))${filter} AS ${t})`
+        : `CAST(sum(${part("s")})${filter} AS ${t})`;
+    }
+    case "count":
+      return `CAST(coalesce(sum(${part("n")})${filter}, 0) AS BIGINT)`;
+    case "avg":
+      return `CAST(sum(${part("s")})${filter} AS DOUBLE) / nullif(sum(${part("n")})${filter}, 0)`;
+    case "min":
+      return `min(${part("x")})${filter}`;
+    case "max":
+      return `max(${part("y")})${filter}`;
+    case "count_distinct":
+      return `any_value(${part("d")})${filter}`;
+  }
+}
+
+function renderPass(
+  plan: Plan,
+  pass: Pass,
+  p: Params,
+  fold?: PassFold,
+  /** Aggregate ids read so far, in alias order (`_agg<k>`). */
+  used: string[] = [],
+): string {
+  const agg = passAggregate(pass, fold);
+  let aggAlias = "";
+  if (agg) {
+    let k = used.indexOf(agg.id);
+    if (k < 0) k = used.push(agg.id) - 1;
+    aggAlias = `_agg${k}`;
+  }
+  const grainCol = (r: Dimension["table"], c: string) => {
+    const key = refKey(r);
+    const g = agg?.layout.grain.find((x) => refKey(x.table) === key && x.column === c);
+    if (!g) throw new Error(`${key}.${c} isn't in the aggregate's grain`);
+    return `t0.${ident(g.name)}`;
+  };
   const alias = new Map(pass.tableKeys.map((k, i) => [k, `t${i}`]));
   const table = (r: { alias: string; schema: string; table: string }) =>
     `${ident(r.alias)}.${ident(r.schema)}.${ident(r.table)}`;
-  const col = (r: Dimension["table"], c: string) => `${alias.get(refKey(r))}.${ident(c)}`;
+  const col = (r: Dimension["table"], c: string) =>
+    agg ? grainCol(r, c) : `${alias.get(refKey(r))}.${ident(c)}`;
   const physical = (d: Dimension) => {
     const raw = col(d.table, d.column);
     const type = columnType(plan.catalogs, d.table, d.column);
@@ -461,8 +534,8 @@ function renderPass(plan: Plan, pass: Pass, p: Params, fold?: PassFold): string 
     );
   const dimExpr = (d: QDim) =>
     d.masked ? maskedSql(d.kind) : d.expr ? rowExpr(d.expr, d.kind) : physical(d);
-  const from = [`FROM ${table(pass.root)} t0`];
-  for (const j of pass.joins) {
+  const from = [agg ? `FROM ${ident(aggAlias)}.main.agg t0` : `FROM ${table(pass.root)} t0`];
+  for (const j of agg ? [] : pass.joins) {
     const on = j.from.columns
       .map((c, i) => `${col(j.from.table, c)} = ${col(j.to.table, j.to.columns[i] as string)}`)
       .join(" AND ");
@@ -551,16 +624,32 @@ function renderPass(plan: Plan, pass: Pass, p: Params, fold?: PassFold): string 
   if (!pass.latestOver) {
     const aggs = pass.measures.map(
       ({ index, measure }) =>
-        `${measure.masked ? `max(${maskedSql(passKind(measure, plan.catalogs))})` : aggregate(measure, argOf(measure))} AS m${index}`,
+        `${measure.masked ? `max(${maskedSql(passKind(measure, plan.catalogs))})` : agg ? rollup(plan, agg, measure) : aggregate(measure, argOf(measure))} AS m${index}`,
     );
     return `SELECT ${[...dims, ...aggs].join(", ")}\n  ${from.join("\n  ")}${whereSql}${groupBy}`;
   }
 
   // Latest period: keep rows at the latest known `over` value within each group.
   const partition = [...plan.resolved.dims.map((_, i) => `d${i}`), ...flagNames].join(", ");
-  const args = pass.measures
-    .filter(({ measure }) => measure.column || measure.expr)
-    .map(({ index, measure }) => `${argOf(measure)} AS a${index}`);
+  const args = agg
+    ? []
+    : pass.measures
+        .filter(({ measure }) => measure.column || measure.expr)
+        .map(({ index, measure }) => `${argOf(measure)} AS a${index}`);
+  if (agg) {
+    // Aggregate parts keep their own names; the latest date is chosen among aggregate rows.
+    const names = new Set<string>();
+    for (const { measure } of pass.measures) {
+      if (measure.masked) continue;
+      const base = baseMeasureId(
+        measure,
+        plan.resolved.lookup.measures,
+        plan.resolved.dimensionMeasureIds,
+      ) as string;
+      for (const n of Object.values(agg.layout.measures[base]?.parts ?? {})) names.add(n as string);
+    }
+    for (const n of names) args.push(`t0.${ident(n)} AS ${ident(n)}`);
+  }
   const over = col(pass.latestOver.table, pass.latestOver.column);
   const inner = [
     `SELECT ${[...dims, ...args, `${over} AS o`].join(", ")}`,
@@ -569,8 +658,14 @@ function renderPass(plan: Plan, pass: Pass, p: Params, fold?: PassFold): string 
   const keep = "o IS NOT NULL AND o = lo";
   const outerDims = [...plan.resolved.dims.map((_, i) => `d${i}`), ...flagNames];
   const aggs = pass.measures.map(({ index, measure }) => {
-    const agg = aggregate(measure, measure.column || measure.expr ? `a${index}` : "*");
-    return `CASE WHEN count(*) FILTER (WHERE ${keep}) > 0 THEN ${agg} FILTER (WHERE ${keep}) END AS m${index}`;
+    if (agg) {
+      const value = measure.masked
+        ? `max(${maskedSql(passKind(measure, plan.catalogs))})`
+        : rollup(plan, agg, measure, ` FILTER (WHERE ${keep})`);
+      return `CASE WHEN count(*) FILTER (WHERE ${keep}) > 0 THEN ${value} END AS m${index}`;
+    }
+    const value = aggregate(measure, measure.column || measure.expr ? `a${index}` : "*");
+    return `CASE WHEN count(*) FILTER (WHERE ${keep}) > 0 THEN ${value} FILTER (WHERE ${keep}) END AS m${index}`;
   });
   const windowed = `SELECT *, max(o) OVER (${partition ? `PARTITION BY ${partition}` : ""}) AS lo FROM (\n  ${inner.replaceAll("\n", "\n  ")}\n  ) s`;
   return `SELECT ${[...outerDims, ...aggs].join(", ")}\n  FROM (${windowed}) w${outerDims.length ? `\n  GROUP BY ${outerDims.join(", ")}` : ""}`;
@@ -778,7 +873,10 @@ const indent = (lines: string[], by: string) =>
 export function render(plan: Plan): Compiled {
   const p = new Params();
   const { dims, measures } = plan.resolved;
-  const ctes = plan.passes.map((pass, i) => `p${i} AS (\n  ${renderPass(plan, pass, p)}\n)`);
+  const used: string[] = [];
+  const ctes = plan.passes.map(
+    (pass, i) => `p${i} AS (\n  ${renderPass(plan, pass, p, undefined, used)}\n)`,
+  );
   const { rows, order, outputCount, partCol, fieldIndex } = assemble(plan, p, ctes, "p", []);
   const { partition, partitionLimit } = plan.spec;
   const folds = plan.spec.folds ?? [];
@@ -811,7 +909,7 @@ export function render(plan: Plan): Compiled {
       semiJoin: plan.resolved.measureFilters.length > 0,
     };
     plan.passes.forEach((pass, i) => {
-      ctes.push(`f${i} AS (\n  ${renderPass(plan, pass, p, fold)}\n)`);
+      ctes.push(`f${i} AS (\n  ${renderPass(plan, pass, p, fold, used)}\n)`);
     });
     const flags = folds.map((_, k) => `o${k}`);
     const folded = assemble(plan, p, ctes, "f", flags);
@@ -897,6 +995,7 @@ export function render(plan: Plan): Compiled {
     shownSql: p.shownSql(sql),
     columns,
     limit: plan.spec.limit,
+    aggregates: used,
     ...(folds.length ? { folds: folds.map((f) => ({ field: f.field })) } : {}),
     ...(partition === undefined
       ? {}

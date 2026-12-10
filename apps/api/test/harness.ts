@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SQL } from "bun";
 import { createRoutes, notFound } from "../src/app.ts";
 import { type AskProvider, createProvider } from "../src/ask/provider.ts";
@@ -112,7 +115,12 @@ export async function startApp(
   const base = `http://127.0.0.1:${server.port}`;
   const ssoEnv =
     env.QUACKUI_OIDC_ISSUER && !env.QUACKUI_PUBLIC_URL ? { QUACKUI_PUBLIC_URL: base } : {};
-  const config = loadConfig({ DATABASE_URL: db.url, ...ssoEnv, ...env });
+  const config = loadConfig({
+    DATABASE_URL: db.url,
+    QUACKUI_AGGREGATES_DIR: mkdtempSync(join(tmpdir(), "quackui-aggregates-")),
+    ...ssoEnv,
+    ...env,
+  });
   const oidc = config.oidc ? new OidcService(config.oidc, opts.oidcFetch) : null;
   await migrate(db.sql);
   await ensureBootstrapAdmin(db.sql, config);

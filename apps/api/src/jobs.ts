@@ -1,5 +1,10 @@
 import type { SQL } from "bun";
 import { fromBunSql, PgBoss } from "pg-boss";
+import {
+  AGGREGATE_BUILD_QUEUE,
+  AGGREGATE_PURGE_QUEUE,
+  AGGREGATE_RECONCILE_QUEUE,
+} from "./aggregates/service.ts";
 import { purgeAudit } from "./audit/routes.ts";
 import {
   PASSWORD_RESET_QUEUE,
@@ -75,6 +80,12 @@ export async function startJobs(
   await boss.createQueue(SCAN_QUEUE, { policy: "stately" });
   await boss.work(SCAN_QUEUE, async () => {
     await sources.run();
+    // Sources may have changed: rebuild stale aggregates that refresh themselves.
+    const n = await queries.aggregates.refreshStale().catch((err) => {
+      log.warn("could not refresh stale aggregates", { err: String(err) });
+      return 0;
+    });
+    if (n) log.info("aggregate builds requested after a scan", { n });
   });
   await boss.schedule(SCAN_QUEUE, "*/10 * * * *");
   await boss.createQueue(CACHE_PURGE_QUEUE, { policy: "stately" });
@@ -97,6 +108,33 @@ export async function startJobs(
     if (n) log.info("old query records purged", { n });
   });
   await boss.schedule(QUERY_LOG_PURGE_QUEUE, "37 * * * *");
+
+  // Aggregate tables: one build at a time per instance, cleanup and recovery.
+  const aggregates = queries.aggregates;
+  aggregates.boss = boss;
+  await boss.createQueue(AGGREGATE_BUILD_QUEUE, { retryLimit: 0 });
+  await boss.work<{ buildId: string }>(
+    AGGREGATE_BUILD_QUEUE,
+    { localConcurrency: 1 },
+    async ([job]) => {
+      if (job) await aggregates.processBuild(job.data.buildId);
+    },
+  );
+  await boss.createQueue(AGGREGATE_PURGE_QUEUE, { policy: "stately" });
+  await boss.work(AGGREGATE_PURGE_QUEUE, async () => {
+    const out = await aggregates.purge();
+    if (out.files || out.folders) log.info("old aggregate files purged", out);
+  });
+  await boss.schedule(AGGREGATE_PURGE_QUEUE, "*/15 * * * *");
+  await boss.createQueue(AGGREGATE_RECONCILE_QUEUE, { policy: "stately" });
+  await boss.work(AGGREGATE_RECONCILE_QUEUE, async () => {
+    const out = await aggregates.reconcile();
+    if (out.interrupted || out.resent) log.warn("aggregate builds reconciled", out);
+  });
+  await boss.schedule(AGGREGATE_RECONCILE_QUEUE, "* * * * *");
+  await aggregates
+    .reconcile()
+    .catch((err) => log.warn("could not reconcile aggregate builds", { err: String(err) }));
 
   await boss.createQueue(IMAGES_PURGE_QUEUE, { policy: "stately" });
   await boss.work(IMAGES_PURGE_QUEUE, async () => {

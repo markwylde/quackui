@@ -54,6 +54,7 @@ describe("token routes table", () => {
     );
     expect(refusing.sort()).toEqual([
       "DELETE /api/embed/apps/:id",
+      "DELETE /api/models/:id/aggregates/:aid",
       "DELETE /api/share-links/:id",
       "DELETE /api/tokens/:id",
       "DELETE /api/users/:id",
@@ -61,6 +62,8 @@ describe("token routes table", () => {
       "GET /api/audit",
       "GET /api/audit/settings",
       "GET /api/embed/apps",
+      "GET /api/models/:id/aggregates",
+      "GET /api/models/:id/aggregates/:aid",
       "GET /api/queries/active",
       "GET /api/queries/failing",
       "GET /api/queries/models",
@@ -83,6 +86,8 @@ describe("token routes table", () => {
       "POST /api/auth/password",
       "POST /api/embed/apps",
       "POST /api/embed/apps/:id/rotate",
+      "POST /api/models/:id/aggregates",
+      "POST /api/models/:id/aggregates/:aid/refresh",
       "POST /api/queries/:id/cancel",
       "POST /api/reports/:id/share-links",
       "POST /api/reports/:id/views",
@@ -91,6 +96,7 @@ describe("token routes table", () => {
       "POST /api/users/:id/password",
       "PUT /api/audit/settings",
       "PUT /api/destinations/:id/account-email",
+      "PUT /api/models/:id/aggregates/:aid",
       "PUT /api/share-settings",
     ]);
   });

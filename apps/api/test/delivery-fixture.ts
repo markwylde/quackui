@@ -153,7 +153,7 @@ export async function startDeliveryApp(
   }
   const real = app.queries;
   const runner: QueryRunner = {
-    load: (as, modelId) => real.load(as, modelId),
+    loadPinned: (as, modelId) => real.loadPinned(as, modelId),
     prepare: (loaded: Loaded, spec, asOf) => {
       const p = real.prepare(loaded, spec, asOf);
       return {

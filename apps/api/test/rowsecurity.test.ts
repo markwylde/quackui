@@ -905,8 +905,8 @@ describe.skipIf(!hasDb)("row-level security", () => {
     test("the filter is evaluated when execution starts and kept for the whole run", async () => {
       // Change the rule right after the run loaded its filter: its queries keep the old one.
       const runner: QueryRunner = {
-        load: async (as, m) => {
-          const loaded = await app.queries.load(as, m);
+        loadPinned: async (as, m) => {
+          const loaded = await app.queries.loadPinned(as, m);
           await setRule(ukGroup, { conditions: [{ dimension: country, values: [US] }] });
           return loaded;
         },

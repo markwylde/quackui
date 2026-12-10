@@ -20,6 +20,7 @@ export const ATTRIBUTES_KEY = ["attributes"] as const;
 export const userAttributesKey = (id: string) => ["users", id, "attributes"] as const;
 export const modelGrantsKey = (id: string) => ["model", id, "grants"] as const;
 export const rowSecurityKey = (id: string) => ["model", id, "row-security"] as const;
+export const aggregatesKey = (id: string) => ["model", id, "aggregates"] as const;
 /** Every open preview of a user's row access, which their attribute values decide. */
 export const rowPreviews = {
   predicate: (q: { queryKey: readonly unknown[] }) =>

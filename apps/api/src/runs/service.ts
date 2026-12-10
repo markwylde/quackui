@@ -49,8 +49,11 @@ export type Boss = Pick<
 
 /** What a run needs from the query service: one pinned model version, queries prepared on it. */
 export type QueryRunner = {
-  /** Loads the version and the row access of `as`, the user the run executes as. */
-  load(as: Actor, modelId: string): Promise<Loaded>;
+  /**
+   * Loads the version and the row access of `as`, the user the run executes as, and the
+   * aggregates every query of the run may read.
+   */
+  loadPinned(as: Actor, modelId: string): Promise<Loaded>;
   prepare(
     loaded: Loaded,
     spec: QuerySpec,
@@ -384,7 +387,7 @@ export class RunService {
       const as = await loadActor(this.sql, run.run_as);
       if (!as)
         return { status: "failed", code: "access_denied", error: "The run has no user to act as" };
-      loaded = await this.queries.load(as, run.model_id);
+      loaded = await this.queries.loadPinned(as, run.model_id);
     } catch (err) {
       const e = err instanceof HttpError ? err : null;
       return { status: "failed", code: e?.code ?? "internal", error: e?.message ?? String(err) };

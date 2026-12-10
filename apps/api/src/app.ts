@@ -2,6 +2,7 @@ import { attributeRoutes } from "./access/attributeroutes.ts";
 import { columnSecurityRoutes } from "./access/columnroutes.ts";
 import { accessRoutes } from "./access/routes.ts";
 import { rowSecurityRoutes } from "./access/rowroutes.ts";
+import { aggregateRoutes } from "./aggregates/routes.ts";
 import { createProvider } from "./ask/provider.ts";
 import { askRoutes } from "./ask/routes.ts";
 import { AskService } from "./ask/service.ts";
@@ -52,6 +53,7 @@ export function createRoutes(input: AppDeps) {
     ...sourceRoutes(handler),
     ...postgresSourceRoutes(handler),
     ...modelRoutes(handler),
+    ...aggregateRoutes(handler),
     ...queryRoutes(handler),
     ...askRoutes(handler, deps.ask as AskService),
     ...reportRoutes(handler),

@@ -30,6 +30,8 @@ x-quackui-env: &quackui-env
   QUACKUI_EXPORT_TIMEOUT_S: ${QUACKUI_EXPORT_TIMEOUT_S:-120}
   QUACKUI_EXPORT_MAX_MB: ${QUACKUI_EXPORT_MAX_MB:-50}
   QUACKUI_EXPORT_PDF_MAX_ROWS: ${QUACKUI_EXPORT_PDF_MAX_ROWS:-2000}
+  QUACKUI_AGGREGATE_MAX_ROWS: ${QUACKUI_AGGREGATE_MAX_ROWS:-5000000}
+  QUACKUI_AGGREGATE_TIMEOUT_S: ${QUACKUI_AGGREGATE_TIMEOUT_S:-600}
   QUACKUI_RENDERER_TOKEN: ${QUACKUI_RENDERER_TOKEN:-}
   QUACKUI_SECRET_KEY: ${QUACKUI_SECRET_KEY:-}
   # Where DuckDB's postgres extension was installed at build time (Postgres sources).
@@ -90,6 +92,7 @@ services:
     volumes:
       - ${QUACKUI_DATA_PATH:-./data}:/data
       - uploads:/uploads
+      - aggregates:/aggregates
       # The entrypoint writes the renderer token here (docker/api-entrypoint.sh).
       - renderer-token:/run/quackui-renderer
     networks: [default, renderer]
@@ -193,4 +196,5 @@ networks:
 volumes:
   pgdata:
   uploads:
+  aggregates:
   renderer-token:
