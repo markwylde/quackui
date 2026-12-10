@@ -33,4 +33,4 @@
 ## 5. Docs and checks
 
 - [x] 5.1 README: "MCP server" section — endpoint, token header, tools and their scopes, example client configuration
-- [ ] 5.2 `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` pass
+- [x] 5.2 `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` pass
