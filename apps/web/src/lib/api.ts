@@ -1,6 +1,8 @@
 import type { DeleteUserRequest } from "@quackui/shared";
 import {
   type AcknowledgeOverlap,
+  AggregateListSchema,
+  AggregateSchema,
   AttributeListResponseSchema,
   AttributeResponseSchema,
   type AuditFilter,
@@ -13,6 +15,7 @@ import {
   CLIENT_WRITE_FEATURES,
   ColumnPreviewResponseSchema,
   ColumnSecurityResponseSchema,
+  type CreateAggregateRequest,
   type CreateAttributeRequest,
   type CreateEmbedAppRequest,
   type CreateFolderRequest,
@@ -114,6 +117,7 @@ import {
   type TestPostgresConnectionRequest,
   TestPostgresConnectionResponseSchema,
   TokenListResponseSchema,
+  type UpdateAggregateRequest,
   type UpdateAttributeRequest,
   type UpdateEmbedAppRequest,
   type UpdateFolderRequest,
@@ -492,6 +496,20 @@ export const api = {
         body: { groupIds, ...(acknowledgeOverlap ? { acknowledgeOverlap } : {}) },
       })
     ).grants,
+  listAggregates: async (modelId: string) =>
+    (await request(`/api/models/${modelId}/aggregates`, AggregateListSchema)).aggregates,
+  createAggregate: (
+    modelId: string,
+    body: Omit<CreateAggregateRequest, "enabled" | "autoRefresh"> &
+      Partial<Pick<CreateAggregateRequest, "enabled" | "autoRefresh">>,
+  ) =>
+    request(`/api/models/${modelId}/aggregates`, AggregateSchema, { body }),
+  updateAggregate: (modelId: string, id: string, body: UpdateAggregateRequest) =>
+    request(`/api/models/${modelId}/aggregates/${id}`, AggregateSchema, { method: "PUT", body }),
+  deleteAggregate: (modelId: string, id: string) =>
+    request(`/api/models/${modelId}/aggregates/${id}`, null, { method: "DELETE" }),
+  refreshAggregate: (modelId: string, id: string) =>
+    request(`/api/models/${modelId}/aggregates/${id}/refresh`, AggregateSchema, { method: "POST" }),
   rowSecurity: (id: string) => request(`/api/models/${id}/row-security`, RowSecurityResponseSchema),
   setRowSecurity: (id: string, body: PutRowSecurityRequest) =>
     request(`/api/models/${id}/row-security`, RowSecurityResponseSchema, { method: "PUT", body }),

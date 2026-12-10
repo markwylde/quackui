@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Columns3,
   FilePlus2,
+  Layers,
   PanelLeft,
   PanelRight,
   Pencil,
@@ -15,6 +16,7 @@ import { useDocumentReady } from "@/browser/document-ready";
 import { ColumnSecurityDialog } from "@/components/access/ColumnSecurityDialog";
 import { ModelPermissionsDialog } from "@/components/access/dialogs";
 import { RowSecurityDialog } from "@/components/access/RowSecurityDialog";
+import { AggregatesDialog } from "@/components/model/AggregatesDialog";
 import { CalculationEditor } from "@/components/model/CalculationEditor";
 import { FieldTree } from "@/components/model/FieldTree";
 import { ColumnScopeNotice, RowScopeNotice } from "@/components/rows/notices";
@@ -110,6 +112,7 @@ function ModelReading({ mode }: { mode: ModeControl }) {
   const [viewing, setViewing] = useState<Calculation | null>(null);
   const [rowSecurity, setRowSecurity] = useState(false);
   const [columnSecurity, setColumnSecurity] = useState(false);
+  const [aggregates, setAggregates] = useState(false);
   if (!q.data) return null;
   const { model, version, changes, problems } = q.data;
   const def = version.definition;
@@ -164,6 +167,13 @@ function ModelReading({ mode }: { mode: ModeControl }) {
                     icon: Columns3,
                     run: () => setColumnSecurity(true),
                     keywords: "column level security protect mask hide fields groups",
+                  },
+                  {
+                    id: "model.aggregates",
+                    label: "Aggregates",
+                    icon: Layers,
+                    run: () => setAggregates(true),
+                    keywords: "pre-aggregated summary tables rollups speed performance cache",
                   },
                 ]
               : []),
@@ -321,6 +331,9 @@ function ModelReading({ mode }: { mode: ModeControl }) {
         )}
         {rowSecurity && (
           <RowSecurityDialog model={model} definition={def} onClose={() => setRowSecurity(false)} />
+        )}
+        {aggregates && (
+          <AggregatesDialog model={model} definition={def} onClose={() => setAggregates(false)} />
         )}
         {columnSecurity && (
           <ColumnSecurityDialog
