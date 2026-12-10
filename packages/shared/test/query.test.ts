@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   FilterSchema,
   PutColumnSecurityRequestSchema,
+  QueryResultSchema,
   QuerySpecSchema,
   ReportDefinitionSchema,
   RunQueryRequestSchema,
@@ -64,4 +65,46 @@ test("a filter takes an optional ignoreCase, as do report and block filters", ()
   expect(def.filters[0]?.ignoreCase).toBe(true);
   const [block] = def.blocks;
   expect(block && "filters" in block && block.filters[0]?.ignoreCase).toBe(true);
+});
+
+test("folds: one or two dimensions with a count from 1 to 1,000", () => {
+  const spec = (folds: unknown) =>
+    QuerySpecSchema.safeParse({ dimensions: ["a", "b", "c"], measures: ["m"], folds }).success;
+  expect(spec([{ field: "a", count: 5 }])).toBe(true);
+  expect(
+    spec([
+      { field: "a", count: 1000 },
+      { field: "b", count: 1 },
+    ]),
+  ).toBe(true);
+  expect(spec([])).toBe(false);
+  expect(spec([{ field: "a", count: 0 }])).toBe(false);
+  expect(spec([{ field: "a", count: 1001 }])).toBe(false);
+  expect(spec([{ field: "a", count: 1.5 }])).toBe(false);
+  expect(
+    spec([
+      { field: "a", count: 1 },
+      { field: "b", count: 1 },
+      { field: "c", count: 1 },
+    ]),
+  ).toBe(false);
+  expect(spec([{ field: "a", count: 2, extra: true }])).toBe(false);
+});
+
+test("results parse with and without fold metadata", () => {
+  const base = {
+    columns: [],
+    rows: [],
+    rowCount: 0,
+    truncated: false,
+    sql: "",
+    params: [],
+    durationMs: 0,
+    cached: false,
+    modelVersion: 1,
+    ranAt: "2026-01-01T00:00:00.000Z",
+  };
+  expect(QueryResultSchema.safeParse(base).success).toBe(true);
+  const folded = { ...base, folds: [{ field: "a", rows: [{ row: 3, values: 7 }] }] };
+  expect(QueryResultSchema.parse(folded).folds).toEqual(folded.folds);
 });

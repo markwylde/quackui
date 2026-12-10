@@ -189,7 +189,7 @@ describe("versioned report charts", () => {
     });
   });
 
-  test("a category chart applies explicit sorting and Max rows through one planner query", () => {
+  test("a category chart folds past Max categories through one planner query", () => {
     const def = report({
       blocks: [
         {
@@ -209,11 +209,37 @@ describe("versioned report charts", () => {
       dimensions: ["d:day"],
       measures: ["m:qty"],
       filters: [],
-      limit: 2,
+      folds: [{ field: "d:day", count: 2 }],
       sort: [{ field: "m:qty", dir: "desc" }],
     });
     if (planned.kind !== "ready") throw new Error("Expected a query");
     expect(Object.keys(planned.specs)).toEqual(["main"]);
+  });
+
+  test("charts without a single category ask for all their data and keep a saved Max rows", () => {
+    const def = report({
+      blocks: [
+        {
+          type: "chart",
+          id: "heat",
+          chart: "heatmap",
+          limit: 500,
+          bindings: {
+            x: slot("x", "d:year"),
+            y: slot("y", "d:category"),
+            values: slot("v", "m:qty"),
+          },
+        },
+      ],
+    });
+    const chart = def.blocks[0];
+    if (!chart) throw new Error("Missing heatmap fixture");
+    const spec = specOf(blockQueries(chart, def, model));
+    expect(spec).not.toHaveProperty("limit");
+    expect(spec).not.toHaveProperty("folds");
+    expect(validateReport(def, model).map(({ code }) => code)).not.toContain(
+      "unsupported_chart_limit",
+    );
   });
 
   test("split and complete-result templates reject Max rows", () => {

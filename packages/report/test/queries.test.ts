@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { DataBlock } from "@quackui/shared";
 import {
   applyDrill,
   blockQueries,
@@ -86,6 +87,10 @@ test("charts: category and series as dimensions, default sorts", () => {
     measures: ["m:qty"],
     filters: [],
     sort: [{ field: "d:year", dir: "asc" }],
+    folds: [
+      { field: "d:year", count: 100 },
+      { field: "d:category", count: 12 },
+    ],
   });
   const pie = block({
     id: "p",
@@ -97,7 +102,32 @@ test("charts: category and series as dimensions, default sorts", () => {
   });
   expect(specOf(blockQueries(pie, plain, model))).toMatchObject({
     sort: [{ field: "m:qty", dir: "desc" }],
-    limit: 3,
+    folds: [{ field: "d:category", count: 3 }],
+  });
+  expect(specOf(blockQueries(pie, plain, model))).not.toHaveProperty("limit");
+  const big = { ...pie, limit: 250 } as DataBlock;
+  expect(specOf(blockQueries(big, plain, model))).toMatchObject({
+    folds: [{ field: "d:category", count: 100 }],
+  });
+});
+
+test("charts: no fold on the tab's section field", () => {
+  const sectioned = report({
+    tabs: [{ id: "tab1", name: "Main", section: { field: "d:category", dir: "asc" } }],
+    blocks: [],
+  });
+  const col = block({
+    id: "c",
+    type: "chart",
+    category: "d:year",
+    series: "d:category",
+    measures: ["m:qty"],
+    limit: 5,
+  });
+  expect(specOf(blockQueries(col, sectioned, model))).toMatchObject({
+    partition: "d:category",
+    // With a series, Max categories doesn't apply (design D4).
+    folds: [{ field: "d:year", count: 100 }],
   });
 });
 

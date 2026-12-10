@@ -2,7 +2,7 @@
  * The `reports.deliver` worker and the routes' operations on a run's deliveries (design D3–D7).
  */
 import { blockTitle, columnsMaskedNotice } from "@quackui/export";
-import { hasMasked, returnedRows, sectionOf } from "@quackui/report";
+import { deliveryRows, hasMasked, sectionOf } from "@quackui/report";
 import {
   type AlertResult,
   type Block,
@@ -475,7 +475,8 @@ export class DeliveryService {
       else if (rows.some((r) => r.status !== "ok")) leave("it failed");
       else if (rows[0]?.result_omitted || !result) leave("its rows weren't kept");
       else {
-        const { rows: shown, incomplete } = returnedRows(
+        // A chart's "Other" rows are sent as "Other"; combining isn't missing data.
+        const { rows: shown, incomplete } = deliveryRows(
           block,
           result,
           sectionOf(def, block)?.field,

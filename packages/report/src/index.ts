@@ -23,6 +23,7 @@ export * from "./describe.ts";
 export * from "./drill.ts";
 export * from "./edit.ts";
 export * from "./fields.ts";
+export * from "./folds.ts";
 export * from "./format.ts";
 export * from "./kpi.ts";
 export * from "./layout.ts";

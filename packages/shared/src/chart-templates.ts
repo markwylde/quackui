@@ -127,7 +127,13 @@ export type ChartTemplate = {
     | "map"
     | "lines";
   roles: readonly ChartRole[];
+  /**
+   * A category chart: its Max rows is Max categories, and categories past it are combined into
+   * "Other" (charts-cut-off-data).
+   */
   maxRows: boolean;
+  /** Offered Max rows before charts-cut-off-data: a saved limit is tolerated and ignored. */
+  ignoresLimit?: boolean;
   complete?: boolean;
   requiresAsset?: boolean;
 };
@@ -167,8 +173,12 @@ const template = (
   label: string,
   series: ChartTemplate["series"],
   roles: ChartTemplate["roles"],
-  flags: Partial<Pick<ChartTemplate, "maxRows" | "complete" | "requiresAsset">> = {},
+  flags: Partial<
+    Pick<ChartTemplate, "maxRows" | "ignoresLimit" | "complete" | "requiresAsset">
+  > = {},
 ): ChartTemplate => ({ label, series, roles, maxRows: true, ...flags });
+/** No single category to fold: draws all of its data, and ignores a Max rows saved earlier. */
+const whole = { maxRows: false, ignoresLimit: true } as const;
 
 /** Catalogue version 1. Persisted template defaults must retain this meaning. */
 export const CHART_TEMPLATES: Readonly<Record<ChartTemplateId, ChartTemplate>> = {
@@ -184,17 +194,19 @@ export const CHART_TEMPLATES: Readonly<Record<ChartTemplateId, ChartTemplate>> =
   mixed: template("Mixed bar and line", "barLine", [category, measure("values", "Values", 2, 50)]),
   doughnut: template("Doughnut", "pie", slice),
   funnel: template("Funnel", "funnel", slice),
-  scatter: template("Scatter", "scatter", [...position, measure("size", "Size", 0)]),
-  effectScatter: template("Effect scatter", "effectScatter", [
-    ...position,
-    measure("size", "Size", 0),
-  ]),
-  bubble: template("Bubble", "scatter", [...position, measure("size", "Size")]),
-  heatmap: template("Heatmap", "heatmap", [dim("x", "X"), dim("y", "Y"), single]),
-  calendarHeatmap: template("Calendar heatmap", "heatmap", [date, single]),
+  scatter: template("Scatter", "scatter", [...position, measure("size", "Size", 0)], whole),
+  effectScatter: template(
+    "Effect scatter",
+    "effectScatter",
+    [...position, measure("size", "Size", 0)],
+    whole,
+  ),
+  bubble: template("Bubble", "scatter", [...position, measure("size", "Size")], whole),
+  heatmap: template("Heatmap", "heatmap", [dim("x", "X"), dim("y", "Y"), single], whole),
+  calendarHeatmap: template("Calendar heatmap", "heatmap", [date, single], whole),
   gauge: template("Gauge", "gauge", [single], { maxRows: false }),
-  radar: template("Radar", "radar", [entity, measure("values", "Values", 3, 50)]),
-  parallel: template("Parallel", "parallel", [entity, measure("values", "Values", 2, 50)]),
+  radar: template("Radar", "radar", [entity, measure("values", "Values", 3, 50)], whole),
+  parallel: template("Parallel", "parallel", [entity, measure("values", "Values", 2, 50)], whole),
   themeRiver: template("Theme river", "themeRiver", [date, dim("stream", "Stream"), single], {
     complete: true,
     maxRows: false,
@@ -223,13 +235,16 @@ export const CHART_TEMPLATES: Readonly<Record<ChartTemplateId, ChartTemplate>> =
     measure("low", "Low"),
     measure("high", "High"),
   ]),
-  tree: template("Tree", "tree", leaf),
-  treemap: template("Treemap", "treemap", leaf),
-  sunburst: template("Sunburst", "sunburst", leaf),
-  graph: template("Graph", "graph", [...edge, measure("weight", "Weight", 0)]),
-  sankey: template("Sankey", "sankey", [...edge, measure("weight", "Weight")]),
-  chord: template("Chord", "chord", [...edge, measure("weight", "Weight")]),
-  map: template("Map", "map", [dim("region", "Region key"), single], { requiresAsset: true }),
+  tree: template("Tree", "tree", leaf, whole),
+  treemap: template("Treemap", "treemap", leaf, whole),
+  sunburst: template("Sunburst", "sunburst", leaf, whole),
+  graph: template("Graph", "graph", [...edge, measure("weight", "Weight", 0)], whole),
+  sankey: template("Sankey", "sankey", [...edge, measure("weight", "Weight")], whole),
+  chord: template("Chord", "chord", [...edge, measure("weight", "Weight")], whole),
+  map: template("Map", "map", [dim("region", "Region key"), single], {
+    ...whole,
+    requiresAsset: true,
+  }),
   geoLines: template(
     "Geographic lines",
     "lines",
@@ -240,6 +255,6 @@ export const CHART_TEMPLATES: Readonly<Record<ChartTemplateId, ChartTemplate>> =
       raw("toLatitude", "Target latitude"),
       measure("weight", "Weight", 0),
     ],
-    { requiresAsset: true },
+    { ...whole, requiresAsset: true },
   ),
 };

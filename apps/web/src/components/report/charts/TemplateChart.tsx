@@ -4,7 +4,11 @@ import {
   chartPrimaryDataset,
   chartRoleFields,
   chartRoleSlots,
+  type FoldIndex,
+  foldIndex,
   newBlock,
+  OTHER_LABEL,
+  otherText,
   primaryChartDatasetId,
   type ResolvedChartMap,
   resolveChartMap,
@@ -19,6 +23,7 @@ import {
   type ChartOptionObject,
   isChartOptionObject,
   type QueryResult,
+  type ResultValue,
 } from "@quackui/shared";
 import type { ECElementEvent, EChartsCoreOption } from "echarts/core";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
@@ -66,14 +71,31 @@ function useMap(asset: ChartAsset | undefined) {
   return state?.asset === asset ? state : undefined;
 }
 
+/** "Other" for a folded field of a row, with what it combines; undefined when the row isn't. */
+function otherCell(
+  block: ChartBlock,
+  other: FoldIndex,
+  rowIndex: number,
+  field: string,
+): string | undefined {
+  const values = other.count(rowIndex, field);
+  if (values === undefined) return;
+  const series = chartRoleFields(block, "split")[0] === field || block.series === field;
+  return otherText(values, series ? "series" : "categories");
+}
+
 /** A template chart's default tooltip: each column of the row, in its effective format. */
 export function rowTooltipText(
   block: ChartBlock,
   result: QueryResult,
   row: QueryResult["rows"][number],
 ): string {
+  const at = result.rows.indexOf(row);
+  const folds = foldIndex(result);
   return result.columns
     .map(({ id, label, kind, role }, index) => {
+      const other = at >= 0 ? otherCell(block, folds, at, id) : undefined;
+      if (other) return `${label}: ${other}`;
       const v = row[index] ?? null;
       const format = resultFieldFormat(block, result, id);
       return `${label}: ${format && v !== null ? formatValue(v, kind, role, format) : valueLabel(v)}`;
@@ -103,9 +125,10 @@ export function TemplateChart({
   const [showData, setShowData] = useState(false);
   const asset = block.chartConfig?.asset;
   const geographic = useMap(asset);
+  const surface = useChartSurface();
   const plot = useMemo(
-    () => templatePlot(block, result, geographic?.map),
-    [block, result, geographic?.map],
+    () => templatePlot(block, result, geographic?.map, surface),
+    [block, result, geographic?.map, surface],
   );
   const presetPalette = useChartPalette(block.chartConfig?.preset ?? "automatic");
   const palette = useMemo(
@@ -121,7 +144,6 @@ export function TemplateChart({
     [series],
   );
   const identities = useMemo(() => templatePaletteIdentities(series), [series]);
-  const surface = useChartSurface();
   const slots = useChartSlots(identities, block.chart, slotMemory);
   const resolutionInput = useMemo<ResolveChartOptionsInput | undefined>(() => {
     if (!plot.defaults) return;
@@ -185,7 +207,7 @@ export function TemplateChart({
                 },
               }
             : {}),
-          series: series.map((entry) => styleTemplateSeries(entry, { palette, slots })),
+          series: series.map((entry) => styleTemplateSeries(entry, { palette, slots, surface })),
         };
     const primary =
       block.chartConfig?.overrides && defaults.xAxis && defaults.yAxis
@@ -230,6 +252,7 @@ export function TemplateChart({
     return { ...draft, columns: result.columns.map(({ id }) => ({ field: id })) };
   }, [block.id, block.layout, block.tabId, result.columns]);
   const field = plot.drillField;
+  const folds = useMemo(() => foldIndex(result), [result]);
   const canDrill = field && drill?.can(field);
   const rowForMark = useCallback(
     (event: Pick<ECElementEvent, "seriesId" | "dataIndex">) => {
@@ -247,6 +270,8 @@ export function TemplateChart({
     if (!onMark && (!field || !drill || !canDrill)) return;
     const row = rowForMark(event) ?? modelDatasetRow(readOption(), event, result);
     if (!row) return;
+    // "Other" stands for many values: nothing to drill into, through or filter by.
+    if (folds.row(result.rows.indexOf(row))) return;
     const context = Object.fromEntries(
       result.columns.map(({ id }, index) => [id, row[index] ?? null]),
     );
@@ -279,26 +304,51 @@ export function TemplateChart({
           template,
           event,
           row
-            ? Object.fromEntries(
-                result.columns.map(({ label }, index) => [label, row[index] ?? null]),
-              )
+            ? (() => {
+                // A custom tooltip reads "Other" in a folded column, never an empty value.
+                const at = result.rows.indexOf(row);
+                return Object.fromEntries(
+                  result.columns.map(({ id, label }, index) => [
+                    label,
+                    folds.is(at, id) ? OTHER_LABEL : (row[index] ?? null),
+                  ]),
+                );
+              })()
             : undefined,
         );
       return row
         ? rowTooltipText(block, result, row)
         : [event.seriesName, event.name, chartText(event.value)].filter(Boolean).join(" · ");
     },
-    [block, result, rowForMark],
+    [block, result, rowForMark, folds],
   );
   const failed = !!(geographic?.error || plot.error || resolution?.ok === false);
+  const shownRows =
+    failed || !resolution || !plot.rows.length
+      ? result.rows
+      : (plot.dataViewRows ??
+        plot.rows.flatMap((index) => (result.rows[index] ? [result.rows[index]] : [])));
+  // The data view names "Other" with what it combines, and drills from no "Other" row: its rows
+  // are told by their place in the view, never by their text.
+  const otherShown = new Set<number>();
   const plottedRows = {
     ...result,
-    rows:
-      failed || !resolution || !plot.rows.length
-        ? result.rows
-        : (plot.dataViewRows ??
-          plot.rows.flatMap((index) => (result.rows[index] ? [result.rows[index]] : []))),
+    rows: !folds.any
+      ? shownRows
+      : (() => {
+          const at = new Map(result.rows.map((row, index) => [row, index]));
+          return shownRows.map((row, shown) => {
+            const index = at.get(row);
+            if (index === undefined || !folds.row(index)) return row;
+            otherShown.add(shown);
+            return row.map((value, column): ResultValue => {
+              const id = result.columns[column]?.id;
+              return (id ? otherCell(block, folds, index, id) : undefined) ?? value;
+            });
+          });
+        })(),
   };
+  const allows = (row: number) => !otherShown.has(row);
   const options = resolution?.ok ? resolution.options : undefined;
 
   return (
@@ -372,6 +422,7 @@ export function TemplateChart({
                     ...drill,
                     can: (id) =>
                       (id === field || !!plot.drillFields?.includes(id)) && drill.can(id),
+                    allows,
                   }
                 : undefined
             }

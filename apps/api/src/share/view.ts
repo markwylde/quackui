@@ -36,6 +36,7 @@ export const shareResult = (r: QueryResult): ShareResult => ({
   rowCount: r.rowCount,
   truncated: r.truncated,
   ...(r.limitedPartitions ? { limitedPartitions: r.limitedPartitions } : {}),
+  ...(r.folds ? { folds: r.folds } : {}),
 });
 
 /** A block that can't be shown, with nothing of what it was made of but its title and place. */

@@ -10,6 +10,7 @@ import {
 } from "@quackui/report";
 import type { ChartBlock, QueryResult } from "@quackui/shared";
 import { categoricalTemplate, heatmapTemplate, pointTemplate } from "./cartesianTemplates";
+import type { ChartSurface } from "./chartPalette";
 import {
   gaugeTemplate,
   hierarchyTemplate,
@@ -36,8 +37,10 @@ export function templatePlot(
   block: ChartBlock,
   result: QueryResult,
   map?: ResolvedChartMap,
+  /** The surface drawn on, for the "Other" neutral. */
+  surface: ChartSurface = "light",
 ): TemplatePlot {
-  const plot = buildTemplatePlot(block, result, map);
+  const plot = buildTemplatePlot(block, result, map, surface);
   return { ...plot, drillFields: chartDrillFields(block) };
 }
 
@@ -45,6 +48,7 @@ function buildTemplatePlot(
   block: ChartBlock,
   result: QueryResult,
   map?: ResolvedChartMap,
+  surface: ChartSurface = "light",
 ): TemplatePlot {
   const id = chartModelSeriesId("main");
   const chart = block.chart;
@@ -135,7 +139,7 @@ function buildTemplatePlot(
     case "mixed":
     case "doughnut":
     case "funnel":
-      return categoricalTemplate(block, result);
+      return categoricalTemplate(block, result, surface);
     case "scatter":
     case "effectScatter":
     case "bubble":
@@ -151,7 +155,7 @@ function buildTemplatePlot(
     case "themeRiver":
       return riverTemplate(block, result);
     case "rangeBar":
-      return rangeTemplate(block, result);
+      return rangeTemplate(block, result, surface);
     case "tree":
     case "treemap":
     case "sunburst":
