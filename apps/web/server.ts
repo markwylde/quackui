@@ -48,6 +48,8 @@ export const PROXY_TIMEOUT_MARGIN_S = 10;
 
 const BATCH_ROUTE = /^\/api\/models\/[^/]+\/query\/batch\/?$/;
 const ASK_ROUTE = /^\/api\/models\/[^/]+\/ask\/?$/;
+/** MCP tool calls run queries; they get the batch limit. */
+const MCP_ROUTE = /^\/api\/mcp\/?$/;
 /** Provider attempts per question (MAX_ASK_ATTEMPTS in @quackui/shared). */
 export const ASK_ATTEMPTS = 3;
 const EXPORT_ROUTE =
@@ -59,8 +61,8 @@ const EMBED_PAGE =
 export const EMBED_LOOKUP_TIMEOUT_MS = 2000;
 
 /**
- * How long the proxy waits for a long-running API route (batch queries, exports, share views and
- * questions to the AI provider), in ms, or
+ * How long the proxy waits for a long-running API route (batch queries, MCP tool calls, exports,
+ * share views and questions to the AI provider), in ms, or
  * null for an ordinary request.
  */
 export function longRouteTimeout(
@@ -69,7 +71,7 @@ export function longRouteTimeout(
   opts: Pick<WebServerOptions, "queryBatchTimeoutS" | "exportTimeoutS" | "aiTimeoutS"> = {},
 ): number | null {
   if (method !== "POST") return null;
-  if (BATCH_ROUTE.test(pathname))
+  if (BATCH_ROUTE.test(pathname) || MCP_ROUTE.test(pathname))
     return ((opts.queryBatchTimeoutS ?? 120) + PROXY_TIMEOUT_MARGIN_S) * 1000;
   if (EXPORT_ROUTE.test(pathname))
     return ((opts.exportTimeoutS ?? 120) + PROXY_TIMEOUT_MARGIN_S) * 1000;

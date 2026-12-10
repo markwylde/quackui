@@ -193,6 +193,12 @@ describe("embed pages", () => {
     expect(longRouteTimeout("POST", "/api/embed/view", { exportTimeoutS: 300 })).toBe(310_000);
     expect(longRouteTimeout("GET", "/api/embed/view", { exportTimeoutS: 300 })).toBeNull();
   });
+
+  test("MCP tool calls get the query-batch timeout", () => {
+    expect(longRouteTimeout("POST", "/api/mcp", { queryBatchTimeoutS: 120 })).toBe(130_000);
+    expect(longRouteTimeout("GET", "/api/mcp", { queryBatchTimeoutS: 120 })).toBeNull();
+    expect(longRouteTimeout("POST", "/api/mcp/x", { queryBatchTimeoutS: 120 })).toBeNull();
+  });
 });
 
 describe("the app under the policy", () => {

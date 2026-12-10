@@ -20,6 +20,7 @@ export * from "./formats.ts";
 export * from "./health.ts";
 export * from "./inference-identity.ts";
 export * from "./layout.ts";
+export * from "./mcp.ts";
 export * from "./model-merge.ts";
 export * from "./models.ts";
 export * from "./numbers.ts";
