@@ -99,6 +99,7 @@ import {
   type ScheduleRequest,
   ScheduleResponseSchema,
   type SendRunRequest,
+  type SetReportTagsRequest,
   ShareLinkListResponseSchema,
   type ShareSettings,
   ShareSettingsSchema,
@@ -379,6 +380,26 @@ export const api = {
         ReportListResponseSchema,
       )
     ).reports,
+  /** Reports whose name, description, tags or contents hold every word, with where they matched. */
+  searchReports: async (q: string, opts: { folderId?: string; signal?: AbortSignal } = {}) => {
+    const params = new URLSearchParams({ q });
+    if (opts.folderId) params.set("folderId", opts.folderId);
+    return (
+      await request(`/api/reports?${params}`, ReportListResponseSchema, { signal: opts.signal })
+    ).reports;
+  },
+  /** Replaces a report's tags; they are not part of its revisions. */
+  setReportTags: async (id: string, tags: string[], expected?: string[]) =>
+    (
+      await request(`/api/reports/${id}/tags`, ReportResponseSchema, {
+        method: "PUT",
+        body: { tags, ...(expected && { expected }) } satisfies SetReportTagsRequest,
+      })
+    ).report,
+  /** Marks or unmarks a report as the caller's favourite. */
+  setFavourite: async (id: string, favourite: boolean) => {
+    await request(`/api/reports/${id}/favourite`, null, { method: favourite ? "PUT" : "DELETE" });
+  },
   getReport: async (id: string) =>
     (await request(`/api/reports/${id}`, ReportResponseSchema)).report,
   /** One of a report's uploaded images, as bytes. */

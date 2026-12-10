@@ -1,7 +1,7 @@
-import type { Folder, ReportSummary } from "@quackui/shared";
+import { type Folder, MAX_REPORT_SEARCH, type ReportSummary } from "@quackui/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileBarChart2, FolderPlus, Pencil, ShieldCheck, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { hasRole } from "@/auth";
 import { askToDelete, useDecisions } from "@/browser/decisions";
@@ -14,6 +14,14 @@ import {
   useFolders,
 } from "@/components/access/dialogs";
 import { ALL, FolderTree, findFolder } from "@/components/access/FolderTree";
+import {
+  FavouriteButton,
+  hasTag,
+  knownTags,
+  matchLine,
+  ReportTags,
+  TagChips,
+} from "@/components/report/organise";
 import { describeCron } from "@/components/runs/cron";
 import { RunStatusBadge } from "@/components/runs/RunBits";
 import { plural, when } from "@/components/status";
@@ -52,7 +60,6 @@ import {
   PreviewSection,
   useSelected,
 } from "@/shell/ListPreview";
-import { matches } from "@/shell/Palette";
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 const TYPE_LABEL = {
@@ -92,7 +99,34 @@ export function ReportsPage() {
   const { all: folders, folders: folderList, privateRoots } = useAllFolders(isAdmin);
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState("");
+  // The search the server is asked for: typing settles for a moment first.
+  const [searched, setSearched] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setSearched(q), 200);
+    return () => clearTimeout(t);
+  }, [q]);
   const [model, setModel] = useState("");
+  const [tag, setTag] = useState("");
+  // File › Home's "All favourites" link opens the page with ?favourites=1.
+  // Kept in the page so commands see it at once, and in ?favourites=1 so links and reloads keep it.
+  const [favourites, setFavouritesState] = useState(() => params.get("favourites") === "1");
+  const setFavourites = (on: boolean) => {
+    setFavouritesState(on);
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (on) n.set("favourites", "1");
+        else n.delete("favourites");
+        return n;
+      },
+      { replace: true },
+    );
+  };
+  // Home's "All favourites" link may land here while the page is already open.
+  const linkedFavourites = params.get("favourites") === "1";
+  useEffect(() => {
+    setFavouritesState(linkedFavourites);
+  }, [linkedFavourites]);
   const [dialog, setDialog] = useState<
     | { kind: "create"; parent: Folder | null }
     | { kind: "rename"; folder: Folder }
@@ -117,7 +151,13 @@ export function ReportsPage() {
   const inFolder = useQuery({
     queryKey: [...REPORTS_KEY, { folderId }],
     queryFn: () => api.listFolderReports(folderId),
-    enabled: !!folder && !q,
+    enabled: !!folder && !q.trim() && !favourites && !tag,
+  });
+  const term = searched.trim();
+  const search = useQuery({
+    queryKey: [...REPORTS_KEY, { q: term }],
+    queryFn: ({ signal }) => api.searchReports(term, { signal }),
+    enabled: !!term,
   });
   const removeFolder = useMutation({
     mutationFn: (f: Folder) => api.deleteFolder(f.id),
@@ -132,24 +172,39 @@ export function ReportsPage() {
     for (const r of list.data ?? []) m.set(r.model.id, r.model.name);
     return [...m].sort((a, b) => a[1].localeCompare(b[1]));
   }, [list.data]);
-  // Searching covers every report the user can view, whichever folder is selected.
-  const source = q || !folder ? list : inFolder;
-  const rows = (source.data ?? []).filter(
+  const tags = useMemo(() => knownTags(list.data ?? []), [list.data]);
+  // Searching, Favourites and a tag cover every report the user can view, whichever folder is
+  // selected.
+  const everywhere = !!(q.trim() || favourites || tag);
+  const source = q.trim() ? search : everywhere || !folder ? list : inFolder;
+  const searching = !!q.trim() && (q.trim() !== term || search.isPending);
+  // For scripts: not settled while any of this list's rows are being fetched, even a refetch.
+  const fetching = searching || (q.trim() ? search.isFetching : source.isFetching);
+  const rows = (q.trim() ? (searching ? [] : (search.data ?? [])) : (source.data ?? [])).filter(
     (r) =>
-      (q || !folder || r.folder.id === folder.id) &&
+      (everywhere || !folder || r.folder.id === folder.id) &&
       (!model || r.model.id === model) &&
-      matches(q, r.name),
+      (!favourites || r.favourite) &&
+      (!tag || hasTag(r, tag)),
   );
   const [selected, select] = useSelected(rows.map((r) => r.id));
   useFileListCommands({
     ids: rows.map((row) => row.id),
     selected,
     select,
-    filters: { query: q, modelId: model, folderId },
+    filters: { query: q, modelId: model, folderId, favourites, tag },
+    loading: fetching,
+    error: source.error ? message(source.error, "Couldn’t load reports") : null,
     setFilters(input) {
-      if (input.query !== undefined) setQ(input.query);
+      if (input.query !== undefined) {
+        // A script's search runs at once rather than waiting for typing to settle.
+        setQ(input.query);
+        setSearched(input.query);
+      }
       if (input.modelId !== undefined) setModel(input.modelId);
       if (input.folderId !== undefined) setFolder(input.folderId);
+      if (input.favourites !== undefined) setFavourites(input.favourites);
+      if (input.tag !== undefined) setTag(input.tag);
     },
   });
   const current = rows.find((r) => r.id === selected) ?? null;
@@ -188,7 +243,15 @@ export function ReportsPage() {
       key: "name",
       label: "Report",
       width: "minmax(0,1.6fr)",
-      render: (r) => <Cell strong main={r.name} sub={r.description} />,
+      render: (r) => (
+        <div className="flex min-w-0 items-start gap-1.5">
+          <FavouriteButton report={r} className="-ml-1" />
+          <div className="flex min-w-0 flex-1 flex-col gap-px">
+            <Cell strong main={r.name} sub={matchLine(r.match) ?? r.description} />
+            <TagChips tags={r.tags} className="mt-0.5 h-5 flex-nowrap overflow-hidden" />
+          </div>
+        </div>
+      ),
     },
     {
       key: "folder",
@@ -220,7 +283,7 @@ export function ReportsPage() {
   const canNewFolder = folder ? folder.canCreate : isAdmin;
   const newHere =
     folder && folder.permission === "edit" ? `?kind=report&folder=${folder.id}` : "?kind=report";
-  const filtered = !!(q || model);
+  const filtered = !!(q.trim() || model || favourites || tag);
   const folderName = folder ? folderLabel(folder, user) : null;
   const folderError = folderList.error ?? removeFolder.error;
   return (
@@ -237,6 +300,7 @@ export function ReportsPage() {
             value={q}
             onChange={setQ}
             placeholder="Search all folders"
+            maxLength={MAX_REPORT_SEARCH}
           />
           <FilterSelect label="Model" value={model} onChange={setModel}>
             <option value="">All models</option>
@@ -246,12 +310,36 @@ export function ReportsPage() {
               </option>
             ))}
           </FilterSelect>
-          {q && folder && <span className="text-xs text-fg-3">Searching all folders</span>}
+          <FilterSelect
+            label="Tag"
+            value={tags.find((t) => t.toLowerCase() === tag.toLowerCase()) ?? tag}
+            onChange={setTag}
+          >
+            <option value="">Any tag</option>
+            {tag && !tags.some((t) => t.toLowerCase() === tag.toLowerCase()) && (
+              <option value={tag}>{tag}</option>
+            )}
+            {tags.map((t) => (
+              <option key={t.toLowerCase()} value={t}>
+                {t}
+              </option>
+            ))}
+          </FilterSelect>
+          <label className="flex items-center gap-1.5 text-fg-2">
+            <input
+              type="checkbox"
+              checked={favourites}
+              onChange={(e) => setFavourites(e.target.checked)}
+              className="size-3.5 accent-[var(--color-ink)]"
+            />
+            Favourites
+          </label>
+          {everywhere && folder && <span className="text-xs text-fg-3">Showing all folders</span>}
         </>
       }
       preview={
         current ? (
-          <ReportPreview report={current} where={where(current)} />
+          <ReportPreview key={current.id} report={current} where={where(current)} tags={tags} />
         ) : (
           <PreviewEmpty>
             Select a report to see its blocks, prompts, schedules and runs.
@@ -259,7 +347,14 @@ export function ReportsPage() {
         )
       }
     >
-      {list.error && <Alert>{message(list.error, "Couldn’t load reports")}</Alert>}
+      {(source.error ?? list.error) && (
+        <Alert>
+          {message(
+            source.error ?? list.error,
+            q.trim() ? "Couldn’t search reports" : "Couldn’t load reports",
+          )}
+        </Alert>
+      )}
       <div className="flex min-w-0 items-start gap-3.5 max-md:flex-col">
         <section
           aria-label="Folder list"
@@ -340,7 +435,7 @@ export function ReportsPage() {
             selected={selected}
             onSelect={select}
             onOpen={open}
-            loading={source.isPending && source.fetchStatus !== "idle"}
+            loading={searching || (source.isPending && source.fetchStatus !== "idle")}
             empty={
               filtered ? (
                 "No reports match these filters."
@@ -375,7 +470,15 @@ export function ReportsPage() {
   );
 }
 
-function ReportPreview({ report, where }: { report: ReportSummary; where: string }) {
+function ReportPreview({
+  report,
+  where,
+  tags,
+}: {
+  report: ReportSummary;
+  where: string;
+  tags: readonly string[];
+}) {
   const shell = useShell();
   const qc = useQueryClient();
   const canEdit = canEditReport(shell.user, report);
@@ -427,11 +530,16 @@ function ReportPreview({ report, where }: { report: ReportSummary; where: string
   };
   return (
     <>
-      <PreviewHeader
-        title={report.name}
-        badge={{ label: plural(report.blockCount, "block"), tone: "neutral" }}
-        meta={`${where} · ${report.model.name} · revision ${report.revision} · saved ${timeAgo(report.updatedAt)}${report.updatedBy ? ` by ${report.updatedBy.displayName}` : ""}`}
-      />
+      <div className="flex items-start gap-1">
+        <div className="min-w-0 flex-1">
+          <PreviewHeader
+            title={report.name}
+            badge={{ label: plural(report.blockCount, "block"), tone: "neutral" }}
+            meta={`${where} · ${report.model.name} · revision ${report.revision} · saved ${timeAgo(report.updatedAt)}${report.updatedBy ? ` by ${report.updatedBy.displayName}` : ""}`}
+          />
+        </div>
+        <FavouriteButton report={report} className="mt-1 size-8" />
+      </div>
       {report.description && <p className="text-fg-2">{report.description}</p>}
       <PreviewActions>
         <Button size="sm" onClick={() => shell.openDoc({ kind: "report", ref: report.id }, "read")}>
@@ -476,6 +584,9 @@ function ReportPreview({ report, where }: { report: ReportSummary; where: string
         />
       )}
       {error && <Alert>{message(error, "That didn’t work")}</Alert>}
+      <PreviewSection title="Tags">
+        <ReportTags report={report} canEdit={canEdit} suggestions={tags} />
+      </PreviewSection>
       <PreviewSection title="Blocks" empty={detail.isPending ? "Loading…" : "No blocks yet."}>
         {def?.blocks.length
           ? def.blocks.map((b) => (

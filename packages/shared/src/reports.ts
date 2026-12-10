@@ -592,6 +592,68 @@ export type UpdateReportRequest = z.input<typeof UpdateReportRequestSchema>;
 
 const Person = z.object({ id: z.string(), displayName: z.string() }).nullable();
 
+/** Tags on a report (report-favourites-tags-search). */
+export const MAX_REPORT_TAGS = 10;
+export const MAX_REPORT_TAG_LENGTH = 32;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const ReportTag = z
+  .string()
+  .trim()
+  .min(1, "A tag can’t be empty")
+  .max(MAX_REPORT_TAG_LENGTH, `A tag is at most ${MAX_REPORT_TAG_LENGTH} characters`)
+  .refine((t) => !CONTROL.test(t), "A tag can’t contain control characters or line breaks");
+
+/** Drops repeats that differ only in case, keeping the first spelling. */
+export function uniqueTags(tags: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of tags) {
+    const k = t.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+  }
+  return out;
+}
+
+/** A report's tags as submitted: trimmed, de-duplicated ignoring case, then at most 10. */
+export const ReportTagsSchema = z
+  .array(ReportTag)
+  .max(50)
+  .transform(uniqueTags)
+  .refine((t) => t.length <= MAX_REPORT_TAGS, `A report has at most ${MAX_REPORT_TAGS} tags`);
+
+export const SetReportTagsRequestSchema = z.object({
+  tags: ReportTagsSchema,
+  /** The tags the change was made from; a different current list answers 409 `stale_tags`. */
+  expected: z.array(z.string().max(200)).max(50).optional(),
+});
+export type SetReportTagsRequest = z.input<typeof SetReportTagsRequestSchema>;
+
+/** Longest report search query, in characters. */
+export const MAX_REPORT_SEARCH = 200;
+
+/** Where a search matched a report, in precedence order after the name. */
+export const REPORT_MATCH_PLACES = [
+  "name",
+  "description",
+  "tag",
+  "tab",
+  "title",
+  "text",
+  "image",
+  "column",
+  "prompt",
+  "calculation",
+] as const;
+export type ReportMatchPlace = (typeof REPORT_MATCH_PLACES)[number];
+export const ReportSearchMatchSchema = z.object({
+  in: z.enum(REPORT_MATCH_PLACES),
+  text: z.string(),
+});
+export type ReportSearchMatch = z.infer<typeof ReportSearchMatchSchema>;
+
 export const ReportSummarySchema = z.object({
   id: z.uuid(),
   name: z.string(),
@@ -606,6 +668,12 @@ export const ReportSummarySchema = z.object({
   createdAt: z.string(),
   updatedBy: Person,
   updatedAt: z.string(),
+  /** Shared tags, shown to everyone who can view the report. */
+  tags: z.array(z.string()).default([]),
+  /** Whether the report is the caller's favourite. */
+  favourite: z.boolean().default(false),
+  /** Where a search matched, only on search results. */
+  match: ReportSearchMatchSchema.optional(),
 });
 export type ReportSummary = z.infer<typeof ReportSummarySchema>;
 

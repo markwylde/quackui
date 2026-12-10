@@ -1224,6 +1224,9 @@ describe.skipIf(!hasDb)("access control", () => {
       "DELETE /api/reports/:id": { kind: "item", role: "editor" },
       "POST /api/reports/:id/duplicate": { kind: "item", role: "editor", body: {} },
       "POST /api/reports/:id/move": { kind: "item", role: "editor", body: { folderId: "FOLDER" } },
+      "PUT /api/reports/:id/tags": { kind: "item", role: "editor", body: { tags: ["x"] } },
+      "PUT /api/reports/:id/favourite": { kind: "item", role: "viewer" },
+      "DELETE /api/reports/:id/favourite": { kind: "item", role: "viewer" },
       "GET /api/reports/:id/revisions": { kind: "item", role: "editor" },
       "GET /api/reports/:id/revisions/:revision": { kind: "item", role: "editor" },
       "POST /api/reports/:id/revisions/:revision/restore": {

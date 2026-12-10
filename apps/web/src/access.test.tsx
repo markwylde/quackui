@@ -139,7 +139,13 @@ function api(user: User, extra: Parameters<typeof mockApi>[0] = {}) {
     "GET /api/auth/me": { body: { user } },
     "GET /api/health": healthReady,
     "GET /api/folders": { body: { folders } },
-    "GET /api/reports": { body: { reports } },
+    "GET /api/reports": ({ search }) => {
+      // The server's search, by name only here.
+      const q = new URLSearchParams(search ?? "").get("q")?.toLowerCase();
+      return {
+        body: { reports: q ? reports.filter((r) => r.name.toLowerCase().includes(q)) : reports },
+      };
+    },
     "GET /api/models": { body: { models: [modelSummary()] } },
     [`GET /api/models/${MODEL}`]: { body: modelDetail() },
     ...Object.fromEntries(reports.map((r) => [`GET /api/reports/${r.id}`, { body: detail(r) }])),
@@ -193,13 +199,14 @@ describe("File › Reports folders", () => {
 
     await user.type(screen.getByLabelText("Search reports"), "holiday");
     await waitFor(() => expect(rowNames()).toEqual(["Holiday calendar"]));
-    expect(screen.getByText("Searching all folders")).toBeTruthy();
+    expect(screen.getByText("Showing all folders")).toBeTruthy();
     const row = screen.getByRole("row", { name: "Holiday calendar" });
     expect(within(row).getByText("Public")).toBeTruthy();
     await user.clear(screen.getByLabelText("Search reports"));
     await user.type(screen.getByLabelText("Search reports"), "pipeline");
+    // The server answers the search once typing settles.
     expect(
-      within(screen.getByRole("row", { name: "EMEA pipeline" })).getByText("Sales / EMEA"),
+      within(await screen.findByRole("row", { name: "EMEA pipeline" })).getByText("Sales / EMEA"),
     ).toBeTruthy();
   });
 

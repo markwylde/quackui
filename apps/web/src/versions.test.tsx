@@ -91,6 +91,8 @@ const report = (revision: number, definition = current): ReportDetail => ({
   createdAt: at,
   updatedBy: { id: editor.id, displayName: "Ed" },
   updatedAt: at,
+  tags: [],
+  favourite: false,
   definition,
   modelVersion: 1,
 });

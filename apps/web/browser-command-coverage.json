@@ -114,6 +114,8 @@
     "workspace.open",
     "workspace.setMode",
     "reports.move",
+    "reports.setFavourite",
+    "reports.setTags",
     "folders.list",
     "folders.listPrivate",
     "folders.create",

@@ -3,6 +3,8 @@ import {
   calculationChangeProblems,
   type MeasureKinds,
   reportFieldIndex,
+  searchReport,
+  searchWords,
   validateReport,
 } from "@quackui/report";
 import { validateChartOptionPaths } from "@quackui/report/chart-option-paths";
@@ -17,6 +19,7 @@ import {
   defaultChartConfig,
   defaultDefinition,
   isDataBlock,
+  MAX_REPORT_SEARCH,
   type ModelDefinition,
   MoveReportRequestSchema,
   type ReportDefinition,
@@ -24,6 +27,7 @@ import {
   type ReportDetail,
   type ReportProblem,
   type ReportSummary,
+  SetReportTagsRequestSchema,
   UpdateReportRequestSchema,
   unsupportedChart,
 } from "@quackui/shared";
@@ -41,7 +45,7 @@ import {
   requireReport,
 } from "../access/index.ts";
 import { rowAccess } from "../access/rows.ts";
-import { changesOf } from "../audit/record.ts";
+import { changesOf, listChanges } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 import { checkWriteFeatures } from "../write-features.ts";
@@ -66,6 +70,8 @@ type ReportRow = {
   updated_by: string | null;
   updated_by_name: string | null;
   updated_at: Date;
+  tags: string[] | null;
+  favourite: boolean;
 };
 
 export const pgCode = (err: unknown) => {
@@ -164,6 +170,8 @@ function summary(row: ReportRow): ReportSummary {
     createdAt: row.created_at.toISOString(),
     updatedBy: person(row.updated_by, row.updated_by_name),
     updatedAt: row.updated_at.toISOString(),
+    tags: row.tags ?? [],
+    favourite: !!row.favourite,
   };
 }
 
@@ -171,7 +179,9 @@ function summary(row: ReportRow): ReportSummary {
 const SELECT = (sql: SQL, a: Actor) => sql`
   SELECT r.*, m.name AS model_name, m.current_version AS model_version, ra.lvl,
          f.name::text AS folder_name,
-         cu.display_name AS created_by_name, uu.display_name AS updated_by_name
+         cu.display_name AS created_by_name, uu.display_name AS updated_by_name,
+         EXISTS (SELECT 1 FROM report_favourites fav
+                 WHERE fav.report_id = r.id AND fav.user_id = ${a.id}) AS favourite
   FROM reports r JOIN ${reportLevels(sql, a)} ra ON ra.id = r.id
   JOIN models m ON m.id = r.model_id JOIN folders f ON f.id = r.folder_id
   LEFT JOIN users cu ON cu.id = r.created_by LEFT JOIN users uu ON uu.id = r.updated_by`;
@@ -326,12 +336,28 @@ export function reportRoutes(handler: Handler) {
     "/api/reports": {
       GET: handler({ access: "viewer" }, async (ctx) => {
         const { sql } = ctx.deps;
-        const folderId = new URL(ctx.req.url).searchParams.get("folderId");
+        const params = new URL(ctx.req.url).searchParams;
+        const folderId = params.get("folderId");
         if (folderId && !UUID_RE.test(folderId)) throw errors.badRequest("Bad folderId");
+        const q = params.get("q") ?? "";
+        if (q.length > MAX_REPORT_SEARCH)
+          throw errors.badRequest(`Search for at most ${MAX_REPORT_SEARCH} characters`);
         const where = folderId ? sql`WHERE r.folder_id = ${folderId.toLowerCase()}` : sql``;
         const rows: ReportRow[] = await sql`
           ${SELECT(sql, actor(ctx))} ${where} ORDER BY r.updated_at DESC, r.name`;
-        return { reports: rows.map(summary) };
+        if (!searchWords(q).length) return { reports: rows.map(summary) };
+        // Only reports the caller can view were read, so a search can't reveal hidden ones.
+        const reports: ReportSummary[] = [];
+        for (const row of rows) {
+          const match = searchReport(q, {
+            name: row.name,
+            description: row.description,
+            tags: row.tags ?? [],
+            definition: parseJson(row.definition),
+          });
+          if (match) reports.push({ ...summary(row), match });
+        }
+        return { reports };
       }),
       POST: handler({ access: "editor", body: CreateReportRequestSchema }, async (ctx, body) => {
         const { sql } = ctx.deps;
@@ -474,9 +500,14 @@ export function reportRoutes(handler: Handler) {
           const { sql } = ctx.deps;
           const a = actor(ctx);
           const src = await requireReport(sql, a, id, "view");
-          const [row]: { name: string; description: string | null; definition: unknown }[] =
+          const [row]: {
+            name: string;
+            description: string | null;
+            definition: unknown;
+            tags: string[] | null;
+          }[] =
             // Read with the access check in one statement, so a move just now can't leak a newer copy.
-            await sql`SELECT r.name::text AS name, r.description, r.definition FROM reports r
+            await sql`SELECT r.name::text AS name, r.description, r.definition, r.tags FROM reports r
               JOIN ${reportLevels(sql, a)} ra ON ra.id = r.id WHERE r.id = ${id}`;
           if (!row) throw errors.notFound("Report not found");
           // Default: the original's folder when the caller can edit it, else their My reports.
@@ -500,8 +531,8 @@ export function reportRoutes(handler: Handler) {
               const newId = await sql.begin(async (tx) => {
                 await holdFolder(tx, folderId);
                 const [r]: { id: string }[] = await tx`
-                  INSERT INTO reports (name, description, model_id, folder_id, definition, created_by, updated_by)
-                  VALUES (${name}, ${row.description}, ${src.model_id}, ${folderId}, ${JSON.stringify(parseJson(row.definition))}::jsonb, ${a.id}, ${a.id})
+                  INSERT INTO reports (name, description, model_id, folder_id, definition, tags, created_by, updated_by)
+                  VALUES (${name}, ${row.description}, ${src.model_id}, ${folderId}, ${JSON.stringify(parseJson(row.definition))}::jsonb, ${row.tags ?? []}::text[], ${a.id}, ${a.id})
                   RETURNING id`;
                 await keepRevision(tx, (r as { id: string }).id, ctx.deps.config.reportRevisions);
                 await copyImages(
@@ -582,6 +613,71 @@ export function reportRoutes(handler: Handler) {
           throw err;
         }
         return detail(sql, a, id);
+      }),
+    },
+
+    "/api/reports/:id/tags": {
+      PUT: handler({ access: "editor", body: SetReportTagsRequestSchema }, async (ctx, body) => {
+        const id = reportId(ctx.params);
+        const { sql } = ctx.deps;
+        const a = actor(ctx);
+        await requireReport(sql, a, id, "edit", "You can't change this report's tags");
+        await sql.begin(async (tx) => {
+          const [r]: { name: string; tags: string[] | null }[] = await tx`
+            SELECT name::text AS name, tags FROM reports WHERE id = ${id} FOR UPDATE`;
+          if (!r) throw errors.notFound("Report not found");
+          // Again under the row lock, so a move or revoke that committed first wins.
+          await requireReport(tx, a, id, "edit", "You can't change this report's tags");
+          // Someone else changed the tags since the caller read them: don't drop their change.
+          if (body.expected && !Bun.deepEquals(body.expected, r.tags ?? []))
+            throw new HttpError(
+              409,
+              "stale_tags",
+              "Someone else changed this report's tags; check them and try again",
+              { tags: r.tags ?? [] },
+            );
+          const changes = listChanges("tags", r.tags ?? [], body.tags);
+          if (!changes) return;
+          // Tags are not part of the definition: no revision, and Last saved stays as it was.
+          await tx`UPDATE reports SET tags = ${body.tags}::text[] WHERE id = ${id}`;
+          await ctx.audit(tx, {
+            action: "report.tags",
+            target: { type: "report", id, name: r.name },
+            details: { changes },
+          });
+        });
+        return detail(sql, a, id);
+      }),
+    },
+
+    "/api/reports/:id/favourite": {
+      PUT: handler({ access: "viewer" }, async (ctx) => {
+        const id = reportId(ctx.params);
+        const { sql } = ctx.deps;
+        const a = actor(ctx);
+        await requireReport(sql, a, id, "view");
+        try {
+          const added = await sql`INSERT INTO report_favourites (user_id, report_id)
+            SELECT ${a.id}, id FROM reports WHERE id = ${id}
+            ON CONFLICT DO NOTHING RETURNING report_id`;
+          // Nothing added: already a favourite, or the report was deleted since the check.
+          if (!added.length) {
+            const [kept] = await sql`SELECT 1 FROM report_favourites
+              WHERE user_id = ${a.id} AND report_id = ${id}`;
+            if (!kept) throw errors.notFound("Report not found");
+          }
+        } catch (err) {
+          // The report was deleted between the check and the insert.
+          if (pgCode(err) === "23503") throw errors.notFound("Report not found");
+          throw err;
+        }
+      }),
+      DELETE: handler({ access: "viewer" }, async (ctx) => {
+        const id = reportId(ctx.params);
+        const { sql } = ctx.deps;
+        const a = actor(ctx);
+        await requireReport(sql, a, id, "view");
+        await sql`DELETE FROM report_favourites WHERE user_id = ${a.id} AND report_id = ${id}`;
       }),
     },
   };

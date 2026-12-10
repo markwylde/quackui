@@ -317,17 +317,20 @@ export function FilterInput({
   value,
   onChange,
   placeholder = "Filter by name",
+  maxLength,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
+  maxLength?: number;
 }) {
   return (
     <input
       type="search"
       aria-label={label}
       placeholder={placeholder}
+      maxLength={maxLength}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className="h-[30px] w-60 border border-field bg-surface px-2.5 text-[13px] text-fg placeholder:text-fg-muted focus:border-fg-4 focus:outline-2 focus:outline-offset-0 focus:outline-accent/60"
