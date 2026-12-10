@@ -75,7 +75,7 @@ A token request SHALL have the owner's role, groups, grants and row security as 
 - **THEN** the token's next query of that model answers 404
 
 ### Requirement: Scopes
-A token with scopes SHALL be accepted only by endpoints whose scope it holds, and otherwise get 403. A scope SHALL only narrow access. A write scope SHALL include the read scope of the same area and no other. Reading the current user SHALL need no scope. A token without scopes SHALL be accepted by every endpoint that accepts tokens.
+A token with scopes SHALL be accepted only by endpoints whose scope it holds, and otherwise get 403. A scope SHALL only narrow access. A write scope SHALL include the read scope of the same area and no other. Reading the current user and the MCP endpoint SHALL need no scope; each MCP tool needs the scope of the endpoint it mirrors. A token without scopes SHALL be accepted by every endpoint that accepts tokens.
 
 #### Scenario: Read-only token
 - **WHEN** an editor's token with only `reports:read` lists and then creates a report
@@ -108,6 +108,10 @@ A token with scopes SHALL be accepted only by endpoints whose scope it holds, an
 #### Scenario: Managing Postgres sources
 - **WHEN** a token with `models:write` but not `admin:write` adds, edits, tests or deletes a Postgres source
 - **THEN** the response is 403 and nothing changes
+
+#### Scenario: MCP endpoint
+- **WHEN** a token with only `runs:read` connects to `/api/mcp` and calls `query_model`
+- **THEN** the connection succeeds and the tool answers that `data:read` is needed
 
 ### Requirement: Session-only endpoints
 Endpoints that manage tokens, passwords, single sign-on links, sign-out or user accounts SHALL refuse a valid token with 403, whatever its scopes. An endpoint with no declared scope SHALL refuse tokens.

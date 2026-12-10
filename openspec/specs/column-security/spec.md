@@ -71,7 +71,7 @@ A field that reads a masked column, or depends on one, SHALL stay in the model a
 - **THEN** no values are offered, and it says the values are masked
 
 ### Requirement: Enforcement on every path
-The server SHALL apply column access to every read of a model's data: queries, batches, detail rows, value lists, drill, totals, SQL preview, refresh, runs, alerts, deliveries, exports, API tokens and browser commands. No request field SHALL widen it. Cached results SHALL be shared only between users with the same column access. Error messages and details to a user SHALL NOT name fields hidden from them unless the request or report named them.
+The server SHALL apply column access to every read of a model's data: queries, batches, detail rows, value lists, drill, totals, SQL preview, refresh, runs, alerts, deliveries, exports, API tokens, browser commands and MCP tools. No request field SHALL widen it. Cached results SHALL be shared only between users with the same column access. Error messages and details to a user SHALL NOT name fields hidden from them unless the request or report named them.
 
 #### Scenario: Cache
 - **WHEN** an admin runs a query that a masked user then repeats
@@ -84,6 +84,10 @@ The server SHALL apply column access to every read of a model's data: queries, b
 #### Scenario: Detail rows
 - **WHEN** a masked user opens detail rows that list the field
 - **THEN** its values are "•••", and the column is never read
+
+#### Scenario: MCP description
+- **WHEN** a masked user describes the model through the MCP `describe_model` tool
+- **THEN** the masked field and the fields depending on it are not listed
 
 ### Requirement: Saved runs and schedules under column security
 A run SHALL read columns as the user it executes as, evaluated when execution starts and used for the whole run. A block using a field hidden from that user SHALL fail, and the rest of the run SHALL continue. Run data SHALL be readable only under the access key, which covers column access. Deliveries SHALL carry what the run read, and say when it has masked columns. An alert on a masked measure SHALL be `not_evaluated` with reason `masked`, and saving one SHALL be refused for a saver who does not have the measure in full, as SHALL saving an enabled schedule that keeps one.
