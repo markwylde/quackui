@@ -54,6 +54,10 @@ const MCP_ROUTE = /^\/api\/mcp\/?$/;
 export const ASK_ATTEMPTS = 3;
 const EXPORT_ROUTE =
   /^\/api\/(?:(?:(?:reports|runs)\/[^/]+|audit)\/export|share\/view|embed\/view)\/?$/;
+/** Definitions export, preview and import (models-reports-as-code), which run for long. */
+const DEFINITIONS_ROUTE = /^\/api\/definitions\/(?:export|import(?:\/preview)?)\/?$/;
+/** The API's idle timeout on the definitions routes, in seconds. */
+export const DEFINITIONS_TIMEOUT_S = 255;
 /** An embedding app's page: `/embed/<app id>`. */
 const EMBED_PAGE =
   /^\/embed\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/?$/;
@@ -62,7 +66,7 @@ export const EMBED_LOOKUP_TIMEOUT_MS = 2000;
 
 /**
  * How long the proxy waits for a long-running API route (batch queries, MCP tool calls, exports,
- * share views and questions to the AI provider), in ms, or
+ * share views, questions to the AI provider and definitions import), in ms, or
  * null for an ordinary request.
  */
 export function longRouteTimeout(
@@ -77,6 +81,8 @@ export function longRouteTimeout(
     return ((opts.exportTimeoutS ?? 120) + PROXY_TIMEOUT_MARGIN_S) * 1000;
   if (ASK_ROUTE.test(pathname))
     return ((opts.aiTimeoutS ?? 60) * ASK_ATTEMPTS + PROXY_TIMEOUT_MARGIN_S) * 1000;
+  if (DEFINITIONS_ROUTE.test(pathname))
+    return (DEFINITIONS_TIMEOUT_S + PROXY_TIMEOUT_MARGIN_S) * 1000;
   return null;
 }
 

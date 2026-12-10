@@ -331,6 +331,146 @@ async function targetFolder(sql: SQL, a: Actor, folderId: string | undefined): P
   return id;
 }
 
+export type NewReport = {
+  name: string;
+  description: string | null;
+  modelId: string;
+  folderId: string;
+  /** Checked for write version and features and given chart defaults by the caller. */
+  definition: ReportDefinition;
+  /** The id to give it (definitions import allocates ids up front); a new one when absent. */
+  id?: string;
+};
+
+/**
+ * Creates a report in `tx`. The caller has checked the actor may use the model and fill the
+ * folder. Shared by the route and definitions import (models-reports-as-code D4).
+ */
+export async function createReportTx(tx: SQL, ctx: Ctx, input: NewReport): Promise<string> {
+  const a = actor(ctx);
+  await holdFolder(tx, input.folderId);
+  await checkAgainstModel(tx, input.modelId, input.definition, input.id ?? null, undefined, a);
+  const [r]: { id: string }[] = await tx`
+    INSERT INTO reports (id, name, description, model_id, folder_id, definition, created_by, updated_by)
+    VALUES (${input.id ?? crypto.randomUUID()}, ${input.name}, ${input.description}, ${input.modelId},
+      ${input.folderId}, ${JSON.stringify(input.definition)}::jsonb, ${a.id}, ${a.id})
+    RETURNING id`;
+  const created = (r as { id: string }).id;
+  await keepRevision(tx, created, ctx.deps.config.reportRevisions);
+  await ctx.audit(tx, {
+    action: "report.create",
+    target: { type: "report", id: created, name: input.name },
+    details: { folder: await folderName(tx, input.folderId) },
+  });
+  return created;
+}
+
+export type ReportChange = {
+  name: string;
+  description: string | null;
+  definition: ReportDefinition;
+  revision: number;
+  chartWriteVersion?: number;
+  writeFeatures?: string[];
+  /** Save charts exactly as given: no chart defaults (definitions import). */
+  keepCharts?: boolean;
+};
+
+/** Saves a new revision of a report in `tx`, checking the actor may edit it. */
+export async function updateReportTx(
+  tx: SQL,
+  ctx: Ctx,
+  id: string,
+  body: ReportChange,
+): Promise<void> {
+  const a = actor(ctx);
+  const [r]: {
+    model_id: string;
+    revision: number;
+    definition: unknown;
+    name: string;
+    description: string | null;
+  }[] = await tx`
+    SELECT model_id, revision, definition, name::text AS name, description FROM reports WHERE id = ${id} FOR UPDATE`;
+  if (!r) throw errors.notFound("Report not found");
+  // Again under the row lock, so a move or revoke that committed first wins.
+  await requireReport(tx, a, id, "edit");
+  // An editor that can't round-trip a feature is told so before anything else.
+  checkWriteFeatures(body.writeFeatures, body.definition, parseJson(r.definition));
+  if (r.revision !== body.revision) {
+    throw new HttpError(
+      409,
+      "stale_revision",
+      `This report was changed by someone else (now at revision ${r.revision}); reload it and try again`,
+      { revision: r.revision },
+    );
+  }
+  const previous = parseJson(r.definition);
+  checkStoredChartCompatibility(previous);
+  if (!body.keepCharts) checkChartWriteVersion(body.chartWriteVersion, body.definition, previous);
+  const definition = body.keepCharts
+    ? body.definition
+    : withChartDefaults(body.definition, body.chartWriteVersion, previous);
+  await checkAgainstModel(
+    tx,
+    r.model_id,
+    definition,
+    id,
+    (previous ?? undefined) as Pick<ReportDefinition, "calculations"> | undefined,
+    a,
+  );
+  await keepRevisionIfMissing(tx, id);
+  await tx`
+    UPDATE reports SET name = ${body.name}, description = ${body.description},
+      definition = ${JSON.stringify(definition)}::jsonb, revision = revision + 1,
+      updated_by = ${ctx.user?.id ?? null}, updated_at = now()
+    WHERE id = ${id}`;
+  await keepRevision(tx, id, ctx.deps.config.reportRevisions);
+  const changes = changesOf({ name: r.name }, { name: body.name });
+  await ctx.audit(tx, {
+    action: "report.update",
+    target: { type: "report", id, name: body.name },
+    details: {
+      revision: r.revision + 1,
+      contentChanged: !Bun.deepEquals(previous, definition),
+      descriptionChanged: (r.description ?? null) !== (body.description ?? null),
+      ...(changes && { changes }),
+    },
+  });
+}
+
+/** Sets a report's tags in `tx`: no revision; recorded as `report.tags` when they change. */
+export async function setTagsTx(
+  tx: SQL,
+  ctx: Ctx,
+  id: string,
+  tags: string[],
+  expected?: string[],
+): Promise<void> {
+  const [r]: { name: string; tags: string[] | null }[] = await tx`
+    SELECT name::text AS name, tags FROM reports WHERE id = ${id} FOR UPDATE`;
+  if (!r) throw errors.notFound("Report not found");
+  // Again under the row lock, so a move or revoke that committed first wins.
+  await requireReport(tx, actor(ctx), id, "edit", "You can't change this report's tags");
+  // Someone else changed the tags since the caller read them: don't drop their change.
+  if (expected && !Bun.deepEquals(expected, r.tags ?? []))
+    throw new HttpError(
+      409,
+      "stale_tags",
+      "Someone else changed this report's tags; check them and try again",
+      { tags: r.tags ?? [] },
+    );
+  const changes = listChanges("tags", r.tags ?? [], tags);
+  if (!changes) return;
+  // Tags are not part of the definition: no revision, and Last saved stays as it was.
+  await tx`UPDATE reports SET tags = ${tags}::text[] WHERE id = ${id}`;
+  await ctx.audit(tx, {
+    action: "report.tags",
+    target: { type: "report", id, name: r.name },
+    details: { changes },
+  });
+}
+
 export function reportRoutes(handler: Handler) {
   return {
     "/api/reports": {
@@ -365,28 +505,19 @@ export function reportRoutes(handler: Handler) {
         const submitted = body.definition ?? defaultDefinition();
         checkChartWriteVersion(body.chartWriteVersion, submitted);
         checkWriteFeatures(body.writeFeatures, submitted);
-        const def = withChartDefaults(submitted, body.chartWriteVersion);
         const a = actor(ctx);
-        const user = a.id;
         if (!(await canUseModel(sql, a, modelId))) throw errors.notFound("Model not found");
         const folderId = await targetFolder(sql, a, body.folderId);
         try {
-          const id = await sql.begin(async (tx) => {
-            await holdFolder(tx, folderId);
-            await checkAgainstModel(tx, modelId, def, null, undefined, a);
-            const [r]: { id: string }[] = await tx`
-              INSERT INTO reports (name, description, model_id, folder_id, definition, created_by, updated_by)
-              VALUES (${body.name}, ${body.description ?? null}, ${modelId}, ${folderId}, ${JSON.stringify(def)}::jsonb, ${user}, ${user})
-              RETURNING id`;
-            const created = (r as { id: string }).id;
-            await keepRevision(tx, created, ctx.deps.config.reportRevisions);
-            await ctx.audit(tx, {
-              action: "report.create",
-              target: { type: "report", id: created, name: body.name },
-              details: { folder: await folderName(tx, folderId) },
-            });
-            return created;
-          });
+          const id = await sql.begin((tx) =>
+            createReportTx(tx, ctx, {
+              name: body.name,
+              description: body.description ?? null,
+              modelId,
+              folderId,
+              definition: withChartDefaults(submitted, body.chartWriteVersion),
+            }),
+          );
           return json(await detail(sql, a, id), { status: 201 });
         } catch (err) {
           if (pgCode(err) === "23505") throw nameTaken();
@@ -407,56 +538,13 @@ export function reportRoutes(handler: Handler) {
         await requireReport(sql, a, id, "edit");
         try {
           await sql.begin(async (tx) => {
-            const [r]: {
-              model_id: string;
-              revision: number;
-              definition: unknown;
-              name: string;
-              description: string | null;
-            }[] = await tx`
-              SELECT model_id, revision, definition, name::text AS name, description FROM reports WHERE id = ${id} FOR UPDATE`;
-            if (!r) throw errors.notFound("Report not found");
-            // Again under the row lock, so a move or revoke that committed first wins.
-            await requireReport(tx, a, id, "edit");
-            // An editor that can't round-trip a feature is told so before anything else.
-            checkWriteFeatures(body.writeFeatures, body.definition, parseJson(r.definition));
-            if (r.revision !== body.revision) {
-              throw new HttpError(
-                409,
-                "stale_revision",
-                `This report was changed by someone else (now at revision ${r.revision}); reload it and try again`,
-                { revision: r.revision },
-              );
-            }
-            const previous = parseJson(r.definition);
-            checkStoredChartCompatibility(previous);
-            checkChartWriteVersion(body.chartWriteVersion, body.definition, previous);
-            const definition = withChartDefaults(body.definition, body.chartWriteVersion, previous);
-            await checkAgainstModel(
-              tx,
-              r.model_id,
-              definition,
-              id,
-              (previous ?? undefined) as Pick<ReportDefinition, "calculations"> | undefined,
-              a,
-            );
-            await keepRevisionIfMissing(tx, id);
-            await tx`
-              UPDATE reports SET name = ${body.name}, description = ${body.description ?? null},
-                definition = ${JSON.stringify(definition)}::jsonb, revision = revision + 1,
-                updated_by = ${ctx.user?.id ?? null}, updated_at = now()
-              WHERE id = ${id}`;
-            await keepRevision(tx, id, ctx.deps.config.reportRevisions);
-            const changes = changesOf({ name: r.name }, { name: body.name });
-            await ctx.audit(tx, {
-              action: "report.update",
-              target: { type: "report", id, name: body.name },
-              details: {
-                revision: r.revision + 1,
-                contentChanged: !Bun.deepEquals(previous, definition),
-                descriptionChanged: (r.description ?? null) !== (body.description ?? null),
-                ...(changes && { changes }),
-              },
+            await updateReportTx(tx, ctx, id, {
+              name: body.name,
+              description: body.description ?? null,
+              definition: body.definition,
+              revision: body.revision,
+              chartWriteVersion: body.chartWriteVersion,
+              writeFeatures: body.writeFeatures,
             });
           });
         } catch (err) {
@@ -622,30 +710,7 @@ export function reportRoutes(handler: Handler) {
         const { sql } = ctx.deps;
         const a = actor(ctx);
         await requireReport(sql, a, id, "edit", "You can't change this report's tags");
-        await sql.begin(async (tx) => {
-          const [r]: { name: string; tags: string[] | null }[] = await tx`
-            SELECT name::text AS name, tags FROM reports WHERE id = ${id} FOR UPDATE`;
-          if (!r) throw errors.notFound("Report not found");
-          // Again under the row lock, so a move or revoke that committed first wins.
-          await requireReport(tx, a, id, "edit", "You can't change this report's tags");
-          // Someone else changed the tags since the caller read them: don't drop their change.
-          if (body.expected && !Bun.deepEquals(body.expected, r.tags ?? []))
-            throw new HttpError(
-              409,
-              "stale_tags",
-              "Someone else changed this report's tags; check them and try again",
-              { tags: r.tags ?? [] },
-            );
-          const changes = listChanges("tags", r.tags ?? [], body.tags);
-          if (!changes) return;
-          // Tags are not part of the definition: no revision, and Last saved stays as it was.
-          await tx`UPDATE reports SET tags = ${body.tags}::text[] WHERE id = ${id}`;
-          await ctx.audit(tx, {
-            action: "report.tags",
-            target: { type: "report", id, name: r.name },
-            details: { changes },
-          });
-        });
+        await sql.begin((tx) => setTagsTx(tx, ctx, id, body.tags, body.expected));
         return detail(sql, a, id);
       }),
     },

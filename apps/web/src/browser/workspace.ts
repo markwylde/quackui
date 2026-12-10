@@ -81,6 +81,7 @@ define(
         "audit",
         "usage",
         "queries",
+        "definitions",
       ].includes(input.page) &&
         shell.user.role !== "admin") ||
       (input.page === "new" && shell.user.role === "viewer")

@@ -73,8 +73,16 @@ export const AUDIT_ACTIONS = {
     "audit.retention",
     "query.cancel",
     "report.ask",
+    "definitions.import",
   ],
-  export: ["report.export", "run.export", "audit.export", "share.view", "embed.view"],
+  export: [
+    "report.export",
+    "run.export",
+    "audit.export",
+    "share.view",
+    "embed.view",
+    "definitions.export",
+  ],
   delivery: ["delivery.send", "delivery.retry", "delivery.result", "destination.test"],
 } as const;
 

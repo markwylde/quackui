@@ -14,6 +14,7 @@ import { ssoRoutes } from "./auth/sso-routes.ts";
 import { tokenRoutes } from "./auth/token-routes.ts";
 import { applyTokenScopes } from "./auth/token-scopes.ts";
 import { tokenResolver } from "./auth/tokens.ts";
+import { definitionRoutes } from "./definitions/routes.ts";
 import { deliveryRoutes } from "./delivery/routes.ts";
 import { embedRoutes } from "./embed/routes.ts";
 import { exportRoutes } from "./export/routes.ts";
@@ -75,6 +76,7 @@ export function createRoutes(input: AppDeps) {
     ...auditRoutes(handler),
     ...usageRoutes(handler),
     ...queryMonitorRoutes(handler),
+    ...definitionRoutes(handler),
     ...mcpRoutes(handler, () => plain),
   };
   applyTokenScopes(routes);

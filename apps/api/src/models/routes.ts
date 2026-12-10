@@ -22,6 +22,7 @@ import {
   RefreshModelRequestSchema,
   type SourceChange,
   scopeAllows,
+  type UpdateModelRequest,
   UpdateModelRequestSchema,
   uniqueAlias,
   type VersionSource,
@@ -397,6 +398,93 @@ async function detail(q: Tx, a: Actor, id: string) {
   };
 }
 
+/**
+ * Creates a model in `tx`, which must hold `lockRowSecurity`. Shared by the route and by
+ * definitions import (models-reports-as-code D4).
+ */
+export async function createModelTx(tx: Tx, ctx: Ctx, body: CreateModelRequest): Promise<string> {
+  checkWriteFeatures(body.writeFeatures, body.definition, undefined, "model");
+  const [m]: ModelRow[] = await tx`
+    INSERT INTO models (name, description, current_version, created_by)
+    VALUES (${body.name}, ${body.description ?? null}, 1, ${ctx.user?.id ?? null}) RETURNING *`;
+  const modelId = (m as ModelRow).id;
+  await insertVersion(tx, modelId, 1, body, ctx.user?.id ?? null);
+  await ctx.audit(tx, {
+    action: "model.create",
+    target: { type: "model", id: modelId, name: body.name },
+    details: { version: 1 },
+  });
+  return modelId;
+}
+
+/** Saves a new version of a model in `tx`, which must hold `lockRowSecurity`. */
+export async function updateModelTx(
+  tx: Tx,
+  ctx: Ctx,
+  id: string,
+  body: UpdateModelRequest,
+): Promise<void> {
+  const [m]: ModelRow[] = await tx`SELECT * FROM models WHERE id = ${id} FOR UPDATE`;
+  if (!m) throw errors.notFound("Model not found");
+  if (m.current_version !== body.expectedVersion) throw versionConflict(m.current_version);
+  // Rules must still name this version's dimensions, with the same bindings (D9).
+  const rebound = await guardRules(
+    tx,
+    id,
+    body.definition,
+    body.confirmRowRules ?? [],
+    ctx.user?.id ?? null,
+  );
+  const pruned = await pruneOpenTables(tx, id, body.definition, ctx.user?.id ?? null);
+  const history = await historyOf(tx, id);
+  checkWriteFeatures(body.writeFeatures, body.definition, history[0]?.definition, "model");
+  const previous = history[0]?.sources ?? [];
+  const renamed = body.sources.flatMap((b) => {
+    const p = previous.find((x) => x.sourceId === b.sourceId);
+    return p && p.alias !== b.alias
+      ? [
+          {
+            code: "alias_changed",
+            message: `Alias "${p.alias}" can't be renamed to "${b.alias}"`,
+          },
+        ]
+      : [];
+  });
+  if (renamed.length) throw problemsError("Aliases can't change", renamed);
+  const next = m.current_version + 1;
+  await insertVersion(tx, id, next, body, ctx.user?.id ?? null, history);
+  await tx`UPDATE models SET name = ${body.name}, description = ${body.description ?? null},
+             current_version = ${next}, updated_at = now() WHERE id = ${id}`;
+  const acked = await guardOverlaps(tx, id, body.acknowledgeOverlap, ctx.user?.id ?? null);
+  const changes = fieldChanges({ name: m.name }, { name: body.name });
+  await ctx.audit(tx, {
+    action: "model.update",
+    target: { type: "model", id, name: body.name },
+    details: {
+      version: next,
+      ...(changes && { changes }),
+      descriptionChanged: (m.description ?? null) !== (body.description ?? null),
+      ...overlapDetails(id, acked),
+    },
+  });
+  // Row security the save moved along is a change of access in its own right.
+  for (const r of rebound)
+    await ctx.audit(tx, {
+      action: "model.row_rule_save",
+      target: { type: "model", id, name: body.name },
+      details: { group: r.group, modelSaved: true, rebound: r.dimensions },
+    });
+  if (pruned)
+    await ctx.audit(tx, {
+      action: "model.row_security",
+      target: { type: "model", id, name: body.name },
+      details: {
+        modelSaved: true,
+        changes: listChanges("openTables", pruned.from, pruned.to),
+      },
+    });
+}
+
 export function modelRoutes(handler: Handler) {
   return {
     "/api/models/draft": {
@@ -471,20 +559,9 @@ export function modelRoutes(handler: Handler) {
       POST: handler({ access: "admin", body: CreateModelRequestSchema }, async (ctx, body) => {
         const { sql } = ctx.deps;
         try {
-          checkWriteFeatures(body.writeFeatures, body.definition, undefined, "model");
           const id = await sql.begin(async (tx) => {
             await lockRowSecurity(tx);
-            const [m]: ModelRow[] = await tx`
-              INSERT INTO models (name, description, current_version, created_by)
-              VALUES (${body.name}, ${body.description ?? null}, 1, ${ctx.user?.id ?? null}) RETURNING *`;
-            const modelId = (m as ModelRow).id;
-            await insertVersion(tx, modelId, 1, body, ctx.user?.id ?? null);
-            await ctx.audit(tx, {
-              action: "model.create",
-              target: { type: "model", id: modelId, name: body.name },
-              details: { version: 1 },
-            });
-            return modelId;
+            return createModelTx(tx, ctx, body);
           });
           return json(await detail(sql, actor(ctx), id), { status: 201 });
         } catch (err) {
@@ -511,76 +588,7 @@ export function modelRoutes(handler: Handler) {
         try {
           await sql.begin(async (tx) => {
             await lockRowSecurity(tx);
-            const [m]: ModelRow[] = await tx`SELECT * FROM models WHERE id = ${id} FOR UPDATE`;
-            if (!m) throw errors.notFound("Model not found");
-            if (m.current_version !== body.expectedVersion)
-              throw versionConflict(m.current_version);
-            // Rules must still name this version's dimensions, with the same bindings (D9).
-            const rebound = await guardRules(
-              tx,
-              id,
-              body.definition,
-              body.confirmRowRules ?? [],
-              ctx.user?.id ?? null,
-            );
-            const pruned = await pruneOpenTables(tx, id, body.definition, ctx.user?.id ?? null);
-            const history = await historyOf(tx, id);
-            checkWriteFeatures(
-              body.writeFeatures,
-              body.definition,
-              history[0]?.definition,
-              "model",
-            );
-            const previous = history[0]?.sources ?? [];
-            const renamed = body.sources.flatMap((b) => {
-              const p = previous.find((x) => x.sourceId === b.sourceId);
-              return p && p.alias !== b.alias
-                ? [
-                    {
-                      code: "alias_changed",
-                      message: `Alias "${p.alias}" can't be renamed to "${b.alias}"`,
-                    },
-                  ]
-                : [];
-            });
-            if (renamed.length) throw problemsError("Aliases can't change", renamed);
-            const next = m.current_version + 1;
-            await insertVersion(tx, id, next, body, ctx.user?.id ?? null, history);
-            await tx`UPDATE models SET name = ${body.name}, description = ${body.description ?? null},
-                     current_version = ${next}, updated_at = now() WHERE id = ${id}`;
-            const acked = await guardOverlaps(
-              tx,
-              id,
-              body.acknowledgeOverlap,
-              ctx.user?.id ?? null,
-            );
-            const changes = fieldChanges({ name: m.name }, { name: body.name });
-            await ctx.audit(tx, {
-              action: "model.update",
-              target: { type: "model", id, name: body.name },
-              details: {
-                version: next,
-                ...(changes && { changes }),
-                descriptionChanged: (m.description ?? null) !== (body.description ?? null),
-                ...overlapDetails(id, acked),
-              },
-            });
-            // Row security the save moved along is a change of access in its own right.
-            for (const r of rebound)
-              await ctx.audit(tx, {
-                action: "model.row_rule_save",
-                target: { type: "model", id, name: body.name },
-                details: { group: r.group, modelSaved: true, rebound: r.dimensions },
-              });
-            if (pruned)
-              await ctx.audit(tx, {
-                action: "model.row_security",
-                target: { type: "model", id, name: body.name },
-                details: {
-                  modelSaved: true,
-                  changes: listChanges("openTables", pruned.from, pruned.to),
-                },
-              });
+            await updateModelTx(tx, ctx, id, body);
           });
         } catch (err) {
           if (isUniqueViolation(err))

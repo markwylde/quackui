@@ -12,6 +12,7 @@ export * from "./chart-option-safety";
 export * from "./chart-templates.ts";
 export * from "./column-security.ts";
 export * from "./conditional.ts";
+export * from "./definitions.ts";
 export * from "./delivery.ts";
 export * from "./embed.ts";
 export * from "./errors.ts";

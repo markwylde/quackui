@@ -23,6 +23,7 @@ export type FilePage =
   | "audit"
   | "usage"
   | "queries"
+  | "definitions"
   | "account";
 
 export type Route =
@@ -47,6 +48,7 @@ export const FILE_PATH: Record<FilePage, string> = {
   audit: "/admin/audit",
   usage: "/admin/usage",
   queries: "/admin/queries",
+  definitions: "/admin/definitions",
   account: "/account",
 };
 
@@ -61,6 +63,7 @@ const FILE_MIN_ROLE: Partial<Record<FilePage, Role>> = {
   audit: "admin",
   usage: "admin",
   queries: "admin",
+  definitions: "admin",
 };
 
 /** Who may switch a document of this kind to Editing. */

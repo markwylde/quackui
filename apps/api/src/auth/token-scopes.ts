@@ -80,6 +80,11 @@ export const TOKEN_ROUTES: Record<string, RouteScope> = {
   "POST /api/sources/postgres/test": "admin:write",
   "PUT /api/sources/:id/postgres": "admin:write",
 
+  // Definitions as code: CI exports and previews with admin:read, imports with admin:write.
+  "POST /api/definitions/export": "admin:read",
+  "POST /api/definitions/import/preview": "admin:read",
+  "POST /api/definitions/import": "admin:write",
+
   "GET /api/users": "admin:read",
   "GET /api/users/:id/attributes": "admin:read",
   "PUT /api/users/:id/attributes/:attributeId": "admin:write",
