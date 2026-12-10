@@ -5,6 +5,8 @@ import type { QueryClient } from "@tanstack/react-query";
 export { REPORTS_KEY, reportKey } from "@/components/report/hooks";
 export const MODELS_KEY = ["models"] as const;
 export const SOURCES_KEY = ["sources"] as const;
+/** Whether Ask your data is configured on the server. */
+export const ASK_KEY = ["ask"] as const;
 export const RUNS_KEY = ["runs"] as const;
 export const USERS_KEY = ["users"] as const;
 export const tokensKey = (userId: string) => ["tokens", userId] as const;

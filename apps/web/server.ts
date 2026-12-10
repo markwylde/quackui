@@ -37,6 +37,8 @@ export type WebServerOptions = {
   queryBatchTimeoutS?: number;
   /** The API's export time limit (`QUACKUI_EXPORT_TIMEOUT_S`); export routes wait a little longer. */
   exportTimeoutS?: number;
+  /** The API's per-attempt AI provider limit (`QUACKUI_AI_TIMEOUT_S`); a question may take three. */
+  aiTimeoutS?: number;
   /** Reverse proxies whose X-Forwarded-For is believed (`QUACKUI_TRUSTED_PROXIES`). */
   trustedProxies?: TrustedProxies | null;
 };
@@ -45,6 +47,9 @@ export type WebServerOptions = {
 export const PROXY_TIMEOUT_MARGIN_S = 10;
 
 const BATCH_ROUTE = /^\/api\/models\/[^/]+\/query\/batch\/?$/;
+const ASK_ROUTE = /^\/api\/models\/[^/]+\/ask\/?$/;
+/** Provider attempts per question (MAX_ASK_ATTEMPTS in @quackui/shared). */
+export const ASK_ATTEMPTS = 3;
 const EXPORT_ROUTE =
   /^\/api\/(?:(?:(?:reports|runs)\/[^/]+|audit)\/export|share\/view|embed\/view)\/?$/;
 /** An embedding app's page: `/embed/<app id>`. */
@@ -54,19 +59,22 @@ const EMBED_PAGE =
 export const EMBED_LOOKUP_TIMEOUT_MS = 2000;
 
 /**
- * How long the proxy waits for a long-running API route (batch queries, exports and share views), in ms, or
+ * How long the proxy waits for a long-running API route (batch queries, exports, share views and
+ * questions to the AI provider), in ms, or
  * null for an ordinary request.
  */
 export function longRouteTimeout(
   method: string,
   pathname: string,
-  opts: Pick<WebServerOptions, "queryBatchTimeoutS" | "exportTimeoutS"> = {},
+  opts: Pick<WebServerOptions, "queryBatchTimeoutS" | "exportTimeoutS" | "aiTimeoutS"> = {},
 ): number | null {
   if (method !== "POST") return null;
   if (BATCH_ROUTE.test(pathname))
     return ((opts.queryBatchTimeoutS ?? 120) + PROXY_TIMEOUT_MARGIN_S) * 1000;
   if (EXPORT_ROUTE.test(pathname))
     return ((opts.exportTimeoutS ?? 120) + PROXY_TIMEOUT_MARGIN_S) * 1000;
+  if (ASK_ROUTE.test(pathname))
+    return ((opts.aiTimeoutS ?? 60) * ASK_ATTEMPTS + PROXY_TIMEOUT_MARGIN_S) * 1000;
   return null;
 }
 
@@ -274,6 +282,7 @@ if (import.meta.main) {
     maxRequestBodySize: maxBodyFromEnv(),
     queryBatchTimeoutS: Number(process.env.QUACKUI_QUERY_BATCH_TIMEOUT_S || 120),
     exportTimeoutS: secondsFromEnv(process.env.QUACKUI_EXPORT_TIMEOUT_S, 120),
+    aiTimeoutS: secondsFromEnv(process.env.QUACKUI_AI_TIMEOUT_S, 60),
     trustedProxies: parseTrustedProxies(process.env.QUACKUI_TRUSTED_PROXIES),
   });
   console.log(JSON.stringify({ msg: "web listening", port: server.port }));
