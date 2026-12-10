@@ -47,7 +47,7 @@
 
 ## 5. Finish
 
-- [ ] 5.1 `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` and `scripts/entrypoint-test.sh` pass.
+- [x] 5.1 `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` and `scripts/entrypoint-test.sh` pass.
 - [x] 5.2 Docs: README/docs describe aggregates and the new env vars. Verify: docs updated.
 
 ## Workflow follow-up
