@@ -28,6 +28,8 @@ export class HttpError extends Error {
     readonly code: string,
     message: string,
     readonly details?: unknown,
+    /** Headers to send with the error response. */
+    readonly headers?: Record<string, string>,
   ) {
     super(message);
   }
@@ -45,6 +47,11 @@ export const errors = {
   tooLarge: (msg: string) => new HttpError(413, "too_large", msg),
 };
 
+/** A 401 that tells the client to send a bearer token. */
+function bearerChallenge(msg = "Invalid or expired API token"): HttpError {
+  return new HttpError(401, "unauthorized", msg, undefined, { "www-authenticate": "Bearer" });
+}
+
 export function json(body: unknown, init: { status?: number } = {}): Response {
   return jsonText(JSON.stringify(body), init);
 }
@@ -57,7 +64,7 @@ export function jsonText(body: string, init: { status?: number } = {}): Response
 }
 
 export function errorResponse(err: HttpError): Response {
-  return json(
+  const res = json(
     {
       error: {
         code: err.code,
@@ -67,6 +74,8 @@ export function errorResponse(err: HttpError): Response {
     },
     { status: err.status },
   );
+  for (const [k, v] of Object.entries(err.headers ?? {})) res.headers.set(k, v);
+  return res;
 }
 
 /** The authenticated user; `sessionId` is null when an API token authenticated the request. */
@@ -160,6 +169,11 @@ type HandlerOpts<B extends z.ZodType | undefined> = {
   access: Access;
   /** Serve a session that must change its password; every other route that reads the session refuses it. */
   allowPasswordChangePending?: boolean;
+  /**
+   * API tokens only (the MCP endpoint): no token is 401 with `WWW-Authenticate: Bearer` whatever
+   * cookie came, and a token request from a foreign `Origin` is 403.
+   */
+  tokenOnly?: boolean;
   body?: B;
   /** Read a missing or empty body as `{}` (for endpoints whose body was added later). */
   allowEmptyBody?: boolean;
@@ -187,9 +201,14 @@ export type TokenResolver = (ctx: Ctx, token: string) => Promise<TokenAuth | nul
 
 async function readJsonBody(req: Request, maxBytes?: number): Promise<unknown> {
   if (maxBytes === undefined) return req.json();
+  return JSON.parse(await readBodyText(req, maxBytes));
+}
+
+/** The request body as text, refused with 413 once it passes `maxBytes`. */
+export async function readBodyText(req: Request, maxBytes: number): Promise<string> {
   const tooLarge = () => errors.tooLarge(`Request body exceeds ${maxBytes} bytes`);
   if (Number(req.headers.get("content-length")) > maxBytes) throw tooLarge();
-  if (!req.body) throw errors.badRequest("Request body must be JSON");
+  if (!req.body) return "";
   const reader = req.body.getReader();
   const decoder = new TextDecoder();
   const text: string[] = [];
@@ -206,7 +225,7 @@ async function readJsonBody(req: Request, maxBytes?: number): Promise<unknown> {
       text.push(decoder.decode(value, { stream: true }));
     }
     text.push(decoder.decode());
-    return JSON.parse(text.join(""));
+    return text.join("");
   } finally {
     reader.releaseLock();
   }
@@ -255,9 +274,18 @@ export function makeHandler(
         // A token replaces the cookie altogether. Browsers don't send one by themselves, so it
         // needs no origin check; public routes ignore it.
         const token = opts.access === "public" ? null : readApiToken(req);
+        if (opts.tokenOnly && token === null)
+          throw bearerChallenge("This endpoint needs an API token");
         if (token !== null) {
           const auth = await tokenResolver(ctx, token);
-          if (!auth) throw errors.unauthorized("Invalid or expired API token");
+          if (!auth)
+            throw opts.tokenOnly
+              ? bearerChallenge()
+              : errors.unauthorized("Invalid or expired API token");
+          // A foreign page can't send a token by itself, but refuse its requests all the same.
+          const origin = req.headers.get("origin");
+          if (opts.tokenOnly && origin !== null && origin !== publicOrigin)
+            throw errors.forbidden("Cross-origin request rejected");
           if (!route.tokenScope) throw errors.forbidden("API tokens can't be used here");
           if (route.tokenScope !== "any") {
             const accepted = [route.tokenScope].flat();

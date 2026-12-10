@@ -88,17 +88,22 @@ describe("registry", () => {
   });
 
   test("histograms are cumulative with +Inf, _sum and _count; process metrics are present", () => {
-    for (const ms of [5, 700, 5000]) recordRunEnd("schedule", "partial", ms);
-    const scrape = parse(renderMetrics());
-    const b = (le: string) =>
+    const bucket = (scrape: Map<string, number>, le: string) =>
       scrape.get(
         `quackui_report_run_duration_seconds_bucket{trigger="schedule",status="partial",le="${le}"}`,
-      );
-    expect(b("0.5")).toBeGreaterThanOrEqual(1);
-    expect((b("1") ?? 0) - (b("0.5") ?? 0)).toBe(1);
-    expect((b("5") ?? 0) - (b("1") ?? 0)).toBe(1);
-    expect(b("+Inf")).toBe(
-      scrape.get('quackui_report_run_duration_seconds_count{trigger="schedule",status="partial"}'),
+      ) ?? 0;
+    // Other suites in this process may have ended runs too: compare with before.
+    const before = parse(renderMetrics());
+    for (const ms of [5, 700, 5000]) recordRunEnd("schedule", "partial", ms);
+    const scrape = parse(renderMetrics());
+    const b = (le: string) => bucket(scrape, le) - bucket(before, le);
+    expect(b("0.5")).toBe(1);
+    expect(b("1") - b("0.5")).toBe(1);
+    expect(b("5") - b("1")).toBe(1);
+    expect(bucket(scrape, "+Inf")).toBe(
+      scrape.get(
+        'quackui_report_run_duration_seconds_count{trigger="schedule",status="partial"}',
+      ) ?? -1,
     );
     for (const name of [
       "process_start_time_seconds",

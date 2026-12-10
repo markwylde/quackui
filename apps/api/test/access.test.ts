@@ -1105,6 +1105,10 @@ describe.skipIf(!hasDb)("access control", () => {
       "POST /api/auth/reset-password": { kind: "open" },
       "POST /api/auth/logout": { kind: "open" },
       "GET /api/auth/me": { kind: "open" },
+      // Token-only; each tool is the REST route it mirrors (mcp.test.ts covers their access).
+      "POST /api/mcp": { kind: "open" },
+      "GET /api/mcp": { kind: "open" },
+      "DELETE /api/mcp": { kind: "open" },
       "POST /api/auth/password": { kind: "open" },
       "GET /api/auth/options": { kind: "open" },
       "GET /api/auth/oidc/start": { kind: "open" },

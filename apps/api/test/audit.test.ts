@@ -198,6 +198,8 @@ const EXEMPT: Record<string, string> = {
   "POST /api/models/:id/query": "reads; the run and query history covers it",
   "POST /api/models/:id/query/sql": "reads",
   "POST /api/models/:id/query/batch": "reads",
+  "POST /api/mcp": "tools call REST routes, which record as they do over REST",
+  "DELETE /api/mcp": "answers 405; there are no sessions to end",
   "POST /api/reports/:id/images": "an image counts once the report is saved, which records",
   "POST /api/reports/:id/runs": "File › Runs lists who asked for each run",
   "POST /api/runs/:id/cancel": "File › Runs shows the run's end",

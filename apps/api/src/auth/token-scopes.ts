@@ -8,6 +8,10 @@ import type { RouteHandler, RouteScope } from "../http.ts";
  */
 export const TOKEN_ROUTES: Record<string, RouteScope> = {
   "GET /api/auth/me": "any",
+  // The MCP endpoint is token-only; each tool needs the scope of the route it mirrors.
+  "POST /api/mcp": "any",
+  "GET /api/mcp": "any",
+  "DELETE /api/mcp": "any",
 
   "GET /api/folders": "reports:read",
   "POST /api/folders": "reports:write",
