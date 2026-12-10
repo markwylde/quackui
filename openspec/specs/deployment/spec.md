@@ -47,18 +47,18 @@ The API SHALL apply pending Postgres schema migrations on startup, exactly once 
 - **THEN** each migration is applied exactly once
 
 ### Requirement: Data and upload volumes
-The API container SHALL mount a host data directory at `/data` and a persistent volume at `/uploads`, and Postgres data SHALL persist in a named volume across restarts.
+The API container SHALL mount a host data directory at `/data`, a persistent volume at `/uploads` and a persistent volume at `/aggregates`, and Postgres data SHALL persist in a named volume across restarts.
 
 #### Scenario: Data survives restart
 - **WHEN** the user runs `docker compose down` then `docker compose up -d`
-- **THEN** user accounts, other Postgres records and files in `/uploads` and `/data` are still present
+- **THEN** user accounts, other Postgres records and files in `/uploads`, `/aggregates` and `/data` are still present
 
 #### Scenario: Host data directory
 - **WHEN** the user places a file in the repository's `./data` directory on the host
 - **THEN** the file is visible to the API container under `/data`
 
 ### Requirement: Writable storage on a fresh clone
-On startup the API SHALL ensure `/data/samples` and `/uploads` exist and are writable by the user the application runs as, whether or not `./data` existed on the host and whatever host user owns it, without changing ownership of anything else under `/data`.
+On startup the API SHALL ensure `/data/samples`, `/uploads` and `/aggregates` exist and are writable by the user the application runs as, whether or not `./data` existed on the host and whatever host user owns it, without changing ownership of anything else under `/data`.
 
 #### Scenario: Missing data directory
 - **WHEN** the stack starts on a fresh clone where `./data` does not exist
@@ -79,6 +79,10 @@ On startup the API SHALL ensure `/data/samples` and `/uploads` exist and are wri
 #### Scenario: Symlinked samples directory
 - **WHEN** `/data/samples` is a symbolic link
 - **THEN** the API refuses to start and nothing at the link's target is created, changed or deleted
+
+#### Scenario: Aggregates volume writable
+- **WHEN** the stack starts with a fresh `aggregates` volume
+- **THEN** an aggregate can be built and its file is owned by the run user
 
 ### Requirement: Environment configuration with working defaults
 All runtime configuration SHALL be supplied through environment variables, each with a default that works for local use, and the compose file SHALL allow overriding them from a `.env` file.
