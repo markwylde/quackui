@@ -258,13 +258,23 @@ export class AggregatesService {
           );
         }
       }
-      return { ...loaded, aggregates: { candidates, files } };
+      return { ...loaded, aggregates: { candidates, files, state: JSON.stringify(states) } };
     } catch (err) {
       log.warn("aggregates unavailable for a query; reading base rows", {
         model: loaded.modelId,
         err: err instanceof Error ? err.message : String(err),
       });
       return loaded;
+    }
+  }
+
+  /** Whether the sources are still as they were when `loaded`'s aggregates were chosen. */
+  async stillFresh(loaded: Loaded): Promise<boolean> {
+    if (!loaded.aggregates) return true;
+    try {
+      return JSON.stringify(await sourceStates(this.sql, loaded)) === loaded.aggregates.state;
+    } catch {
+      return false;
     }
   }
 

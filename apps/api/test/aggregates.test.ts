@@ -344,6 +344,20 @@ describe.skipIf(!hasDb)("aggregate tables", () => {
       );
       expect(prepared.sql).toContain("_agg0");
       expect((await prepared.run()).aggregates).toEqual([sales]);
+      // A source changing during the run: later queries read base rows, not the old build.
+      const later = app.queries.prepare(
+        loaded,
+        QuerySpecSchema.parse({ dimensions: [year], measures: [qty] }),
+      );
+      expect(await service().stillFresh(loaded)).toBe(true);
+      await touchSales();
+      expect(await service().stillFresh(loaded)).toBe(false);
+      const r = await later.run();
+      expect(r.aggregates).toBeUndefined();
+      const [base] = (await query({ dimensions: [year], measures: [qty] })).rows;
+      expect(r.rows[0]).toEqual(base as (typeof r.rows)[number]);
+      await age();
+      await buildAll();
     });
 
     test("a grain change makes the build unusable and requests a new one; disabled is disabled", async () => {

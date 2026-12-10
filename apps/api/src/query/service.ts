@@ -108,7 +108,12 @@ export type Loaded = {
 };
 
 /** Fresh builds chosen against one source snapshot, and the file of each. */
-export type AggregateChoice = { candidates: AggregateCandidate[]; files: Map<string, string> };
+export type AggregateChoice = {
+  candidates: AggregateCandidate[];
+  files: Map<string, string>;
+  /** The source state (`sourceStates`) the candidates were judged fresh against. */
+  state: string;
+};
 
 class Busy extends HttpError {
   constructor() {
@@ -694,7 +699,13 @@ export class QueryService {
       const after = await this.fileState(loaded);
       const text = JSON.stringify(result);
       const bytes = Buffer.byteLength(text);
-      if (JSON.stringify(after) !== JSON.stringify(files))
+      // Aggregates were chosen before `files` was read: their data must still be the sources'.
+      const fresh = !result.aggregates?.length || (await this.aggregates.stillFresh(loaded));
+      if (!fresh)
+        log.info("query result not cached: a source changed after aggregates were chosen", {
+          modelId,
+        });
+      else if (JSON.stringify(after) !== JSON.stringify(files))
         log.info("query result not cached: a source file changed while it ran", { modelId });
       else if (bytes <= this.config.cacheMaxBytes)
         await this.sql`
@@ -1148,7 +1159,10 @@ export class QueryService {
       run: async (signal) => ({
         ...(await this.execute(
           loaded,
-          compiled,
+          // A run's aggregates were chosen at its start: once a source changes, read base rows.
+          compiled.aggregates.length && !(await this.aggregates.stillFresh(loaded))
+            ? this.compile(loaded, spec, asOf, true).compiled
+            : compiled,
           signal,
           context,
           () => this.compile(loaded, spec, asOf, true).compiled,
