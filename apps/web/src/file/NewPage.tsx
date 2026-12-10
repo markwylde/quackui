@@ -13,11 +13,12 @@ import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
 import { myRoot, targetFolders } from "@/lib/folders";
 import { localId } from "@/lib/id";
-import { FOLDERS_KEY, MODELS_KEY, REPORTS_KEY, SOURCES_KEY } from "@/lib/keys";
+import { ASK_KEY, FOLDERS_KEY, MODELS_KEY, REPORTS_KEY, SOURCES_KEY } from "@/lib/keys";
 import { buildSourceTree } from "@/lib/source-tree";
 import { cn } from "@/lib/utils";
 import { useShell } from "@/shell/context";
 import { FilePage } from "@/shell/ListPreview";
+import { AskPanel } from "./AskPanel";
 import { FormPanel } from "./parts";
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
@@ -26,14 +27,19 @@ const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.mes
 export function NewPage() {
   const { user } = useShell();
   const [params] = useSearchParams();
-  const focus = params.get("kind") === "model" ? "model" : "report";
+  const kind = params.get("kind");
+  const focus = kind === "model" ? "model" : kind === "ask" ? "ask" : "report";
   const isAdmin = hasRole(user, "admin");
+  const askable = useQuery({ queryKey: ASK_KEY, queryFn: api.askAvailability });
   return (
     <FilePage
       title="New"
       sub="A report starts from a model. A model starts from one or more sources."
     >
       <div className="flex flex-wrap items-start gap-3.5">
+        {askable.data?.available && (
+          <AskPanel autoFocus={focus === "ask"} initialModel={params.get("model") ?? ""} />
+        )}
         <NewReport
           autoFocus={focus === "report"}
           initialModel={params.get("model") ?? ""}

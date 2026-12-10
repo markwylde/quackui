@@ -1212,6 +1212,8 @@ describe.skipIf(!hasDb)("access control", () => {
         role: "viewer",
         body: { expectedModelVersion: 1, specs: [spec] },
       },
+      "GET /api/ask": { kind: "open" },
+      "POST /api/models/:id/ask": { kind: "item", role: "editor", body: { question: "x" } },
       "GET /api/reports": { kind: "open" },
       "POST /api/reports": { kind: "open" },
       "GET /api/reports/:id": { kind: "item", role: "viewer" },

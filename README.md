@@ -231,6 +231,31 @@ nothing a formula says reaches DuckDB as SQL. See `packages/formula/README.md` f
 Older QuackUI clients can't save a model or report that has calculations; the server refuses
 the save instead of dropping them.
 
+## Ask your data
+
+Editors can type a question such as "revenue by region last quarter" in **File › New › Ask your
+data** and get a draft report: one table, chart, crosstab or KPI, with the fields, filters and
+calculations it chose listed in words beside a preview. **Create report** saves it as an
+ordinary report to edit like any other; nothing about the question is kept.
+
+It is off until an AI provider is configured:
+
+```sh
+QUACKUI_AI_PROVIDER=anthropic        # or openai: any OpenAI-compatible server
+QUACKUI_AI_API_KEY=...               # or QUACKUI_AI_API_KEY_FILE=/run/secrets/ai_api_key
+# QUACKUI_AI_MODEL=claude-opus-5-5   # the default for anthropic; required for openai
+# QUACKUI_AI_BASE_URL=http://ollama:11434/v1   # a self-hosted or gateway endpoint
+# QUACKUI_AI_TIMEOUT_S=60            # per attempt; a question takes up to three
+```
+
+What the provider sees: the question, today's date, the model's name and description, its
+tables' labels and descriptions, and the id, label, type, table, folder and (for measures)
+aggregation of each field the asker may see. It never sees data values,
+SQL, row rules, other models, who is asking, or fields hidden or masked from the asker. Every
+answer is checked like a saved report and compiled as the asker before it is shown, and the
+preview runs with the asker's row and column security. Each editor may ask 20 questions in 10
+minutes; questions are recorded in the audit log without their text.
+
 ## Single sign-on
 
 QuackUI can sign people in through one OpenID Connect provider (Entra ID, Okta, Google, Keycloak,
