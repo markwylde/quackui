@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { AccountPage } from "@/file/AccountPage";
 import { AttributesPage } from "@/file/AttributesPage";
 import { AuditPage } from "@/file/AuditPage";
+import { DefinitionsPage } from "@/file/DefinitionsPage";
 import { DestinationsPage } from "@/file/DestinationsPage";
 import { EmbeddingPage } from "@/file/EmbeddingPage";
 import { GroupsPage } from "@/file/GroupsPage";
@@ -37,6 +38,7 @@ const PAGES: Record<FilePage, () => ReactNode> = {
   audit: () => <AuditPage />,
   usage: () => <UsagePage />,
   queries: () => <QueriesPage />,
+  definitions: () => <DefinitionsPage />,
   account: () => <AccountPage />,
 };
 

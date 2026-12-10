@@ -261,6 +261,16 @@ describe("api proxy", () => {
     expect(maxBodyFromEnv({ QUACKUI_MAX_UPLOAD_MB: "10" })).toBe(11 * 1024 * 1024);
   });
 
+  test("definitions routes get the API's definitions time limit plus a margin", () => {
+    for (const path of [
+      "/api/definitions/export",
+      "/api/definitions/import/preview",
+      "/api/definitions/import",
+    ])
+      expect(longRouteTimeout("POST", path)).toBe(265_000);
+    expect(longRouteTimeout("POST", "/api/definitions/other")).toBeNull();
+  });
+
   test("export routes get the export time limit plus a margin", () => {
     const opts = { queryBatchTimeoutS: 30, exportTimeoutS: 300 };
     expect(longRouteTimeout("POST", "/api/reports/r1/export", opts)).toBe(310_000);

@@ -3,6 +3,7 @@ import {
   type AcknowledgeOverlap,
   AggregateListSchema,
   AggregateSchema,
+  type ApplyImportRequest,
   AskAvailabilitySchema,
   AskResponseSchema,
   AttributeListResponseSchema,
@@ -43,6 +44,7 @@ import {
   EmbedAppSecretResponseSchema,
   type EmbedViewRequest,
   EXPORT_NOTICES_HEADER,
+  type ExportDefinitionsRequest,
   type ExportNotice,
   FolderGrantsResponseSchema,
   FolderListResponseSchema,
@@ -53,6 +55,8 @@ import {
   type GroupRequest,
   type HealthResponse,
   HealthResponseSchema,
+  ImportPlanSchema,
+  ImportResultSchema,
   type LoginRequest,
   MeResponseSchema,
   ModelDetailResponseSchema,
@@ -63,6 +67,7 @@ import {
   type OidcLinkRequest,
   OidcLinkResponseSchema,
   PASSWORD_CHANGE_REQUIRED,
+  type PreviewImportRequest,
   PrivateFolderListResponseSchema,
   type Problem,
   type PutAttributeValuesRequest,
@@ -628,6 +633,15 @@ export const api = {
     const qs = p.toString();
     return request(`/api/audit${qs ? `?${qs}` : ""}`, AuditListResponseSchema);
   },
+  /** Models and shared reports as a definitions bundle (models-reports-as-code). */
+  exportDefinitions: (body: ExportDefinitionsRequest) =>
+    exportFile("/api/definitions/export", body),
+  /** Checks a bundle against this environment; changes nothing. */
+  previewImport: (body: PreviewImportRequest) =>
+    request("/api/definitions/import/preview", ImportPlanSchema, { method: "POST", body }),
+  /** Applies a previewed bundle. */
+  applyImport: (body: ApplyImportRequest) =>
+    request("/api/definitions/import", ImportResultSchema, { method: "POST", body }),
   /** Every matching entry as CSV. */
   exportAudit: (filter: AuditFilter, signal?: AbortSignal) =>
     exportFile("/api/audit/export", filter, signal),

@@ -9,7 +9,8 @@
     "./chart-option-work": "./src/chart-option-work.ts",
     "./chart-option-write": "./src/chart-option-write.ts",
     "./chart-options": "./src/chart-options.ts",
-    "./chart-option-index": "./src/chart-option-index.ts"
+    "./chart-option-index": "./src/chart-option-index.ts",
+    "./definitions": "./src/definitions.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
