@@ -21,6 +21,11 @@ export const EXPORT_PROXY_TIMEOUT_MS =
  */
 export const EXPORT_PROXY_ROUTE = "^/api/(?:(?:(?:reports|runs)/[^/]+|audit)/export|embed/view)/?$";
 
+/** Asking the AI provider (`POST /api/models/:id/ask`): up to three attempts (as server.ts). */
+export const ASK_PROXY_TIMEOUT_MS =
+  (seconds(process.env.QUACKUI_AI_TIMEOUT_S, 60) * 3 + MARGIN_S) * 1000;
+export const ASK_PROXY_ROUTE = "^/api/models/[^/]+/ask/?$";
+
 // Same contract as the production proxy (server.ts): Host preserved, client-sent forwarding
 // headers dropped, X-Forwarded-* set from the connection Vite actually received.
 const api = (extra: ProxyOptions = {}): ProxyOptions => ({
@@ -74,6 +79,7 @@ export default defineConfig({
         timeout: EXPORT_PROXY_TIMEOUT_MS,
         proxyTimeout: EXPORT_PROXY_TIMEOUT_MS,
       }),
+      [ASK_PROXY_ROUTE]: api({ timeout: ASK_PROXY_TIMEOUT_MS, proxyTimeout: ASK_PROXY_TIMEOUT_MS }),
       "/api": api(),
     },
   },

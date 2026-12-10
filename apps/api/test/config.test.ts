@@ -236,3 +236,86 @@ test("metrics: on by default, can be turned off, token optional and at least 16 
     /QUACKUI_METRICS_TOKEN/,
   );
 });
+
+describe("ask your data provider (ask-your-data)", () => {
+  const fails = (env: Record<string, string>, needle: string, readFile?: (p: string) => string) => {
+    let message = "";
+    try {
+      loadConfig(env, readFile);
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConfigError);
+      message = (e as Error).message;
+    }
+    expect(message).toContain(needle);
+  };
+
+  test("off without a provider", () => {
+    expect(loadConfig({}).ai).toBeNull();
+  });
+
+  test("anthropic defaults its model and per-attempt timeout", () => {
+    expect(
+      loadConfig({ QUACKUI_AI_PROVIDER: "anthropic", QUACKUI_AI_API_KEY: "sk-test" }).ai,
+    ).toEqual({
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+      apiKey: "sk-test",
+      baseUrl: null,
+      timeoutMs: 60_000,
+    });
+  });
+
+  test("an unknown provider stops startup", () => {
+    fails({ QUACKUI_AI_PROVIDER: "gemini" }, "QUACKUI_AI_PROVIDER: must be anthropic or openai");
+  });
+
+  test("openai needs a model", () => {
+    fails(
+      { QUACKUI_AI_PROVIDER: "openai", QUACKUI_AI_API_KEY: "k" },
+      "QUACKUI_AI_MODEL: is required",
+    );
+  });
+
+  test("anthropic needs a key", () => {
+    fails({ QUACKUI_AI_PROVIDER: "anthropic" }, "QUACKUI_AI_API_KEY: an API key is required");
+  });
+
+  test("a keyless OpenAI-compatible server needs a base URL", () => {
+    fails(
+      { QUACKUI_AI_PROVIDER: "openai", QUACKUI_AI_MODEL: "llama" },
+      "an API key or QUACKUI_AI_BASE_URL is required",
+    );
+    expect(
+      loadConfig({
+        QUACKUI_AI_PROVIDER: "openai",
+        QUACKUI_AI_MODEL: "llama",
+        QUACKUI_AI_BASE_URL: "http://ollama:11434/v1/",
+      }).ai,
+    ).toMatchObject({ apiKey: null, baseUrl: "http://ollama:11434/v1" });
+    fails(
+      { QUACKUI_AI_PROVIDER: "openai", QUACKUI_AI_MODEL: "x", QUACKUI_AI_BASE_URL: "ftp://x" },
+      "QUACKUI_AI_BASE_URL",
+    );
+  });
+
+  test("the key file is read and trimmed; missing, empty or doubled keys stop startup", () => {
+    const env = { QUACKUI_AI_PROVIDER: "anthropic", QUACKUI_AI_API_KEY_FILE: "/run/key" };
+    expect(loadConfig(env, () => "sk-file\n").ai?.apiKey).toBe("sk-file");
+    fails(env, "QUACKUI_AI_API_KEY_FILE: can't read /run/key", () => {
+      throw new Error("ENOENT");
+    });
+    fails(env, "QUACKUI_AI_API_KEY_FILE: /run/key is empty", () => "  \n");
+    fails({ ...env, QUACKUI_AI_API_KEY: "k" }, "not both", () => "k");
+  });
+
+  test("the per-attempt timeout is whole seconds from 5 to 600", () => {
+    const env = { QUACKUI_AI_PROVIDER: "anthropic", QUACKUI_AI_API_KEY: "k" };
+    expect(loadConfig({ ...env, QUACKUI_AI_TIMEOUT_S: "600" }).ai?.timeoutMs).toBe(600_000);
+    for (const bad of ["4", "601", "1.5", "soon"])
+      fails({ ...env, QUACKUI_AI_TIMEOUT_S: bad }, "QUACKUI_AI_TIMEOUT_S");
+  });
+
+  test("settings without a provider are refused", () => {
+    fails({ QUACKUI_AI_MODEL: "x" }, "QUACKUI_AI_MODEL: needs QUACKUI_AI_PROVIDER");
+  });
+});

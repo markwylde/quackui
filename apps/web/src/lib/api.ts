@@ -3,6 +3,8 @@ import {
   type AcknowledgeOverlap,
   AggregateListSchema,
   AggregateSchema,
+  AskAvailabilitySchema,
+  AskResponseSchema,
   AttributeListResponseSchema,
   AttributeResponseSchema,
   type AuditFilter,
@@ -345,6 +347,9 @@ export const api = {
     request("/api/models/refresh", RefreshModelResponseSchema, { body }),
   listModels: async () => (await request("/api/models", ModelListResponseSchema)).models,
   getModel: (id: string) => request(`/api/models/${id}`, ModelDetailResponseSchema),
+  askAvailability: () => request("/api/ask", AskAvailabilitySchema),
+  ask: (modelId: string, question: string, signal?: AbortSignal) =>
+    request(`/api/models/${modelId}/ask`, AskResponseSchema, { body: { question }, signal }),
   modelVersions: async (id: string) =>
     (await request(`/api/models/${id}/versions`, VersionListResponseSchema)).versions,
   // Saves declare what this client understands, so it can't drop calculations it can't show.

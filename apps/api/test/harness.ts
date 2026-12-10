@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { createRoutes, notFound } from "../src/app.ts";
+import { type AskProvider, createProvider } from "../src/ask/provider.ts";
+import { type AskRateLimit, AskService } from "../src/ask/service.ts";
 import { ensureBootstrapAdmin } from "../src/auth/bootstrap.ts";
 import { type OidcFetch, OidcService } from "../src/auth/oidc.ts";
 import { PasswordResetService } from "../src/auth/password-reset.ts";
@@ -97,6 +99,9 @@ export async function startApp(
     network?: Network;
     /** Leave the default admin password needing a change, as on a real first boot. */
     keepPasswordChange?: boolean;
+    /** Stands in for the AI provider (ask-your-data); asking is off without it unless config sets one. */
+    askProvider?: AskProvider;
+    askRate?: AskRateLimit;
   } = {},
 ): Promise<TestApp & { db: Awaited<ReturnType<typeof freshDatabase>>; oidc: OidcService | null }> {
   const db = opts.db ?? (await freshDatabase());
@@ -147,6 +152,16 @@ export async function startApp(
       deliveries,
       passwordResets,
       oidc,
+      ...(opts.askProvider || opts.askRate
+        ? {
+            ask: new AskService(
+              db.sql,
+              opts.askProvider ?? createProvider(config.ai),
+              queries,
+              opts.askRate,
+            ),
+          }
+        : {}),
     }),
     fetch: (req) => notFound(req),
   });

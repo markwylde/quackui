@@ -10,6 +10,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
     "@quackui/catalog": "workspace:*",
     "@quackui/export": "workspace:*",
     "@quackui/formula": "workspace:*",

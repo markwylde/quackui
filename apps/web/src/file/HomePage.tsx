@@ -6,6 +6,7 @@ import {
   FileBarChart2,
   FilePlus2,
   Loader2,
+  Sparkles,
   Star,
   TriangleAlert,
 } from "lucide-react";
@@ -15,7 +16,15 @@ import { RUN_STATUS_LABEL, RUN_STATUS_TONE, triggerText } from "@/components/run
 import { when } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { MODELS_KEY, REPORTS_KEY, RUNS_KEY, SOURCES_KEY, sourcesPollInterval } from "@/lib/keys";
+import {
+  ASK_KEY,
+  MODELS_KEY,
+  REPORTS_KEY,
+  RUNS_KEY,
+  SOURCES_KEY,
+  sourcesPollInterval,
+} from "@/lib/keys";
+import { cn } from "@/lib/utils";
 import { useShell } from "@/shell/context";
 import { DOCS } from "@/shell/documents";
 import { FilePage } from "@/shell/ListPreview";
@@ -88,6 +97,12 @@ export function HomePage() {
   const isEditor = hasRole(user, "editor");
   const isAdmin = hasRole(user, "admin");
   const hasModel = (models.data?.length ?? 0) > 0;
+  const askable = useQuery({
+    queryKey: ASK_KEY,
+    queryFn: api.askAvailability,
+    enabled: isEditor,
+  });
+  const canAsk = isEditor && askable.data?.available === true;
 
   return (
     <FilePage
@@ -120,13 +135,26 @@ export function HomePage() {
       )}
 
       {isEditor && (
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
+        <div
+          className={cn(
+            "grid grid-cols-1 gap-3.5",
+            canAsk && isAdmin ? "md:grid-cols-2 xl:grid-cols-4" : "lg:grid-cols-3",
+          )}
+        >
           <StartCard
             to="/new?kind=report"
             icon={FilePlus2}
             title="New report"
             body="Pick a model, name it, start dragging fields"
           />
+          {canAsk && (
+            <StartCard
+              to="/new?kind=ask"
+              icon={Sparkles}
+              title="Ask your data"
+              body="Describe what you want to see; get a draft report"
+            />
+          )}
           {isAdmin && (
             <StartCard
               to="/new?kind=model"

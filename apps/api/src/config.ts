@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { extensionDir } from "@quackui/catalog";
 import { DEFAULT_QUERY_BATCH_TIMEOUT_S } from "@quackui/shared";
 import { z } from "zod";
@@ -78,6 +79,16 @@ const ConfigSchema = z.object({
   QUACKUI_PASSWORD_LOGIN: z.enum(["all", "admins"]).default("all"),
   QUACKUI_METRICS: bool.default(true),
   QUACKUI_METRICS_TOKEN: z.string().trim().min(16).optional(),
+  QUACKUI_AI_PROVIDER: z
+    .enum(["anthropic", "openai"], { message: "must be anthropic or openai" })
+    .optional(),
+  QUACKUI_AI_MODEL: z.string().trim().min(1).max(200).optional(),
+  QUACKUI_AI_API_KEY: z.string().trim().min(1).optional(),
+  QUACKUI_AI_API_KEY_FILE: z.string().min(1).optional(),
+  QUACKUI_AI_BASE_URL: z
+    .url({ protocol: /^https?$/, message: "must be an http or https URL" })
+    .optional(),
+  QUACKUI_AI_TIMEOUT_S: z.coerce.number().int().min(5).max(600).default(60),
 });
 
 const GroupMapSchema = z.record(
@@ -129,6 +140,21 @@ export type DeliveryConfig = {
   /** Lower-case host names whose webhooks may use private addresses. */
   allowedHosts: string[];
 };
+
+/** Ask your data's AI provider (ask-your-data D5). */
+export type AiConfig = {
+  provider: "anthropic" | "openai";
+  model: string;
+  /** null: an OpenAI-compatible server that takes no key. */
+  apiKey: string | null;
+  /** Without a trailing slash; null for the provider's own API. */
+  baseUrl: string | null;
+  /** Per provider attempt. */
+  timeoutMs: number;
+};
+
+/** Anthropic's model when `QUACKUI_AI_MODEL` is unset. */
+export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5";
 
 export type QueryConfig = {
   timeoutMs: number;
@@ -182,11 +208,16 @@ export type Config = {
   passwordLogin: "all" | "admins";
   /** Prometheus `/metrics`: on unless disabled; a bearer token when set. */
   metrics: { enabled: boolean; token: string | null };
+  /** Ask your data, or null when no provider is configured. */
+  ai: AiConfig | null;
 };
 
 export class ConfigError extends Error {}
 
-export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+export function loadConfig(
+  env: Record<string, string | undefined> = process.env,
+  readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): Config {
   // Treat empty strings as unset so `${VAR:-}` in compose falls back to defaults.
   const cleaned = Object.fromEntries(
     Object.entries(env).filter(([, v]) => v !== undefined && v !== ""),
@@ -272,6 +303,59 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     oidc,
     passwordLogin: c.QUACKUI_PASSWORD_LOGIN,
     metrics: { enabled: c.QUACKUI_METRICS, token: c.QUACKUI_METRICS_TOKEN ?? null },
+    ai: parseAi(c, readFile),
+  };
+}
+
+function parseAi(
+  c: z.infer<typeof ConfigSchema>,
+  readFile: (path: string) => string,
+): AiConfig | null {
+  const fail = (key: string, msg: string): never => {
+    throw new ConfigError(`Invalid configuration:\n  ${key}: ${msg}`);
+  };
+  const provider = c.QUACKUI_AI_PROVIDER;
+  if (!provider) {
+    const stray = (
+      [
+        "QUACKUI_AI_MODEL",
+        "QUACKUI_AI_API_KEY",
+        "QUACKUI_AI_API_KEY_FILE",
+        "QUACKUI_AI_BASE_URL",
+      ] as const
+    ).find((k) => c[k] !== undefined);
+    if (stray) fail(stray, "needs QUACKUI_AI_PROVIDER");
+    return null;
+  }
+  if (c.QUACKUI_AI_API_KEY && c.QUACKUI_AI_API_KEY_FILE)
+    fail(
+      "QUACKUI_AI_API_KEY_FILE",
+      "set either QUACKUI_AI_API_KEY or QUACKUI_AI_API_KEY_FILE, not both",
+    );
+  let apiKey = c.QUACKUI_AI_API_KEY ?? null;
+  if (c.QUACKUI_AI_API_KEY_FILE) {
+    let text = "";
+    try {
+      text = readFile(c.QUACKUI_AI_API_KEY_FILE).trim();
+    } catch {
+      fail("QUACKUI_AI_API_KEY_FILE", `can't read ${c.QUACKUI_AI_API_KEY_FILE}`);
+    }
+    if (!text) fail("QUACKUI_AI_API_KEY_FILE", `${c.QUACKUI_AI_API_KEY_FILE} is empty`);
+    apiKey = text;
+  }
+  const baseUrl = c.QUACKUI_AI_BASE_URL ? c.QUACKUI_AI_BASE_URL.replace(/\/+$/, "") : null;
+  if (provider === "anthropic" && !apiKey)
+    fail("QUACKUI_AI_API_KEY", "an API key is required for anthropic (or QUACKUI_AI_API_KEY_FILE)");
+  if (provider === "openai" && !c.QUACKUI_AI_MODEL)
+    fail("QUACKUI_AI_MODEL", "is required for openai");
+  if (provider === "openai" && !apiKey && !baseUrl)
+    fail("QUACKUI_AI_API_KEY", "an API key or QUACKUI_AI_BASE_URL is required for openai");
+  return {
+    provider,
+    model: c.QUACKUI_AI_MODEL ?? DEFAULT_ANTHROPIC_MODEL,
+    apiKey,
+    baseUrl,
+    timeoutMs: c.QUACKUI_AI_TIMEOUT_S * 1000,
   };
 }
 

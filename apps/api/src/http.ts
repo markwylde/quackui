@@ -7,6 +7,7 @@ import {
 } from "@quackui/shared";
 import type { Server, SQL } from "bun";
 import type { z } from "zod";
+import type { AskService } from "./ask/service.ts";
 import { type AuditFn, recordAudit } from "./audit/record.ts";
 import type { OidcService } from "./auth/oidc.ts";
 import type { PasswordResetService } from "./auth/password-reset.ts";
@@ -90,6 +91,8 @@ export type AppDeps = {
   passwordResets: PasswordResetService;
   /** Single sign-on, when configured. */
   oidc?: OidcService | null;
+  /** Ask your data; built from `config.ai` when left out. */
+  ask?: AskService;
 };
 
 export type Ctx = {

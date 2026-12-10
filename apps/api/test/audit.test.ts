@@ -108,6 +108,7 @@ describe("entry details", () => {
 
 /** Mutating routes, and the sign-in callback, that record. Their entries are asserted below. */
 const RECORDED = [
+  "POST /api/models/:id/ask",
   "POST /api/auth/forgot-password",
   "POST /api/auth/reset-password",
   "POST /api/auth/login",

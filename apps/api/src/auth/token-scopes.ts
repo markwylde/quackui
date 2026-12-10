@@ -33,6 +33,8 @@ export const TOKEN_ROUTES: Record<string, RouteScope> = {
   "POST /api/models/:id/query": "data:read",
   "POST /api/models/:id/query/sql": "data:read",
   "POST /api/models/:id/query/batch": "data:read",
+  "GET /api/ask": "reports:read",
+  "POST /api/models/:id/ask": "reports:write",
   "POST /api/reports/:id/export": "data:read",
 
   "POST /api/reports/:id/runs": "runs:write",

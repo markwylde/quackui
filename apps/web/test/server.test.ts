@@ -273,6 +273,11 @@ describe("api proxy", () => {
     expect(longRouteTimeout("GET", "/api/reports/r1/export", opts)).toBeNull();
     expect(longRouteTimeout("POST", "/api/reports/r1/runs", opts)).toBeNull();
     expect(longRouteTimeout("POST", "/api/reports/r1/export/x", opts)).toBeNull();
+    // Asking: three provider attempts and the margin.
+    expect(longRouteTimeout("POST", "/api/models/m1/ask", { aiTimeoutS: 40 })).toBe(130_000);
+    expect(longRouteTimeout("POST", "/api/models/m1/ask")).toBe(190_000);
+    expect(longRouteTimeout("GET", "/api/ask")).toBeNull();
+    expect(longRouteTimeout("POST", "/api/models/m1/ask/x")).toBeNull();
     expect(secondsFromEnv(undefined, 120)).toBe(120);
     expect(secondsFromEnv("45", 120)).toBe(45);
     expect(secondsFromEnv("nope", 120)).toBe(120);

@@ -3,6 +3,9 @@ import { columnSecurityRoutes } from "./access/columnroutes.ts";
 import { accessRoutes } from "./access/routes.ts";
 import { rowSecurityRoutes } from "./access/rowroutes.ts";
 import { aggregateRoutes } from "./aggregates/routes.ts";
+import { createProvider } from "./ask/provider.ts";
+import { askRoutes } from "./ask/routes.ts";
+import { AskService } from "./ask/service.ts";
 import { auditRoutes } from "./audit/routes.ts";
 import { OidcService } from "./auth/oidc.ts";
 import { authRoutes } from "./auth/routes.ts";
@@ -36,6 +39,9 @@ export function createRoutes(input: AppDeps) {
   const deps: AppDeps = {
     ...input,
     oidc: input.oidc ?? (oidcSettings ? new OidcService(oidcSettings) : null),
+    ask:
+      input.ask ??
+      new AskService(input.sql, createProvider(input.config?.ai ?? null), input.queries),
   };
   const handler = makeHandler(deps, sessionResolver, tokenResolver);
   const routes = {
@@ -49,6 +55,7 @@ export function createRoutes(input: AppDeps) {
     ...modelRoutes(handler),
     ...aggregateRoutes(handler),
     ...queryRoutes(handler),
+    ...askRoutes(handler, deps.ask as AskService),
     ...reportRoutes(handler),
     ...imageRoutes(handler),
     ...revisionRoutes(handler),

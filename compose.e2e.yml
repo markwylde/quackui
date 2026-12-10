@@ -1,5 +1,6 @@
 # Added by scripts/e2e.sh: a stand-in OpenID Connect provider so the browser tests can sign in
-# with single sign-on, and a mail server that keeps what it is sent. Never use these settings outside tests.
+# with single sign-on, a stand-in AI provider for Ask your data, and a mail server that keeps what
+# it is sent. Never use these settings outside tests.
 services:
   oidc:
     image: oven/bun:1-debian
@@ -20,6 +21,27 @@ services:
           "bun",
           "-e",
           "const r = await fetch('http://localhost:9000/health'); process.exit(r.ok ? 0 : 1)",
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # An OpenAI-compatible stand-in for Ask your data (e2e/ai/provider.ts).
+  ai:
+    image: oven/bun:1-debian
+    working_dir: /w
+    volumes:
+      - .:/w:ro
+    command: ["bun", "e2e/ai/provider.ts"]
+    environment:
+      PORT: "9100"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "const r = await fetch('http://localhost:9100/health'); process.exit(r.ok ? 0 : 1)",
         ]
       interval: 2s
       timeout: 5s
@@ -59,3 +81,6 @@ services:
       QUACKUI_OIDC_LABEL: Sign in with Test IdP
       QUACKUI_OIDC_GROUP_MAP: '{"finance":"SSO Finance"}'
       QUACKUI_OIDC_ALLOW_HTTP: "true"
+      QUACKUI_AI_PROVIDER: openai
+      QUACKUI_AI_MODEL: e2e-stand-in
+      QUACKUI_AI_BASE_URL: http://ai:9100/v1

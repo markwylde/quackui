@@ -46,6 +46,7 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   "embed.rotate": "Rotated embedding secret",
   "embed.delete": "Deleted embedding app",
   "report.create": "Created report",
+  "report.ask": "Asked a question",
   "report.update": "Saved report",
   "report.restore": "Restored report revision",
   "report.duplicate": "Duplicated report",
@@ -96,6 +97,7 @@ const FAILED_LABEL: Partial<Record<AuditAction, string>> = {
   "delivery.result": "Delivery failed",
   "destination.test": "Destination test failed",
   "source.postgres.test": "Postgres connection test failed",
+  "report.ask": "Question not answered",
 };
 
 export function actionLabel(e: Pick<AuditEntry, "action" | "outcome">): string {
