@@ -1118,6 +1118,10 @@ describe.skipIf(!hasDb)("access control", () => {
       "PUT /api/audit/settings": { kind: "open" },
       "GET /api/usage/reports": { kind: "open" },
       "GET /api/usage/models": { kind: "open" },
+      // Admin only; the roles are covered in definitions.test.ts.
+      "POST /api/definitions/export": { kind: "open" },
+      "POST /api/definitions/import/preview": { kind: "open" },
+      "POST /api/definitions/import": { kind: "open" },
       // Admin only; the roles are covered in query-monitor.test.ts.
       "GET /api/queries/status": { kind: "open" },
       "GET /api/queries/active": { kind: "open" },
