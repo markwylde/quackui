@@ -19,6 +19,9 @@ const ConfigSchema = z.object({
   QUACKUI_ADMIN_PASSWORD: z.string().min(8).default(DEFAULT_ADMIN_PASSWORD),
   QUACKUI_DATA_DIR: z.string().default("/data"),
   QUACKUI_UPLOADS_DIR: z.string().default("/uploads"),
+  QUACKUI_AGGREGATES_DIR: z.string().default("/aggregates"),
+  QUACKUI_AGGREGATE_MAX_ROWS: z.coerce.number().int().min(1).max(1_000_000_000).default(5_000_000),
+  QUACKUI_AGGREGATE_TIMEOUT_S: z.coerce.number().int().min(5).max(86_400).default(600),
   QUACKUI_SAMPLES: bool.default(true),
   QUACKUI_SAMPLE_SCALE: z.enum(["small", "medium", "large"]).default("medium"),
   QUACKUI_MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(1_048_576).default(2048),
@@ -140,6 +143,16 @@ export type QueryConfig = {
   cacheTtlMs: number;
   cacheMaxBytes: number;
   cacheTotalBytes: number;
+  /** Aggregate tables (pre-aggregated-tables). */
+  aggregates: AggregateConfig;
+};
+
+export type AggregateConfig = {
+  dir: string;
+  maxRows: number;
+  timeoutMs: number;
+  /** How long files of replaced or deleted builds are kept for queries and runs reading them. */
+  graceMs: number;
 };
 
 export type Config = {
@@ -216,6 +229,20 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       cacheTtlMs: c.QUACKUI_QUERY_CACHE_TTL_MIN * 60_000,
       cacheMaxBytes: c.QUACKUI_QUERY_CACHE_MAX_KB * 1024,
       cacheTotalBytes: c.QUACKUI_QUERY_CACHE_TOTAL_MB * 1024 * 1024,
+      aggregates: {
+        dir: c.QUACKUI_AGGREGATES_DIR,
+        maxRows: c.QUACKUI_AGGREGATE_MAX_ROWS,
+        timeoutMs: c.QUACKUI_AGGREGATE_TIMEOUT_S * 1000,
+        graceMs:
+          Math.max(
+            c.QUACKUI_QUERY_TIMEOUT_S,
+            c.QUACKUI_QUERY_BATCH_TIMEOUT_S,
+            c.QUACKUI_RUN_TIMEOUT_S,
+            c.QUACKUI_EXPORT_TIMEOUT_S,
+          ) *
+            1000 +
+          5 * 60_000,
+      },
     },
     reportRevisions: c.QUACKUI_REPORT_REVISIONS,
     runs: {

@@ -176,6 +176,8 @@ export const QueryResultSchema = z.object({
   resolvedPeriods: z.array(ResolvedPeriodSchema).optional(),
   /** The caller's row scope for this request. Never cached. */
   rowScope: RowScopeSchema.optional(),
+  /** Ids of the aggregate tables that answered any of its passes (pre-aggregated-tables). */
+  aggregates: z.array(z.string()).optional(),
 });
 export type QueryResult = z.infer<typeof QueryResultSchema>;
 

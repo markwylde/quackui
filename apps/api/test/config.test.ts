@@ -55,6 +55,29 @@ test("query limits have defaults and are validated", () => {
   expect(() => loadConfig({ QUACKUI_QUERY_MEMORY_MB: "10" })).toThrow(/QUACKUI_QUERY_MEMORY_MB/);
 });
 
+test("aggregate settings have defaults and are validated", () => {
+  expect(loadConfig({}).query.aggregates).toEqual({
+    dir: "/aggregates",
+    maxRows: 5_000_000,
+    timeoutMs: 600_000,
+    // The longest of the query, batch, run and export timeouts, plus five minutes.
+    graceMs: 3_600_000 + 300_000,
+  });
+  const c = loadConfig({
+    QUACKUI_AGGREGATES_DIR: "/srv/agg",
+    QUACKUI_AGGREGATE_MAX_ROWS: "1000",
+    QUACKUI_AGGREGATE_TIMEOUT_S: "30",
+    QUACKUI_RUN_TIMEOUT_S: "60",
+  }).query.aggregates;
+  expect(c).toEqual({ dir: "/srv/agg", maxRows: 1000, timeoutMs: 30_000, graceMs: 420_000 });
+  expect(() => loadConfig({ QUACKUI_AGGREGATE_MAX_ROWS: "0" })).toThrow(
+    /QUACKUI_AGGREGATE_MAX_ROWS/,
+  );
+  expect(() => loadConfig({ QUACKUI_AGGREGATE_TIMEOUT_S: "1" })).toThrow(
+    /QUACKUI_AGGREGATE_TIMEOUT_S/,
+  );
+});
+
 describe("single sign-on settings", () => {
   const sso = {
     QUACKUI_PUBLIC_URL: "https://bi.example.com",

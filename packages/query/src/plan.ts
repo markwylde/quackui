@@ -16,6 +16,7 @@ import {
   type TableRef,
   todayIn,
 } from "@quackui/shared";
+import type { AggregateCandidate } from "./aggregates.ts";
 import { visibleModel } from "./columns.ts";
 import { type ResolvedRowFilter, resolveRowFilter } from "./rowfilter.ts";
 import {
@@ -43,6 +44,8 @@ export type Pass = {
   latestOver?: Dimension;
   /** Tree of the pass root, for table aliases. */
   tableKeys: string[];
+  /** The aggregate table answering this pass instead of base rows (pre-aggregated-tables). */
+  aggregate?: AggregateCandidate;
 };
 
 export type Plan = {

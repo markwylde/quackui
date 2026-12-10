@@ -1,4 +1,5 @@
 export * from "./access.ts";
+export * from "./aggregates.ts";
 export * from "./aggregation.ts";
 export * from "./attributes.ts";
 export * from "./audit.ts";

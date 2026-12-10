@@ -40,6 +40,12 @@ owners="$(as_root stat -c '%u %n' /t/case-a/mine.txt /t/case-a/samples/probe)"
 [[ "$owners" == *"4242 /t/case-a/mine.txt"* && "$owners" == *"4242 /t/case-a/samples/probe"* ]] || die "A: ownership: $owners"
 ok "private 0700 folder: runs as its owner, neighbour untouched"
 
+# A2: the aggregates and uploads directories are writable by the run user.
+out="$(docker run --rm -v "$TMP/case-a":/data "$IMAGE" sh -c 'touch /aggregates/probe /uploads/probe && stat -c "%u" /aggregates/probe')" ||
+  die "A2: aggregates directory should be writable"
+[[ "$out" == *"4242"* ]] || die "A2: aggregate file owner: $out"
+ok "aggregates directory writable by the run user"
+
 # B: same folder, explicit uid that cannot traverse it -> clear error, nothing changed.
 if out="$(run -e QUACKUI_UID=1000 -e QUACKUI_GID=1000 -v "$TMP/case-a":/data 2>&1)"; then die "B: should refuse"; fi
 [[ "$out" == *"cannot reach"* ]] || die "B: unexpected message: $out"
