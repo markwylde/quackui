@@ -115,8 +115,22 @@ function AggregateForm({
           autoRefresh: true,
         },
   );
-  const table = facts.find((t) => refKey(t.ref) === draft.table);
+  const table =
+    facts.find((t) => refKey(t.ref) === draft.table) ??
+    (initial && refKey(initial.table) === draft.table
+      ? { id: "current", ref: initial.table, label: initial.table.table }
+      : undefined);
+  const options =
+    table && !facts.includes(table as (typeof facts)[number]) ? [table, ...facts] : facts;
   const choices = table ? aggregateChoices(def, table.ref) : { grain: [], measures: [] };
+  // Items an invalid aggregate keeps that the model no longer offers, so they can be removed.
+  const offered = new Set([
+    ...choices.grain.flatMap((g) => g.dimensions.map((d) => d.id)),
+    ...choices.measures.map((m) => m.id),
+  ]);
+  const gone = [...draft.grain, ...draft.measures]
+    .filter((id) => !offered.has(id))
+    .map((id) => ({ id, label: id }));
   const save = useMutation({
     mutationFn: () => {
       if (!table) throw new Error("Pick a fact table");
@@ -162,7 +176,7 @@ function AggregateForm({
           value={draft.table}
           onChange={(e) => setDraft({ ...draft, table: e.target.value, grain: [], measures: [] })}
         >
-          {facts.map((t) => (
+          {options.map((t) => (
             <option key={t.id} value={refKey(t.ref)}>
               {t.label}
             </option>
@@ -198,6 +212,23 @@ function AggregateForm({
           />
         </div>
       </div>
+      {gone.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <h4 className="text-xs font-semibold text-fg-2">No longer in the model</h4>
+          <Checklist
+            label="No longer in the model"
+            items={gone}
+            selected={gone.map((g) => g.id)}
+            onChange={(keep) =>
+              setDraft({
+                ...draft,
+                grain: draft.grain.filter((id) => offered.has(id) || keep.includes(id)),
+                measures: draft.measures.filter((id) => offered.has(id) || keep.includes(id)),
+              })
+            }
+          />
+        </div>
+      )}
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
@@ -376,6 +407,7 @@ export function AggregatesDialog({
         <div className="flex flex-col gap-3">
           {editing ? (
             <AggregateForm
+              key={editing === "new" ? "new" : editing.id}
               modelId={model.id}
               def={definition}
               initial={editing === "new" ? null : editing}

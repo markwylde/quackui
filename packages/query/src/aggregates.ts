@@ -2,7 +2,6 @@
  * Aggregate tables (pre-aggregated-tables): validation, signature, build SQL, and which passes an
  * aggregate can answer with a result equivalent to reading base rows.
  */
-import type { SourceCatalogs } from "@quackui/catalog/validate";
 import type { Expr } from "@quackui/formula";
 import {
   type AggregateDefinition,
@@ -67,7 +66,7 @@ export function validateAggregate(
   const problems: Problems = [];
   const tableKey = refKey(agg.table);
   const table = def.tables.find((t) => refKey(t.ref) === tableKey);
-  if (!table || table.role !== "fact") {
+  if (table?.role !== "fact") {
     problems.push({
       item: tableKey,
       message: table
@@ -317,7 +316,7 @@ export function fits(plan: Plan, pass: Pass, candidate: AggregateCandidate): boo
   const grain = new Set(candidate.grain);
   const covered = (d: QDim) => {
     const reads = dimReads(d);
-    return reads !== null && reads.every((id) => grain.has(id));
+    return reads?.every((id) => grain.has(id)) ?? false;
   };
   if (!plan.resolved.dims.every(covered)) return false;
   if (!plan.resolved.dimFilters.every(({ dim }) => covered(dim))) return false;

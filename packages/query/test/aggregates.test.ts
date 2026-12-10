@@ -44,6 +44,27 @@ const returned = M("returns", "return_quantity", "sum");
 const onHand = M("inventory_snapshots", "on_hand_qty", "sum");
 const snapshots = M("inventory_snapshots", "*", "count");
 
+const priceMin = M("sales", "unit_price", "min");
+const priceMax = M("sales", "unit_price", "max");
+const onHandMax = M("inventory_snapshots", "on_hand_qty", "max");
+
+/** The sample model plus min and max measures (a semi-additive one included). */
+function withMinMax(def: ModelDefinition): ModelDefinition {
+  const copy = (from: string, id: string, aggregation: "min" | "max") => {
+    const m = def.measures.find((x) => x.id === from) as ModelDefinition["measures"][number];
+    return { ...m, id, label: `${m.label} ${aggregation}`, aggregation };
+  };
+  return {
+    ...def,
+    measures: [
+      ...def.measures,
+      copy(price, priceMin, "min"),
+      copy(price, priceMax, "max"),
+      copy(onHand, onHandMax, "max"),
+    ],
+  };
+}
+
 const salesAgg: AggregateDefinition = {
   table: T("sales"),
   grain: [year, month, country, category],
@@ -57,7 +78,12 @@ const salesByYear: AggregateDefinition = {
 const stockAgg: AggregateDefinition = {
   table: T("inventory_snapshots"),
   grain: [fullDate, store, country],
-  measures: [onHand, snapshots],
+  measures: [onHand, snapshots, onHandMax],
+};
+const extremes: AggregateDefinition = {
+  table: T("sales"),
+  grain: [year, month, country, category],
+  measures: [priceMin, priceMax],
 };
 
 const plain = (v: unknown): unknown => {
@@ -78,7 +104,8 @@ let built: Promise<{
 /** Build the test aggregates into DuckDB files, as the API's build worker does. */
 function aggregates() {
   built ??= (async () => {
-    const f = await sampleModel();
+    const sample = await sampleModel();
+    const f = { ...sample, def: withMinMax(sample.def) };
     const dir = mkdtempSync(join(tmpdir(), "quackui-aggs-"));
     const candidates = new Map<string, AggregateCandidate>();
     const files = new Map<string, string>();
@@ -86,6 +113,7 @@ function aggregates() {
       sales: salesAgg,
       year: salesByYear,
       stock: stockAgg,
+      extremes,
     })) {
       const file = join(dir, `${id}.duckdb`);
       const { sql, layout } = buildAggregateSql(f.def, agg, 1_000_000);
@@ -590,5 +618,29 @@ describe("equivalence with base rows", () => {
       ["sales"],
     );
     expect(r.used).toEqual(["sales"]);
+  });
+
+  test("min and max, including a semi-additive max", async () => {
+    const r = await equivalent(
+      { dimensions: [year], measures: [priceMin, priceMax], sort: [{ field: year, dir: "asc" }] },
+      ["extremes"],
+    );
+    expect(r.used).toEqual(["extremes"]);
+    const s = await equivalent({ dimensions: [store], measures: [onHandMax] }, ["stock"]);
+    expect(s.used).toEqual(["stock"]);
+  });
+
+  test("a fold's Other reads base rows for distinct counts, even at the exact grain", async () => {
+    const r = await equivalent(
+      {
+        dimensions: [year, month, country, category],
+        measures: [customers, qty],
+        sort: [{ field: qty, dir: "desc" }],
+        folds: [{ field: category, count: 2 }],
+      },
+      ["sales"],
+    );
+    expect(r.used).toEqual(["sales"]);
+    expect(r.sql).toContain("count(DISTINCT");
   });
 });

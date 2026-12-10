@@ -498,10 +498,22 @@ export class AggregatesService {
           JOIN model_versions v ON v.model_id = m.id AND v.version = m.current_version
           WHERE m.id = ${a.model_id}`;
         const def = parseJson<ModelDefinition>(v?.definition);
+        // The current version's bindings: a source rebound mid-build makes it not current.
+        const bound: { alias: string; source_id: string; location: string }[] = await tx`
+          SELECT b.alias, b.source_id, s.location::text AS location FROM models m
+          JOIN model_version_sources b ON b.model_id = m.id AND b.version = m.current_version
+          JOIN sources s ON s.id = b.source_id WHERE m.id = ${a.model_id}`;
+        const nowKinds = new Map(
+          bound.map((b) => [b.alias, b.location === "postgres" ? "postgres" : "file"]),
+        );
+        const rebound = used.sources.some(
+          (u) => bound.find((b) => b.alias === u.alias)?.source_id !== u.row.id,
+        );
         const now = parseJson<AggregateDefinition>(a.definition) as AggregateDefinition;
         current =
           !!def &&
-          !validateAggregate(def, kinds, now).length &&
+          !rebound &&
+          !validateAggregate(def, nowKinds, now).length &&
           signatureOf(def, now) === signature;
       }
       if (!current) {
@@ -594,7 +606,10 @@ export class AggregatesService {
       rmSync(join(this.dir, t.aggregate_id), { recursive: true, force: true });
       await this.sql`DELETE FROM aggregate_trash WHERE aggregate_id = ${t.aggregate_id}`;
     }
-    const cutoff = Date.now() - this.config.aggregates.graceMs;
+    // A temporary file may belong to a build still running for up to its timeout.
+    const cutoff =
+      Date.now() -
+      Math.max(this.config.aggregates.graceMs, this.config.aggregates.timeoutMs + 5 * 60_000);
     for (const folder of safeList(this.dir))
       for (const f of safeList(join(this.dir, folder))) {
         if (!/\.tmp(\.wal)?$/.test(f)) continue;

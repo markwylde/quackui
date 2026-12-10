@@ -6,10 +6,11 @@ import {
   type Aggregate,
   type AggregateDefinition,
   CreateAggregateRequestSchema,
+  refKey,
   UpdateAggregateRequestSchema,
 } from "@quackui/shared";
 import type { SQL } from "bun";
-import { changesOf } from "../audit/record.ts";
+import { changesOf, listChanges } from "../audit/record.ts";
 import { type Ctx, errors, type Handler, HttpError, json } from "../http.ts";
 import { parseJson, UUID_RE } from "../sources/repo.ts";
 import type { AggregateRow, AggregatesService, ModelView } from "./service.ts";
@@ -31,6 +32,13 @@ const isUniqueViolation = (err: unknown) => {
 
 const labelTaken = () =>
   new HttpError(409, "aggregate_label_taken", "Another aggregate of this model has that label");
+
+/** The model's name, for audit entries. */
+async function modelName(tx: SQL, modelId: string): Promise<string | null> {
+  const [m]: { name: string }[] =
+    await tx`SELECT name::text AS name FROM models WHERE id = ${modelId}`;
+  return m?.name ?? null;
+}
 
 const definitionOf = (row: AggregateRow) =>
   parseJson<AggregateDefinition>(row.definition) as AggregateDefinition;
@@ -89,8 +97,8 @@ export function aggregateRoutes(handler: Handler) {
         try {
           id = await sql.begin(async (tx) => {
             // Locked, so concurrent creates can't pass the limit together.
-            const [m]: { id: string }[] =
-              await tx`SELECT id FROM models WHERE id = ${modelId} FOR UPDATE`;
+            const [m]: { id: string; name: string }[] =
+              await tx`SELECT id, name::text AS name FROM models WHERE id = ${modelId} FOR UPDATE`;
             if (!m) throw errors.notFound("Model not found");
             const [{ n } = { n: 0 }]: { n: number }[] = await tx`
                 SELECT count(*)::int AS n FROM model_aggregates WHERE model_id = ${modelId}`;
@@ -110,7 +118,7 @@ export function aggregateRoutes(handler: Handler) {
             await ctx.audit(tx, {
               action: "aggregate.create",
               target: { type: "aggregate", id: aid, name: body.label },
-              details: { modelId, ...def, enabled: body.enabled, autoRefresh: body.autoRefresh },
+              details: { model: m.name, modelId },
             });
             return aid;
           });
@@ -169,7 +177,21 @@ export function aggregateRoutes(handler: Handler) {
             await ctx.audit(tx, {
               action: "aggregate.update",
               target: { type: "aggregate", id, name: label },
-              details: { modelId, changes: Object.keys(changed) },
+              details: {
+                model: await modelName(tx, modelId),
+                modelId,
+                // What changed; lists by what left and came, never the whole definition.
+                changes: {
+                  ...(changed.label && { label: changed.label }),
+                  ...(changed.table && {
+                    table: { from: refKey(before.table), to: refKey(def.table) },
+                  }),
+                  ...listChanges("grain", before.grain, def.grain),
+                  ...listChanges("measures", before.measures, def.measures),
+                  ...(changed.enabled && { enabled: changed.enabled }),
+                  ...(changed.autoRefresh && { autoRefresh: changed.autoRefresh }),
+                },
+              },
             });
             // A new shape needs a build; so does re-enabling one with no fresh build.
             const reenabled = changed.enabled && enabled && autoRefresh;
@@ -198,7 +220,7 @@ export function aggregateRoutes(handler: Handler) {
           await ctx.audit(tx, {
             action: "aggregate.delete",
             target: { type: "aggregate", id, name: row.label },
-            details: { modelId },
+            details: { model: await modelName(tx, modelId), modelId },
           });
         });
       }),
@@ -219,11 +241,11 @@ export function aggregateRoutes(handler: Handler) {
           force: true,
           signature: signatureOf(view.def, definitionOf(row)),
         });
-        await sql.begin((tx) =>
+        await sql.begin(async (tx) =>
           ctx.audit(tx, {
             action: "aggregate.refresh",
             target: { type: "aggregate", id, name: row.label },
-            details: { modelId },
+            details: { model: await modelName(tx, modelId), modelId },
           }),
         );
         return json(await one(service, sql, modelId, id), { status: 202 });

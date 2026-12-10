@@ -174,7 +174,12 @@ describe.skipIf(!hasDb)("aggregate tables", () => {
       const audit: { action: string; details: unknown }[] = await app.sql`
         SELECT action, details FROM audit_log WHERE target_id = ${id} ORDER BY at`;
       expect(audit.map((a) => a.action)).toEqual(["aggregate.create", "aggregate.update"]);
-      expect(audit[1]?.details).toMatchObject({ changes: ["label"] });
+      expect(audit[0]?.details).toEqual({ model: "Retail", modelId: model });
+      expect(audit[1]?.details).toEqual({
+        model: "Retail",
+        modelId: model,
+        changes: { label: { from: "Audited", to: "Audited renamed" } },
+      });
 
       const existing: { n: number }[] = await app.sql`
         SELECT count(*)::int AS n FROM model_aggregates WHERE model_id = ${model}`;
@@ -384,6 +389,24 @@ describe.skipIf(!hasDb)("aggregate tables", () => {
         grain: [year, month, country, category],
         measures: salesBody.measures,
       });
+      await buildAll();
+      expect((await get(sales)).status).toBe("ready");
+    });
+
+    test("auto refresh off leaves a stale aggregate alone; re-enabling a stale one rebuilds it", async () => {
+      await update(sales, { autoRefresh: false });
+      await touchSales();
+      await age();
+      expect((await query({ dimensions: [year], measures: [qty] })).aggregates).toBeUndefined();
+      await Bun.sleep(100);
+      expect(await service().refreshStale()).toBe(0);
+      const waiting = await app.sql`
+        SELECT 1 FROM aggregate_builds WHERE aggregate_id = ${sales} AND status = 'queued'`;
+      expect(waiting.length).toBe(0);
+      expect((await get(sales)).status).toBe("stale");
+      await update(sales, { autoRefresh: true, enabled: false });
+      const on = await readJson(await update(sales, { enabled: true }));
+      expect(on.status).toBe("building");
       await buildAll();
       expect((await get(sales)).status).toBe("ready");
     });
