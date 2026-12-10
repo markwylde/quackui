@@ -43,7 +43,7 @@
 ## 4. Web
 
 - [x] 4.1 API client, plus an admin-only ribbon **Aggregates** button and dialog (D12): cards with status, building indicator, reduction, size, last built, hits, last use, error or problems; Refresh, Edit, Enable/Disable and Delete; an add/edit form with reachable grain and measures; inline problems; polling while building. Verify: typecheck; a web unit test of the form's reachable-field filtering.
-- [ ] 4.2 E2E: define an aggregate on the sample model, wait for ready, run a report, and see it served from the aggregate. Capture screenshots of the dialog list and form in light and dark. Verify: `scripts/e2e.sh` green with the screenshots saved.
+- [x] 4.2 E2E: define an aggregate on the sample model, wait for ready, run a report, and see it served from the aggregate. Capture screenshots of the dialog list and form in light and dark. Verify: `scripts/e2e.sh` green with the screenshots saved.
 
 ## 5. Finish
 

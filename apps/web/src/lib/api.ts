@@ -502,8 +502,7 @@ export const api = {
     modelId: string,
     body: Omit<CreateAggregateRequest, "enabled" | "autoRefresh"> &
       Partial<Pick<CreateAggregateRequest, "enabled" | "autoRefresh">>,
-  ) =>
-    request(`/api/models/${modelId}/aggregates`, AggregateSchema, { body }),
+  ) => request(`/api/models/${modelId}/aggregates`, AggregateSchema, { body }),
   updateAggregate: (modelId: string, id: string, body: UpdateAggregateRequest) =>
     request(`/api/models/${modelId}/aggregates/${id}`, AggregateSchema, { method: "PUT", body }),
   deleteAggregate: (modelId: string, id: string) =>
