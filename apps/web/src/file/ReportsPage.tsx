@@ -248,7 +248,7 @@ export function ReportsPage() {
           <FavouriteButton report={r} className="-ml-1" />
           <div className="flex min-w-0 flex-1 flex-col gap-px">
             <Cell strong main={r.name} sub={matchLine(r.match) ?? r.description} />
-            <TagChips tags={r.tags} className="mt-0.5" />
+            <TagChips tags={r.tags} className="mt-0.5 h-5 flex-nowrap overflow-hidden" />
           </div>
         </div>
       ),

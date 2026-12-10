@@ -36,4 +36,4 @@
 ## 5. Checks
 
 - [x] 5.1 `scripts/bun.sh run lint`, `scripts/bun.sh run typecheck`, `scripts/test.sh` pass
-- [ ] 5.2 E2E via `scripts/e2e.sh` covering star, tag, content search and Home favourites, with light and dark screenshots
+- [x] 5.2 E2E via `scripts/e2e.sh` covering star, tag, content search and Home favourites, with light and dark screenshots

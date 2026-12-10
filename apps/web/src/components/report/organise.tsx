@@ -127,7 +127,7 @@ export function TagChips({
       {tags.map((t) => (
         <li
           key={t}
-          className="inline-flex h-5 max-w-full items-center gap-0.5 rounded-sm bg-chrome px-1.5 text-[11px] leading-none font-medium text-fg-2"
+          className="inline-flex h-5 max-w-full shrink-0 items-center gap-0.5 rounded-sm bg-chrome px-1.5 text-[11px] leading-none font-medium text-fg-2"
         >
           <span className="truncate">{t}</span>
           {onRemove && (
